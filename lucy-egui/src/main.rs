@@ -1639,6 +1639,30 @@ impl ChatMsg {
     }
 }
 
+/// Cuánto se espera al recuento de un turno detenido antes de darlo por perdido.
+///
+/// El hilo del proveedor mira la bandera de parada ENTRE TRAMA Y TRAMA, así que
+/// lo que se espera aquí no es la red: es a que llegue la siguiente trama de una
+/// respuesta que ya nadie va a leer. Con un proveedor sano eso es un segundo o
+/// dos. Un minuto es el margen para uno que se quedó pensando, y el tope para
+/// que un hilo colgado no retenga su canal el resto de la sesión.
+const ESPERA_COBRO: Duration = Duration::from_secs(60);
+
+/// Un turno detenido cuyo canal se conserva solo para cobrarlo.
+///
+/// Ver el campo `cobros` de la aplicación: aquí solo viven los datos que hacen
+/// falta para apuntar la factura en el sitio correcto cuando llegue.
+struct CobroPendiente {
+    /// La pestaña que lo pidió. Por UID y no por índice: cerrar una pestaña
+    /// desplaza los índices, y esto sobrevive a propósito a que la suya se vaya.
+    uid: usize,
+    /// El que hizo la llamada. Guardado aquí porque el operador puede cambiar
+    /// de modelo entre el clic y la trama que trae el recuento.
+    modelo: String,
+    rx: std::sync::mpsc::Receiver<lucy_core::chat::ChatEvent>,
+    desde: Instant,
+}
+
 /// Una terminal abierta. Cada pestaña es una conversación INDEPENDIENTE.
 ///
 /// El receptor del stream vive aquí y no en la aplicación a propósito: una
@@ -5134,6 +5158,29 @@ struct App {
     /// otra, y el UID basta para devolver cada cosa a su sitio.
     att_tx: std::sync::mpsc::Sender<(usize, Attachment)>,
     att_rx: std::sync::mpsc::Receiver<(usize, Attachment)>,
+    /// Canales de turnos que el operador detuvo y que todavia pueden traer su
+    /// recuento de gasto.
+    ///
+    /// ── POR QUE EL CANAL NO SE SUELTA AL DETENER ────────────────────────────
+    ///
+    /// Detener pone la bandera y vacia `t.rx` EN EL SITIO, porque la interfaz
+    /// tiene que responder al clic y no a la siguiente trama de la red. Pero el
+    /// hilo del proveedor esta en ese momento bloqueado en `reader.lines()`: no
+    /// ha visto la bandera todavia, asi que no ha mandado nada. Cuando despierta
+    /// y manda el `Usage` del turno, el Receiver ya no existe — y `cloud` manda
+    /// con `let _ =`, asi que el error se lo traga nadie.
+    ///
+    /// Resultado: un turno detenido se apuntaba a CERO tokens y cero coste,
+    /// mientras el proveedor cobraba la entrada entera. En una historia de dos
+    /// mil tokens con Anthropic eso es toda la factura del turno, y de esa cifra
+    /// cuelga el tope de gasto de la sesion.
+    ///
+    /// Asi que el canal se MUEVE aqui en vez de soltarse. La pestaña queda
+    /// libre en el mismo instante que antes; el recuento se recoge cuando el
+    /// hilo llegue a mandarlo, y se suma a su pestaña por `uid` si sigue
+    /// abierta. Si se cerro, la fila de `token_usage` se escribe igual: el
+    /// dinero se gasto aunque la conversacion ya no este.
+    cobros: Vec<CobroPendiente>,
     chat_model: String,
     /// Tope de pasos que Lucy puede encadenar sola. Ajustable en Configuración.
     max_loops: u32,
@@ -6114,6 +6161,9 @@ impl App {
         };
         Self {
             view: View::TerminalIa,
+            // Vacio al arrancar: un cobro pendiente no sobrevive al proceso, y
+            // no deberia — el hilo que lo iba a mandar se fue con el.
+            cobros: Vec::new(),
             md_cache: CommonMarkCache::default(),
             alturas: Vec::new(),
             alturas_de: (usize::MAX, 0),
@@ -6379,6 +6429,65 @@ impl App {
     /// tarea larga, se cambia de terminal a trabajar en otra cosa y se vuelve
     /// con la respuesta ya escrita. Bombear solo la activa dejaría el canal
     /// llenándose y la respuesta llegaría de golpe al volver.
+    /// Recoge el gasto de los turnos detenidos, que llega despues del clic.
+    ///
+    /// Se mira en cada frame, como los demas bombeos. Un turno detenido tarda
+    /// lo que tarde el proveedor en mandar su siguiente trama —el hilo mira la
+    /// bandera entre trama y trama— asi que esto puede tardar segundos, y por
+    /// eso no se puede resolver en el propio clic.
+    fn pump_cobros(&mut self) {
+        let mut vivos: Vec<CobroPendiente> = Vec::with_capacity(self.cobros.len());
+        for c in std::mem::take(&mut self.cobros) {
+            let mut acabado = false;
+            loop {
+                match c.rx.try_recv() {
+                    Ok(lucy_core::chat::ChatEvent::Usage(i, o)) => {
+                        // A su pestaña si sigue abierta. Si no, la fila de disco
+                        // se escribe igual: lo que se gasto se gasto.
+                        if let Some(t) = self.tabs.iter_mut().find(|t| t.uid == c.uid) {
+                            t.tokens_in += i;
+                            t.tokens_out += o;
+                            t.coste = suma_coste(
+                                t.coste,
+                                lucy_core::pricing::cost(&c.modelo, i, o),
+                            );
+                        }
+                        // CON EL MODELO QUE HIZO LA LLAMADA, no con el del
+                        // selector: entre el clic y esto el operador ha tenido
+                        // tiempo de cambiarlo, y tarifar con otro es el mismo
+                        // fallo que ya se cerro en `gasto_sesion`.
+                        let _ = lucy_core::usage::apunta(
+                            &c.modelo,
+                            i,
+                            o,
+                            lucy_core::usage::Para::Chat,
+                            &c.uid.to_string(),
+                        );
+                    }
+                    // Lo demas se tira a proposito: el operador dijo que no
+                    // queria ver esta respuesta, y el texto que llegue tarde no
+                    // tiene donde ir. Lo unico que se rescata es la factura.
+                    Ok(lucy_core::chat::ChatEvent::Done) => {
+                        acabado = true;
+                        break;
+                    }
+                    Ok(_) => {}
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    // El hilo se fue sin decir `Done` — un error de red, o el
+                    // proceso cerrando. No queda nada que esperar.
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        acabado = true;
+                        break;
+                    }
+                }
+            }
+            if !acabado && c.desde.elapsed() < ESPERA_COBRO {
+                vivos.push(c);
+            }
+        }
+        self.cobros = vivos;
+    }
+
     fn pump_chat(&mut self) {
         // Los turnos que se cierran en esta pasada, con lo que llegó a escribir
         // cada uno. Se anotan y se procesan DESPUÉS del bucle: dentro, `self`
@@ -7078,6 +7187,10 @@ impl eframe::App for App {
         }
 
         self.pump_chat();
+        // Despues de `pump_chat` y no antes: un turno que acaba de terminar
+        // normalmente ya se ha cobrado ahi, y lo que queda aqui son solo los
+        // detenidos.
+        self.pump_cobros();
         // Antes de dibujar: un PDF que terminó de leerse mientras se pintaba el
         // frame anterior tiene que verse ya en su chip.
         self.recoger_adjuntos();
@@ -8017,6 +8130,20 @@ impl App {
             if let Some(t) = self.tabs.get(i) {
                 t.stop.store(true, std::sync::atomic::Ordering::Relaxed);
                 t.fork_stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            // Y AQUI TAMBIEN, por lo mismo que en Detener: cerrar una pestaña
+            // con un turno a medias no le perdona la llamada al proveedor. La
+            // pestaña ya no estara para sumarse el coste, pero la fila de
+            // `token_usage` —que es de donde sale el gasto del mes— si se
+            // escribe.
+            if let Some(rx) = self.tabs.get_mut(i).and_then(|t| t.rx.take()) {
+                let uid = self.tabs[i].uid;
+                self.cobros.push(CobroPendiente {
+                    uid,
+                    modelo: self.chat_model.clone(),
+                    rx,
+                    desde: Instant::now(),
+                });
             }
             self.tabs.remove(i);
             self.tab = self.tab.min(self.tabs.len().saturating_sub(1));
@@ -9225,9 +9352,24 @@ impl App {
             // Se marca la bandera y se cierra el turno EN EL SITIO: el hilo la
             // verá entre tramas, pero la interfaz tiene que responder al clic
             // ahora, no cuando llegue la siguiente trama de la red.
+            let modelo = self.chat_model.clone();
             let t = &mut self.tabs[self.tab];
             t.stop.store(true, std::sync::atomic::Ordering::Relaxed);
-            t.rx = None;
+            // EL CANAL SE MUEVE, NO SE SUELTA. `t.rx` se vacia aqui igual que
+            // antes —la pestaña queda libre en el instante del clic— pero el
+            // Receiver sigue vivo en `self.cobros` hasta que el hilo mande el
+            // recuento del turno. Soltarlo aqui tiraba la factura entera: ver
+            // el campo `cobros`.
+            let (uid, rx) = (t.uid, t.rx.take());
+            if let Some(rx) = rx {
+                self.cobros.push(CobroPendiente {
+                    uid,
+                    modelo,
+                    rx,
+                    desde: Instant::now(),
+                });
+            }
+            let t = &mut self.tabs[self.tab];
             // DETENER TAMBIÉN DETIENE LA CADENA, y las dos cosas que hace aquí
             // son por el mismo motivo dicho dos veces.
             //
@@ -17784,5 +17926,93 @@ mod la_pestana_que_habla {
             t[a..a + t[a..].find(']').unwrap()].to_string()
         };
         assert_eq!(idx(auto), idx(pres), "el modo y el presupuesto son de pestanas distintas");
+    }
+}
+
+#[cfg(test)]
+mod el_turno_detenido_se_cobra {
+    #[test]
+    fn soltar_el_receptor_tira_lo_que_el_hilo_mande_despues() {
+        // EL MECANISMO DEL FALLO, en seis lineas y sin la aplicacion delante.
+        //
+        // Detener ponia la bandera y soltaba `t.rx` en el mismo instante, con el
+        // hilo del proveedor todavia bloqueado en `reader.lines()`. Cuando ese
+        // hilo despierta y manda el recuento del turno, esto es lo que pasa — y
+        // `cloud` manda con `let _ =`, asi que el error no lo ve nadie.
+        let (tx, rx) = std::sync::mpsc::channel::<lucy_core::chat::ChatEvent>();
+        drop(rx);
+        assert!(
+            tx.send(lucy_core::chat::ChatEvent::Usage(2075, 140)).is_err(),
+            "si esto dejara de fallar, el arreglo de `cobros` sobraria"
+        );
+
+        // Y lo que hace el arreglo: el Receiver se MUEVE, no se suelta.
+        let (tx, rx) = std::sync::mpsc::channel::<lucy_core::chat::ChatEvent>();
+        // Como `self.cobros`: el Receiver vive en otro sitio, no se suelta.
+        let cobros = [rx];
+        assert!(tx.send(lucy_core::chat::ChatEvent::Usage(2075, 140)).is_ok());
+        let llega = cobros[0].try_recv();
+        assert!(
+            matches!(llega, Ok(lucy_core::chat::ChatEvent::Usage(2075, 140))),
+            "el recuento no sobrevive al traslado: {llega:?}"
+        );
+    }
+
+    #[test]
+    fn lo_encolado_antes_de_soltar_tampoco_se_salva() {
+        // Por que no basta con drenar en el propio clic. Aunque el hilo hubiera
+        // ganado la carrera y dejado el evento en la cola, soltar el Receiver lo
+        // tira igual: mpsc no guarda nada para nadie.
+        //
+        // Es la razon de que el canal tenga que seguir VIVO y no de que haya que
+        // drenarlo mas deprisa.
+        let (tx, rx) = std::sync::mpsc::channel::<lucy_core::chat::ChatEvent>();
+        tx.send(lucy_core::chat::ChatEvent::Usage(2075, 140)).unwrap();
+        drop(rx);
+        // Y el emisor ni se entera de que lo que mando no lo va a leer nadie.
+        assert!(tx.send(lucy_core::chat::ChatEvent::Done).is_err());
+    }
+
+    #[test]
+    fn detener_traslada_el_canal_en_vez_de_soltarlo() {
+        // No se observa sin la aplicacion entera: hace falta un proveedor real
+        // que tarde en contestar y un clic en medio. Lo que si se puede fijar es
+        // que el codigo no vuelva a la forma que perdia la factura.
+        let fuente = include_str!("main.rs");
+        let i = fuente
+            .find("t.stop.store(true, std::sync::atomic::Ordering::Relaxed);\n            // EL CANAL SE MUEVE")
+            .expect("el camino de Detener ya no traslada el canal");
+        let tramo = &fuente[i..i + 900];
+        assert!(
+            tramo.contains("self.cobros.push(CobroPendiente"),
+            "Detener no guarda el canal para cobrarlo:\n{tramo}"
+        );
+        assert!(
+            !tramo.contains("t.rx = None"),
+            "ha vuelto el `t.rx = None` que tiraba el recuento del turno"
+        );
+    }
+
+    #[test]
+    fn el_cobro_pendiente_no_se_tarifa_con_el_modelo_del_selector() {
+        // El mismo fallo que ya se cerro en `gasto_sesion`, por otra puerta:
+        // entre el clic en Detener y la trama que trae el recuento pasan
+        // segundos, y en esos segundos el operador puede cambiar de modelo. Si
+        // se tarifara con `self.chat_model`, pasar de Opus a Haiku despues de
+        // detener dividiria por cinco una factura ya hecha.
+        let fuente = include_str!("main.rs");
+        let cuerpo = fuente
+            .split("\n    fn pump_cobros(&mut self) {\n")
+            .nth(1)
+            .expect("desaparecio el bombeo de cobros");
+        let cuerpo = &cuerpo[..cuerpo.find("\n    fn ").unwrap_or(cuerpo.len())];
+        assert!(
+            !cuerpo.contains("self.chat_model"),
+            "el cobro pendiente se tarifa con el modelo de AHORA:\n{cuerpo}"
+        );
+        assert!(cuerpo.contains("&c.modelo"), "no usa el modelo que hizo la llamada");
+        // Y que siga escribiendo la fila aunque la pestaña ya no este: el dinero
+        // se gasto aunque la conversacion se cerrara.
+        assert!(cuerpo.contains("usage::apunta"), "ya no apunta la fila de gasto");
     }
 }
