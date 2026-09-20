@@ -10006,6 +10006,26 @@ impl App {
                 self.ruta_aviso = None;
             }
         }
+        // ── EL PRESUPUESTO SE RENUEVA ANTES DE CONTARLO, NO DESPUES ─────────
+        //
+        // `t.loops = 0` vivia cuarenta lineas mas abajo, junto al resto de lo
+        // que se hace al aceptar una orden. Leido de arriba abajo tiene todo el
+        // sentido; el problema es que `prompt_input` lee `loops` AQUI, asi que
+        // la orden nueva salia con lo que gasto la ANTERIOR.
+        //
+        // Y el caso malo no es raro, es el normal: una orden que agoto sus pasos
+        // deja el contador al tope, asi que la siguiente —recien escrita, sin
+        // haber hecho nada— recibia «te quedan 0 pasos» y se comportaba como si
+        // no pudiera encadenar. El tope existe para cortar una cadena larga, no
+        // para castigar a la pregunta siguiente.
+        //
+        // Se renueva aqui y el bloque de abajo conserva el comentario que
+        // explica por que es por orden y no por sesion.
+        {
+            let t = &mut self.tabs[self.tab];
+            t.loops = 0;
+            t.tool_loops = 0;
+        }
         let pi = self.prompt_input(self.tab);
         let consulta = text.clone();
         prompt.push_str(&text);
@@ -18014,5 +18034,42 @@ mod el_turno_detenido_se_cobra {
         // Y que siga escribiendo la fila aunque la pestaña ya no este: el dinero
         // se gasto aunque la conversacion se cerrara.
         assert!(cuerpo.contains("usage::apunta"), "ya no apunta la fila de gasto");
+    }
+}
+
+#[cfg(test)]
+mod el_presupuesto_de_la_orden_nueva {
+    #[test]
+    fn se_renueva_antes_de_que_el_prompt_lo_lea() {
+        // EL FALLO. `prompt_input` lee `t.loops` para decirle a Lucy cuantos
+        // pasos le quedan, y `t.loops = 0` —la renovacion por orden— estaba
+        // CUARENTA LINEAS MAS ABAJO en la misma funcion. Asi que la orden nueva
+        // salia con el gasto de la anterior.
+        //
+        // Y el caso malo es el normal: una orden que agoto sus pasos deja el
+        // contador al tope, asi que la siguiente, recien escrita y sin haber
+        // hecho nada, leia «te quedan 0 pasos». El tope existe para cortar una
+        // cadena larga, no para castigar a la pregunta de despues.
+        //
+        // Se mira el orden en el fuente porque es justo eso lo que hay que
+        // fijar: con el contador a cero —el caso de la primera orden del dia—
+        // el prompt sale identico con el fallo y sin el.
+        let fuente = include_str!("main.rs");
+        let firma = "\n    fn send(&mut self, text: String) {";
+        assert_eq!(fuente.matches(firma).count(), 1, "send ya no esta donde se la busca");
+        let cuerpo = fuente.split(firma).nth(1).unwrap();
+        let cuerpo = &cuerpo[..cuerpo.find("\n    fn ").unwrap_or(cuerpo.len())];
+
+        let renueva = cuerpo.find("t.loops = 0;").expect("ya no se renueva el presupuesto");
+        let lee = cuerpo.find("self.prompt_input(").expect("send ya no arma el prompt");
+        assert!(
+            renueva < lee,
+            "el prompt se arma con el presupuesto de la orden anterior \
+             (renovacion en {renueva}, lectura en {lee})"
+        );
+        // Y la de herramientas con ella: las dos son «lo que esta orden puede
+        // gastar», y dejarlas en sitios distintos es como empezo esto.
+        let herr = cuerpo.find("t.tool_loops = 0;").expect("ya no se renuevan las vueltas");
+        assert!(herr < lee, "las vueltas de herramienta siguen contando las de antes");
     }
 }
