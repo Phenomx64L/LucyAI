@@ -773,10 +773,14 @@ fn funde_uso(antes: (u32, u32), nuevo: (u32, u32)) -> (u32, u32) {
 ///   cobros pendientes en vez de soltarlo. Antes lo soltaba, y un turno
 ///   detenido se apuntaba a cero con el proveedor cobrando la entrada entera.
 /// - `titles` y `suggest` usan `recv_timeout` y ABANDONAN el canal cuando vence
-///   el plazo. Si vence, ese turno no deja recuento. Es asumido: un título que
-///   tarda más de su plazo es un turno que tampoco sirvió, y montarles la
-///   maquinaria de cobros pendientes por eso sería más código del que arregla.
-///   Lo que no se puede es creer que está cubierto.
+///   el plazo. Si vence, ese turno no deja recuento.
+///
+///   Asumido, y el plazo dice por qué: `recv_timeout` se reinicia con CADA
+///   evento, así que sus 20 y 45 segundos no son «lo que puede tardar el turno»
+///   sino lo que el proveedor puede quedarse CALLADO a media respuesta. Cuando
+///   eso salta, el turno está roto de todas formas. Montarles la maquinaria de
+///   cobros pendientes del shell por un flujo atascado sería más código del que
+///   arregla. Lo que no se puede es creer que está cubierto.
 struct UsoDelTurno<'a> {
     tx: &'a std::sync::mpsc::Sender<ChatEvent>,
     uso: Option<(u32, u32)>,
