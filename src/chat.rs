@@ -10,6 +10,80 @@ use std::thread;
 
 const OLLAMA: &str = "http://localhost:11434";
 
+/// Lo que Ollama da si nadie le dice nada, y lo que hace falta como mínimo.
+///
+/// El servidor sirve 4096 tokens de contexto por defecto. Todo lo que no quepa
+/// **se descarta sin avisar y por el principio**, que es justo donde vive el
+/// mensaje de sistema.
+const CTX_MINIMO: u32 = 4_096;
+
+/// El techo. Cubre el caso peor de Lucy —`turns::MAX_HISTORY_CHARS` más el
+/// prompt de sistema— y se para ahí porque el contexto se paga en memoria: en
+/// una medición sobre `qwen3:0.6b`, el mismo modelo ocupa 0,93 GB a 4096 y
+/// **4,31 GB a 32768**. Pedir el techo siempre sería cobrarle 3,4 GB a quien
+/// solo escribió "hola".
+const CTX_MAXIMO: u32 = 32_768;
+
+/// Caracteres por token, a la baja **a propósito**.
+///
+/// Medido con el tokenizador de verdad sobre una petición con la forma de las de
+/// Lucy —sistema en español, salida de comando con marcas de tiempo—: 59.793
+/// caracteres dieron 27.402 tokens, o sea 2,18. Se divide por 2,0 y no por 2,18
+/// para que el redondeo caiga siempre del lado de pedir de más: quedarse corto
+/// no da error, da un sistema recortado.
+const CHARS_POR_TOKEN: usize = 2;
+
+/// Lo que se reserva para lo que el modelo va a ESCRIBIR. El contexto lo
+/// comparten el prompt y la respuesta, y llenarlo entero con la pregunta deja al
+/// modelo sin sitio para contestar.
+const RESERVA_DE_SALIDA: u32 = 2_048;
+
+/// Cuánto contexto pedirle a Ollama para una petición de `chars` caracteres.
+///
+/// ── EL FALLO QUE ESTO CIERRA ─────────────────────────────────────────────────
+///
+/// No se mandaba `num_ctx`, así que Ollama servía sus 4096 por defecto y
+/// **tiraba el mensaje de sistema** en cuanto la conversación crecía. Medido
+/// contra el Ollama de esta máquina con una petición del tamaño real de Lucy
+/// —sistema de 12.255 caracteres más 47.538 de historia—, preguntándole al
+/// modelo por una palabra puesta en la PRIMERA línea del sistema:
+///
+/// ```text
+/// num_ctx=4096   → "El término de identificación depende de…"   la ha perdido
+/// num_ctx=32768  → "AZAFRAN-9021"                               la conserva
+/// ```
+///
+/// Repetido tres veces con claves distintas y en los dos órdenes. En ese estado
+/// Lucy no sabe que puede ejecutar nada: las instrucciones de `<TOOL>` y
+/// `<EXECUTE>` viven en el sistema, y sin ellas se queda charlando.
+///
+/// AQUÍ NO SE VEÍA, y ése es el motivo de que llegara hasta hoy: la aplicación
+/// de escritorio de Ollama arranca el servidor con `OLLAMA_CONTEXT_LENGTH` en
+/// 262144. Quien la usa nunca lo sufre; quien levanta `ollama serve` a mano, en
+/// un servidor sin escritorio —que es media administración de sistemas—, lo
+/// sufre siempre y sin un solo mensaje de error.
+///
+/// ── POR QUÉ POR PETICIÓN Y NO UN NÚMERO FIJO ─────────────────────────────────
+///
+/// Porque el contexto se paga en memoria aunque no se use, y porque cambiar de
+/// `num_ctx` **obliga a Ollama a recargar el modelo** (comprobado con
+/// `/api/ps`). Se redondea a potencias de dos para que el valor cambie pocas
+/// veces: una conversación va creciendo y sube de escalón dos o tres veces en
+/// toda su vida, en vez de pedir un número distinto en cada turno y recargar el
+/// modelo en cada uno.
+///
+/// El suelo son los 4096 de siempre, así que un turno corto pide exactamente lo
+/// que pedía antes y no cuesta ni un byte de más.
+pub fn num_ctx(chars: usize) -> u32 {
+    let tokens = (chars / CHARS_POR_TOKEN) as u32;
+    let necesario = tokens.saturating_add(RESERVA_DE_SALIDA);
+    let mut ctx = CTX_MINIMO;
+    while ctx < necesario && ctx < CTX_MAXIMO {
+        ctx *= 2;
+    }
+    ctx.min(CTX_MAXIMO)
+}
+
 /// Los tokens que Ollama dice haber gastado, sacados de una respuesta suya sin
 /// streaming: `(entrada, salida)`.
 ///
@@ -96,10 +170,18 @@ pub fn start_ollama(
                 m
             })
             .collect();
+        // Lo que de verdad va a viajar, para pedir el contexto que hace falta y
+        // no uno inventado. Se cuenta sobre los mensajes ya armados: las
+        // imágenes en base64 también ocupan contexto, y son lo más gordo que
+        // manda esta función.
+        let tamano: usize = msgs.iter().map(|m| m.to_string().chars().count()).sum();
         let body = serde_json::json!({
             "model": model,
             "messages": msgs,
             "stream": true,
+            // SIN ESTO, Ollama sirve 4096 y tira el sistema por el principio.
+            // Ver `num_ctx`: está medido contra un Ollama de verdad.
+            "options": { "num_ctx": num_ctx(tamano) },
         });
         let resp = match ureq::post(&format!("{OLLAMA}/api/chat"))
             .set("content-type", "application/json")
@@ -219,5 +301,80 @@ mod tests {
             serde_json::from_str(r#"{"prompt_eval_count":"muchos","eval_count":null}"#)
                 .expect("json");
         assert_eq!(tokens_ollama(&raro), (0, 0));
+    }
+}
+
+#[cfg(test)]
+mod el_contexto_que_se_le_pide_a_ollama {
+    use super::*;
+
+    #[test]
+    fn un_turno_corto_pide_lo_de_siempre() {
+        // El suelo son los 4096 del servidor. Un "hola" tiene que costar
+        // exactamente lo que costaba: en `qwen3:0.6b` la diferencia entre 4096 y
+        // 32768 son 0,93 GB contra 4,31 GB de memoria, y cobrarle eso a quien
+        // escribe una linea seria cambiar un fallo por otro.
+        assert_eq!(num_ctx(0), 4_096);
+        assert_eq!(num_ctx(200), 4_096);
+        // 4.096 caracteres son ~2.048 tokens; con la reserva de salida cabe justo.
+        assert_eq!(num_ctx(4_096), 4_096);
+    }
+
+    #[test]
+    fn el_caso_peor_de_lucy_cabe_entero() {
+        // `MAX_HISTORY_CHARS` mas un prompt de sistema holgado. Si esto no
+        // cupiera, el tope de historia seria decorativo: el recorte lo haria
+        // Ollama despues, en silencio y por el principio.
+        let peor = crate::turns::MAX_HISTORY_CHARS + 14_000;
+        let ctx = num_ctx(peor);
+        assert!(
+            ctx as usize >= peor / CHARS_POR_TOKEN,
+            "se pide {ctx} para {peor} caracteres — no caben"
+        );
+        assert!(ctx <= CTX_MAXIMO);
+    }
+
+    #[test]
+    fn se_sube_por_escalones_y_no_en_cada_turno() {
+        // Cambiar de `num_ctx` obliga a Ollama a RECARGAR el modelo — comprobado
+        // con /api/ps. Con un numero exacto por peticion, cada turno de una
+        // conversacion que crece recargaria el modelo. Con potencias de dos, una
+        // conversacion sube de escalon dos o tres veces en toda su vida.
+        let escalones: std::collections::BTreeSet<u32> =
+            (0..60).map(|i| num_ctx(i * 1_000)).collect();
+        assert!(
+            escalones.len() <= 4,
+            "demasiados valores distintos en 60 KB de conversacion: {escalones:?}"
+        );
+        for e in &escalones {
+            assert!(e.is_power_of_two(), "{e} no es potencia de dos");
+        }
+    }
+
+    #[test]
+    fn nunca_baja_del_suelo_ni_sube_del_techo() {
+        // El techo no es estetico: el contexto se paga en memoria y por encima de
+        // esto un modelo mediano deja de caber en una GPU normal.
+        for chars in [0usize, 1, 10_000, 100_000, 10_000_000] {
+            let c = num_ctx(chars);
+            assert!((CTX_MINIMO..=CTX_MAXIMO).contains(&c), "{chars} -> {c}");
+        }
+    }
+
+    #[test]
+    fn la_peticion_lleva_el_campo_puesto() {
+        // LA LINEA QUE ENCIENDE LA PIEZA. Toda la funcion de arriba no sirve de
+        // nada si el cuerpo sale sin `options`, que es exactamente lo que pasaba:
+        // `num_ctx` no se mandaba, Ollama servia 4096 y tiraba el sistema.
+        let fuente = include_str!("chat.rs");
+        let i = fuente
+            .find("\"/api/chat\"")
+            .or_else(|| fuente.find("/api/chat"))
+            .expect("ya no se llama a /api/chat");
+        let antes = &fuente[..i];
+        assert!(
+            antes.contains("\"num_ctx\": num_ctx(tamano)"),
+            "el cuerpo de start_ollama sale sin num_ctx"
+        );
     }
 }

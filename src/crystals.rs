@@ -330,7 +330,22 @@ pub fn destila(transcripcion: &str, modelo: &str) -> Result<Crudo, String> {
         // Dos mil y no los mil doscientos de la V2: un razonador se gasta la
         // mitad del presupuesto pensando antes de abrir la primera etiqueta, y un
         // cristal cortado a la mitad no parsea.
-        "options": { "temperature": 0.3, "num_predict": 2000 },
+        //
+        // Y `num_ctx`, POR EL MISMO MOTIVO QUE EN `chat` Y CON MÁS MOTIVO. Una
+        // transcripción llega hasta `MAX_CARACTERES` —24.000, unos 12.000
+        // tokens— contra los 4096 que sirve Ollama si nadie le dice nada: el
+        // recorte se comía `SISTEMA`, que es justo quien le explica al modelo el
+        // formato de etiquetas que tiene que devolver.
+        //
+        // Aquí además no hay nadie mirando. Un chat sin sistema se nota en la
+        // respuesta; una destilación sin sistema escribe en la memoria durable
+        // un cristal mal formado, de noche, y lo que queda es una memoria peor
+        // sin ninguna señal de por qué.
+        "options": {
+            "temperature": 0.3,
+            "num_predict": 2000,
+            "num_ctx": crate::chat::num_ctx(SISTEMA.chars().count() + trozo.chars().count()),
+        },
     });
     let resp = ureq::post(&format!("{OLLAMA}/api/chat"))
         .set("content-type", "application/json")
