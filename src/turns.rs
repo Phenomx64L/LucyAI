@@ -382,6 +382,44 @@ mod lo_que_no_cabe_se_recorta {
     }
 
     #[test]
+    fn el_recorte_no_parte_un_caracter_por_la_mitad() {
+        // `recorta_por_el_centro` mezcla `chars().take()` con `chars().skip()`
+        // sobre indices sacados de `chars().count()`. Mientras todo cuente
+        // CARACTERES esta bien; el dia que alguien meta un `&texto[..n]` por
+        // parecer mas directo, esto entra en panico — y entra solo con acentos,
+        // que son medio corpus de esta aplicacion.
+        //
+        // Cinco anchos distintos: acento latino, simbolo, emoji, kanji y una
+        // tilde combinante, que ademas ocupa dos `char` para un solo grafema.
+        for relleno in ["\u{e1}", "\u{20ac}", "\u{1f525}", "\u{6f22}", "n\u{303}"] {
+            let gordo: String = relleno.repeat(30_000);
+            for max in [1_000usize, 1_100, 2_048, 4_096, 40_000] {
+                let h = vec![Turn::user(gordo.clone()), Turn::user("y")];
+                let v = fit("", &h, max);
+                let gastado: usize = v.iter().map(weight).sum();
+                assert!(gastado <= max, "{relleno:?} con max={max}: gasta {gastado}");
+            }
+        }
+    }
+
+    #[test]
+    fn los_bordes_del_hueco_no_se_van_de_rango() {
+        // Justo alrededor de `MIN_RESCATE` y de lo que mide el marcador, que es
+        // donde viven las restas de esta funcion. Por debajo de `MARCA_MAX` el
+        // hueco se queda en cero, y `total - cabeza - cola` es la resta que se
+        // iria por debajo de cero si el guardia de `rescate` dejara pasar algo.
+        for max in [0usize, 1, 63, 99, 100, 101, 998, 999, 1_000, 1_001, 1_099, 1_100] {
+            let h = vec![Turn::user("x".repeat(200_000)), Turn::user("y")];
+            let v = fit("", &h, max);
+            let gastado: usize = v.iter().map(weight).sum();
+            // El ultimo bloque entra aunque no quepa —la pregunta de ahora se
+            // manda si o si, y aqui mide 1— asi que lo que se fija es que el
+            // RESCATE no anada nada por encima del hueco que le queda.
+            assert!(gastado <= max.max(1), "con max={max} se mandan {gastado} caracteres");
+        }
+    }
+
+    #[test]
     fn un_turno_con_imagenes_no_se_recorta_por_el_texto() {
         // Ahí el peso son las imágenes —6.000 caracteres cada una de
         // presupuesto— y recortar el texto no libera nada. Recortarlo igualmente
