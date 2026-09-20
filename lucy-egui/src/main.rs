@@ -8756,7 +8756,7 @@ impl App {
         // La cola del log, fresca. Va DENTRO del prompt de sistema, y leída solo
         // al arrancar Lucy contestaba sobre un log de hace horas.
         self.reload_log();
-        let pi = self.prompt_input();
+        let pi = self.prompt_input(self.tab);
         let modelo = self.chat_model.clone();
         let privado = self.privacy;
         let t = &mut self.tabs[self.tab];
@@ -9864,7 +9864,7 @@ impl App {
                 self.ruta_aviso = None;
             }
         }
-        let pi = self.prompt_input();
+        let pi = self.prompt_input(self.tab);
         let consulta = text.clone();
         prompt.push_str(&text);
 
@@ -10904,7 +10904,22 @@ impl App {
     /// sobre la conversación entera, que traería recuerdos de otro asunto.
     /// Vacía —al reintentar o al devolver la salida de un comando— no se busca
     /// nada: no hay pregunta nueva a la que parecerse.
-    fn prompt_input(&self) -> PromptInput {
+    ///
+    /// ── `ti` Y NO `self.tab`, Y NO SON LO MISMO ─────────────────────────────
+    ///
+    /// Aquí se leía la pestaña VISIBLE. Con una sola pestaña da igual, y por eso
+    /// aguantó: en cuanto una de fondo sigue una cadena automática mientras el
+    /// operador mira otra, el prompt sale con el modo y el presupuesto de la que
+    /// se está mirando — que es justo la que NO está hablando.
+    ///
+    /// Y el modo no es cosmético. Si la de fondo lleva el automático encendido y
+    /// la visible no, a Lucy se le manda «los comandos NO se ejecutan solos
+    /// [...] NUNCA digas que ya lo ejecutaste» mientras el bucle se los está
+    /// ejecutando de verdad: el mismo fallo que ya se cerró una vez en
+    /// `prompt.rs` por exigir dos banderas a la vez, reaparecido por el otro
+    /// lado. Y al revés, una de fondo en manual recibe el presupuesto de pasos
+    /// de otra conversación y encadena comandos que nadie va a aprobar.
+    fn prompt_input(&self, ti: usize) -> PromptInput {
         PromptInput {
             snap: self.sys.snapshot(),
             services: self.services.clone(),
@@ -10950,15 +10965,17 @@ impl App {
             // El nivel del modelo se decide por su id: uno flojo se ahoga con el
             // prompt entero y contesta en prosa sin emitir ninguna etiqueta.
             weak: lucy_core::prompt::model_is_weak(&self.chat_model),
-            auto: self.tabs[self.tab].auto,
+            auto: self.tabs[ti].auto,
             // LO QUE LE QUEDA, Y SOLO EN AUTOMATICO. Fuera de el cada comando lo
             // aprueba una persona y no hay cadena que presupuestar.
             //
-            // Por la pestana ACTIVA, igual que `auto` justo encima: los dos datos
-            // son de la misma cadena y separarlos daria un presupuesto de una
-            // conversacion con el modo de otra, que es peor que no darlo.
-            presupuesto: self.tabs[self.tab].auto.then(|| {
-                (self.max_loops.saturating_sub(self.tabs[self.tab].loops), COSTE_CAMBIO)
+            // De la MISMA pestana que `auto` justo encima, y ahora las dos de
+            // `ti`: los dos datos son de la misma cadena y separarlos daria un
+            // presupuesto de una conversacion con el modo de otra, que es peor
+            // que no darlo. El comentario decia «la ACTIVA» y era la mitad de la
+            // regla — la buena mitad, pero contra la pestana equivocada.
+            presupuesto: self.tabs[ti].auto.then(|| {
+                (self.max_loops.saturating_sub(self.tabs[ti].loops), COSTE_CAMBIO)
             }),
         }
     }
@@ -11011,7 +11028,11 @@ impl App {
         // La cola del log, fresca. Va DENTRO del prompt de sistema, y leída solo
         // al arrancar Lucy contestaba sobre un log de hace horas.
         self.reload_log();
-        let pi = self.prompt_input();
+        // `ti` Y NO `self.tab`. Este es el camino por el que hablan las pestanas
+        // de FONDO —la salida de un comando, los resultados de las herramientas,
+        // lo que estaba en cola— y la visible puede ser cualquier otra. Ver
+        // `prompt_input`.
+        let pi = self.prompt_input(ti);
         self.tabs[ti].vuelca();
         // Con la conversación entera: la salida del comando se entiende contra
         // la pregunta que la provocó, y sin ella Lucy resume a ciegas.
@@ -17673,5 +17694,95 @@ mod registro_de_panicos {
         let v = lineas_de_panico("recursión", None, &pila);
         let marcos = v[1].1.matches(" ← ").count() + 1;
         assert_eq!(marcos, MARCOS_DE_PANICO);
+    }
+}
+
+#[cfg(test)]
+mod la_pestana_que_habla {
+    /// El cuerpo de una funcion, desde su firma hasta la firma siguiente.
+    ///
+    /// Se corta por `\n    fn ` —cuatro espacios, o sea un metodo del impl— para
+    /// no quedarse con el fichero entero detras y que el `contains` de abajo
+    /// acabe mirando otra funcion.
+    fn cuerpo_de(firma: &str) -> String {
+        let fuente = include_str!("main.rs");
+        // ANCLADA AL PRINCIPIO DE LINEA Y CON SU SANGRIA, o el guardia se casa
+        // consigo mismo: `include_str!` se trae TAMBIEN este modulo, donde la
+        // firma aparece como literal dentro de la llamada de abajo. La primera
+        // version conto dos y fallo por eso, que es como tiene que fallar un
+        // guardia que no puede estar seguro de a que esta mirando.
+        let ancla = format!("
+    {firma}
+");
+        assert_eq!(
+            fuente.matches(&ancla).count(),
+            1,
+            "la firma {firma:?} ya no esta donde el guardia la busca"
+        );
+        let tras = fuente.split(&ancla).nth(1).unwrap();
+        match tras.find("\n    fn ") {
+            Some(i) => tras[..i].to_string(),
+            None => tras.to_string(),
+        }
+    }
+
+    #[test]
+    fn el_prompt_se_arma_con_la_pestana_del_turno_y_no_con_la_visible() {
+        // EL FALLO. `prompt_input` leia `self.tabs[self.tab]` —la pestana que el
+        // operador esta MIRANDO— para dos datos que son de la conversacion que
+        // habla: el modo automatico y el presupuesto de pasos que le queda.
+        //
+        // Con una sola pestana coinciden, y por eso aguanto. En cuanto una de
+        // fondo sigue una cadena mientras el operador mira otra, a Lucy se le
+        // manda el modo de la equivocada. Y si la de fondo esta en automatico y
+        // la visible no, lo que lee es «los comandos NO se ejecutan solos [...]
+        // NUNCA digas que ya lo ejecutaste» mientras el bucle se los ejecuta:
+        // el mismo fallo que `prompt.rs` ya cerro una vez por el otro lado.
+        //
+        // Se mira el fuente porque con una sola pestana abierta el resultado es
+        // identico con el fallo y sin el — no hay nada que observar hasta que
+        // hay dos, y para entonces ya se ha mandado.
+        let cuerpo = cuerpo_de("fn prompt_input(&self, ti: usize) -> PromptInput {");
+        assert!(
+            !cuerpo.contains("self.tabs[self.tab]"),
+            "el prompt se sigue armando con la pestana visible:\n{cuerpo}"
+        );
+        // Y que siga leyendo los dos, no que se hayan ido: un guardia que pasa
+        // porque el dato ya no esta no vigila nada.
+        assert!(cuerpo.contains("self.tabs[ti].auto"), "ya no se manda el modo");
+        assert!(cuerpo.contains("self.tabs[ti].loops"), "ya no se manda el presupuesto");
+    }
+
+    #[test]
+    fn el_camino_de_las_pestanas_de_fondo_pide_el_prompt_de_su_pestana() {
+        // `send_raw` es por donde hablan las de fondo: la salida de un comando,
+        // los resultados de las herramientas y lo que estaba en cola. Es el
+        // unico llamante que NO puede pasar `self.tab`.
+        let cuerpo = cuerpo_de("fn send_raw(&mut self, ti: usize, prompt: String) {");
+        assert!(
+            cuerpo.contains("self.prompt_input(ti)"),
+            "send_raw arma el prompt con la pestana visible:\n{cuerpo}"
+        );
+        assert!(
+            !cuerpo.contains("self.prompt_input(self.tab)"),
+            "send_raw sigue pidiendo el prompt de la pestana visible"
+        );
+    }
+
+    #[test]
+    fn los_dos_datos_salen_de_la_misma_pestana() {
+        // La regla que el comentario viejo ya defendia y que se mantiene: `auto`
+        // y `presupuesto` son de la MISMA cadena. Separarlos daria un
+        // presupuesto de una conversacion con el modo de otra, que es peor que
+        // no darlo — un numero de pasos que no corresponde a nada.
+        let cuerpo = cuerpo_de("fn prompt_input(&self, ti: usize) -> PromptInput {");
+        let auto = cuerpo.find("auto: self.tabs[").expect("ya no se manda el modo");
+        let pres = cuerpo.find("presupuesto: self.tabs[").expect("ya no se manda el presupuesto");
+        let idx = |i: usize| {
+            let t = &cuerpo[i..];
+            let a = t.find('[').unwrap() + 1;
+            t[a..a + t[a..].find(']').unwrap()].to_string()
+        };
+        assert_eq!(idx(auto), idx(pres), "el modo y el presupuesto son de pestanas distintas");
     }
 }
