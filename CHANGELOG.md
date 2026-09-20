@@ -9,11 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Sin publicar]
 
-**Cinco fallos que no dan error.** Ninguno escribe una línea en el log, ninguno
+**Seis fallos que no dan error.** Ninguno escribe una línea en el log, ninguno
 rompe una prueba y ninguno se ve en pantalla: cuatro le dan al modelo algo
 distinto de lo que el propio prompt le promete, y el quinto infla la única
-cifra sobre la que cuelga el tope de gasto. Los cinco estaban medidos antes de
-tocarse y los cinco tienen una prueba que falla sobre el código viejo.
+cifra sobre la que cuelga el tope de gasto. Los seis estaban medidos antes de
+tocarse y los seis tienen una prueba que falla sobre el código viejo.
+
+Y una revisión adversarial de esos mismos arreglos encontró otros tres, uno de
+ellos una regresión que este trabajo acababa de introducir. Están abajo.
 
 ### Fix — el contador de Gemini multiplicaba por seis lo que se cobraba
 
@@ -36,6 +39,13 @@ también cuando el flujo se corta, que el proveedor cobra igual.
 
 Las filas ya guardadas siguen infladas: corregirlas hacia atrás es una decisión
 sobre datos, no un arreglo de código.
+
+**Y detener un turno ya no tira su factura.** Mandar el recuento una sola vez al
+final solo sirve si queda alguien escuchando al final, y Detener soltaba el canal
+en el instante del clic — con el hilo del proveedor todavía bloqueado leyendo la
+red. El turno quedaba apuntado a cero con el proveedor cobrando la entrada
+entera. Ahora el canal se conserva hasta que llega el recuento, y lo mismo al
+cerrar una pestaña a medias: la conversación se va, la fila del gasto se queda.
 
 ### Fix — una salida grande dejaba al modelo con una frase que apuntaba a la nada
 
@@ -63,6 +73,11 @@ donde acaba el recorte. Y el callejón lo señalaba el propio `readfile`, que
 remata sus recortes con «para el resto: readlines…». Ahora los dos lectores
 comparten las comprobaciones y solo `readfile` aplica su tope.
 
+De la misma familia, una línea más: con un volcado de una sola línea más larga
+que el tope —XML de `wevtutil`, JSON minificado— la respuesta decía «se ha
+cortado» arriba y «es el final del fichero» abajo. El modelo se queda con la
+segunda, que es la que suena a conclusión.
+
 ### Fix — con Ollama a pelo, Lucy perdía su prompt de sistema entero
 
 No se mandaba `num_ctx`. Ollama sirve 4096 tokens si nadie le dice nada, y lo
@@ -78,9 +93,10 @@ serve` a mano, en un servidor sin escritorio, lo sufre siempre.
 
 Se pide por petición y redondeado a potencias de dos, porque el contexto se paga
 en memoria —el mismo modelo ocupa 0,93 GB a 4096 y 4,31 GB a 32768— y porque
-cambiarlo obliga a Ollama a recargar. Un turno corto sigue pidiendo 4096. La
-destilación de memoria también lo lleva, y ahí importa más: un cristal mal
-formado se escribe de noche y nadie lo ve.
+cambiarlo obliga a Ollama a recargar. Un turno corto sigue pidiendo 4096. Lo
+llevan también los cuatro trabajos de fondo, y en la destilación de memoria
+importa más que en ninguno: un cristal mal formado se escribe de noche y nadie
+lo ve.
 
 ### Fix — una pestaña de fondo hablaba con el modo de la que se estaba mirando
 
@@ -89,6 +105,14 @@ conversación que habla: el modo automático y el presupuesto de pasos. Con una
 sola pestaña coinciden; con una de fondo siguiendo una cadena mientras el
 operador mira otra, a Lucy se le mandaba «los comandos NO se ejecutan solos […]
 NUNCA digas que ya lo ejecutaste» mientras el bucle se los ejecutaba.
+
+### Fix — una orden nueva salía con los pasos que gastó la anterior
+
+El mismo dato por el otro lado. El contador de pasos automáticos se renueva con
+cada orden, pero se renovaba **cuarenta líneas después** de armar el prompt que
+lo anuncia. Así que una orden que agotó sus pasos dejaba a la siguiente —recién
+escrita, sin haber hecho nada— leyendo «te quedan 0 pasos». El tope existe para
+cortar una cadena larga, no para castigar a la pregunta de después.
 
 ---
 
