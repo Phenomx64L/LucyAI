@@ -847,13 +847,15 @@ fn readlines(args: &str) -> ToolResult {
     // si entretanto apareció uno con ese nombre en una carpeta anterior.
     let path = resuelve(pedido).display().to_string();
     let label = format!("readlines {path} desde {desde}");
-    // Se reutiliza `readfile` para no tener dos lectores con dos criterios
-    // distintos sobre qué es un binario y qué codificación tiene un log.
-    let entero = readfile(&path);
-    if !entero.ok {
-        return ToolResult { label, ..entero };
-    }
-    let lineas: Vec<&str> = entero.body.lines().collect();
+    // `lee_texto` y NO `readfile`: el mismo lector —mismo criterio sobre qué es
+    // un binario y en qué codificación viene un log— pero SIN su recorte a
+    // 16 000 caracteres. Reutilizar `readfile` entero era heredar el tope del
+    // que esta función existe para escapar. Ver `lee_texto`.
+    let Leido { path, texto, aviso } = match lee_texto(&path, &label) {
+        Ok(l) => l,
+        Err(e) => return e,
+    };
+    let lineas: Vec<&str> = texto.lines().collect();
     let total = lineas.len();
     if desde > total {
         return ToolResult::err(
@@ -861,8 +863,37 @@ fn readlines(args: &str) -> ToolResult {
             format!("'{path}' tiene {total} líneas; pediste desde la {desde}."),
         );
     }
-    let fin = (desde - 1 + cuantas).min(total);
-    let tramo = lineas[desde - 1..fin].join("\n");
+    // ── EL TRAMO TAMBIÉN TIENE TOPE, Y ES EN CARACTERES ─────────────────────
+    //
+    // `MAX_LINES` acota las líneas, no el tamaño: quinientas líneas de un
+    // volcado XML de `wevtutil` son megabytes. Se cortan las que quepan en
+    // `MAX_CHARS` y la nota de abajo dice hasta dónde se llegó de verdad, que es
+    // lo que hace que la continuación apunte al sitio correcto.
+    //
+    // Al menos una siempre, aunque esa sola pase del tope: devolver cero líneas
+    // por una línea larga sería el callejón sin salida otra vez.
+    let tope = (desde - 1 + cuantas).min(total);
+    let mut fin = desde - 1;
+    let mut usados = 0usize;
+    for l in &lineas[desde - 1..tope] {
+        let c = l.chars().count() + 1;
+        if usados + c > MAX_CHARS && fin > desde - 1 {
+            break;
+        }
+        usados += c;
+        fin += 1;
+    }
+    let bruto = lineas[desde - 1..fin].join("\n");
+    // El único caso que el bucle no acota: UNA sola línea más larga que el tope.
+    let tramo = if bruto.chars().count() > MAX_CHARS {
+        format!(
+            "{}\n\n[…la línea {desde} mide {} caracteres y se ha cortado en {MAX_CHARS}…]",
+            bruto.chars().take(MAX_CHARS).collect::<String>(),
+            bruto.chars().count()
+        )
+    } else {
+        bruto
+    };
     // DÓNDE ESTÁ Y CUÁNTO QUEDA, en la propia respuesta. Sin eso, el modelo no
     // sabe si ha llegado al final y o para antes de tiempo o pide un tramo que
     // no existe.
@@ -871,47 +902,63 @@ fn readlines(args: &str) -> ToolResult {
     } else {
         format!("\n\n[líneas {desde}–{fin} de {total} — es el final del fichero]")
     };
-    ToolResult { label, body: format!("{tramo}{nota}"), ok: true }
+    ToolResult { label, body: format!("{tramo}{nota}{aviso}"), ok: true }
 }
 
-fn readfile(pedido: &str) -> ToolResult {
+/// Un fichero de texto leído entero, con la ruta donde se encontró de verdad.
+struct Leido {
+    path: String,
+    texto: String,
+    /// Lo que hay que decirle al modelo si la ruta que pidió no era la que se
+    /// acabó abriendo. Viaja pegado al cuerpo.
+    aviso: String,
+}
+
+/// Lee un fichero de texto entero: las mismas comprobaciones para los dos
+/// lectores, y **SIN el tope de caracteres**, que es de `readfile` y no del
+/// fichero.
+///
+/// EL FALLO QUE ESTO CIERRA. `readlines` reutilizaba `readfile` ENTERO para no
+/// tener dos criterios sobre qué es un binario y en qué codificación viene un
+/// log — la intención era buena, el alcance no. Heredaba también el recorte a
+/// 16 000 caracteres y partía en líneas lo YA RECORTADO, así que en un log de
+/// 3.000 líneas contestaba «tiene 770 líneas; pediste desde la 2900».
+///
+/// Eso no es quedarse corto: es decirle al modelo que el fichero ACABA donde
+/// acaba el recorte, con una cifra concreta y sin la menor señal de que falta
+/// nada. Y `readlines` existe exactamente para alcanzar lo que `readfile` no
+/// alcanza — su propio comentario dice que nació porque «lo que se busca casi
+/// siempre está al final». No llegaba al final de nada.
+fn lee_texto(pedido: &str, label: &str) -> Result<Leido, ToolResult> {
     let (p, aviso) = resuelto(pedido);
     // LA RESUELTA Y NO LA QUE PIDIÓ, en todas partes. El error tiene que decir
     // dónde se miró de verdad: «no se encuentra 'informe.txt'» deja al modelo
     // reintentando lo mismo, y «no se encuentra 'C:\Users\x\informe.txt'» le
     // dice en una línea que se buscó donde él no quería.
     let path = p.display().to_string();
-    let label = format!("readfile {path}");
+    let err = |m: String| Err(ToolResult::err(label.to_string(), m));
 
     let meta = match std::fs::metadata(&p) {
         Ok(m) => m,
         // El mensaje lleva la ruta. Sin ella, con tres lecturas en el mismo
         // turno el modelo no sabe cuál de las tres falló.
-        Err(e) => {
-            return ToolResult::err(label, format!("No se pudo abrir '{path}': {e}{aviso}"))
-        }
+        Err(e) => return err(format!("No se pudo abrir '{path}': {e}{aviso}")),
     };
     if meta.is_dir() {
-        return ToolResult::err(
-            label,
-            format!("'{path}' es una carpeta. Usa <TOOL>listdir:{path}</TOOL>."),
-        );
+        return err(format!("'{path}' es una carpeta. Usa <TOOL>listdir:{path}</TOOL>."));
     }
     if meta.len() > MAX_BYTES {
-        return ToolResult::err(
-            label,
-            format!(
-                "'{path}' pesa {:.1} MB y el máximo son {} MB. Si es un log, lee el final \
-                 con Get-Content -Tail.",
-                meta.len() as f64 / 1_048_576.0,
-                MAX_BYTES / 1_048_576
-            ),
-        );
+        return err(format!(
+            "'{path}' pesa {:.1} MB y el máximo son {} MB. Si es un log, lee el final \
+             con Get-Content -Tail.",
+            meta.len() as f64 / 1_048_576.0,
+            MAX_BYTES / 1_048_576
+        ));
     }
 
     let bytes = match std::fs::read(&p) {
         Ok(b) => b,
-        Err(e) => return ToolResult::err(label, format!("No se pudo leer '{path}': {e}")),
+        Err(e) => return err(format!("No se pudo leer '{path}': {e}")),
     };
     // ¿ES TEXTO? va ANTES que ¿en qué codificación?, y ese orden importa más de
     // lo que parece: un ejecutable empieza por `MZ` seguido de ceros, y todos
@@ -920,7 +967,7 @@ fn readfile(pedido: &str) -> ToolResult {
     // le mandaba al modelo lleno de caracteres nulos para que sacara
     // conclusiones sobre el ruido.
     if pinta_binario(&bytes) {
-        return ToolResult::err(label, format!("'{path}' es un fichero binario, no texto."));
+        return err(format!("'{path}' es un fichero binario, no texto."));
     }
     // Y ya sabiendo que es texto: UTF-8, y si no, la consola. Es lo que escriben
     // las herramientas nativas de Windows, y un volcado de `wevtutil` leído como
@@ -928,6 +975,15 @@ fn readfile(pedido: &str) -> ToolResult {
     let texto = match std::str::from_utf8(&bytes) {
         Ok(s) => s.to_string(),
         Err(_) => crate::shell::decode_console(&bytes),
+    };
+    Ok(Leido { path, texto, aviso })
+}
+
+fn readfile(pedido: &str) -> ToolResult {
+    let label = format!("readfile {}", resuelto(pedido).0.display());
+    let Leido { path, texto, aviso } = match lee_texto(pedido, &label) {
+        Ok(l) => l,
+        Err(e) => return e,
     };
 
     let total = texto.chars().count();
@@ -1498,5 +1554,124 @@ mod memoria_a_peticion {
             AVAILABLE.iter().any(|(n, _)| *n == "recall"),
             "no se le ofrece al modelo"
         );
+    }
+}
+
+#[cfg(test)]
+mod readlines_llega_al_final {
+    use super::*;
+
+    fn log_de(lineas: usize, nombre: &str) -> (std::path::PathBuf, String) {
+        let p = std::env::temp_dir().join(nombre);
+        let c: String = (1..=lineas)
+            .map(|i| format!("2026-09-19 08:{:02} el evento numero {i}\n", i % 60))
+            .collect();
+        std::fs::write(&p, &c).unwrap();
+        let r = p.to_string_lossy().to_string();
+        (p, r)
+    }
+
+    #[test]
+    fn el_final_de_un_log_largo_se_alcanza_de_verdad() {
+        // EL FALLO, Y NO ERA QUEDARSE CORTO. `readlines` reutilizaba `readfile`
+        // ENTERO —para no tener dos criterios sobre binarios y codificacion— y
+        // con el se traia su recorte a 16.000 caracteres. Partia en lineas lo YA
+        // RECORTADO, asi que en este fichero de 3.000 lineas contestaba «tiene
+        // 770 lineas; pediste desde la 2900»: una cifra concreta, sin la menor
+        // senal de que faltara nada, diciendole al modelo que el log ACABA ahi.
+        //
+        // Y `readlines` existe exactamente para alcanzar lo que `readfile` no
+        // alcanza: su propio comentario dice que nacio porque «lo que se busca
+        // casi siempre esta al final». No llegaba al final de nada.
+        let (p, ruta) = log_de(3_000, "lucy_tool_log_largo.log");
+        let r = readlines(&format!("{ruta}|2900|50"));
+        let _ = std::fs::remove_file(&p);
+
+        assert!(r.ok, "no alcanza el final: {}", r.body);
+        assert!(r.body.contains("el evento numero 2900"), "no trae lo que se pidio");
+        assert!(r.body.contains("el evento numero 2949"), "se queda corto dentro del tramo");
+        assert!(r.body.contains("de 3000"), "cuenta mal las lineas: {}", r.body);
+    }
+
+    #[test]
+    fn la_continuacion_que_sugiere_readfile_funciona_hasta_el_final() {
+        // El callejon completo, recorrido como lo recorre el modelo: `readfile`
+        // recorta y remata con «para el resto: readlines:...|desde|cuantas», y
+        // seguir esa instruccion tiene que llevar al final del fichero. Antes se
+        // agotaba a las pocas vueltas contra un total inventado.
+        let (p, ruta) = log_de(3_000, "lucy_tool_cadena.log");
+        let primero = readfile(&ruta);
+        assert!(primero.body.contains("recortado"), "el caso ni siquiera recorta");
+
+        let mut desde = 1usize;
+        let mut vueltas = 0;
+        let ultimo = loop {
+            let r = readlines(&format!("{ruta}|{desde}|500"));
+            assert!(r.ok, "vuelta {vueltas} desde {desde}: {}", r.body);
+            vueltas += 1;
+            assert!(vueltas < 20, "no converge: {} vueltas", vueltas);
+            if r.body.contains("final del fichero") {
+                break r;
+            }
+            // La propia nota dice por donde seguir; se lee de ahi y no se calcula,
+            // que es lo que hace el modelo.
+            let marca = format!("readlines:{ruta}|");
+            let i = r.body.find(&marca).expect("la nota no dice como seguir") + marca.len();
+            let resto = &r.body[i..];
+            desde = resto[..resto.find('|').unwrap()].parse().unwrap();
+        };
+        let _ = std::fs::remove_file(&p);
+        assert!(ultimo.body.contains("el evento numero 3000"), "la cadena no llega al final");
+    }
+
+    #[test]
+    fn un_tramo_enorme_se_acota_por_caracteres_y_lo_dice() {
+        // `MAX_LINES` acota LINEAS, no tamano: 500 lineas de un volcado XML de
+        // `wevtutil` son megabytes, y mandarlas enteras al proveedor cuesta mas
+        // que el turno entero. Se cortan las que quepan y la nota dice hasta
+        // donde se llego, que es lo que hace que la continuacion apunte bien.
+        let p = std::env::temp_dir().join("lucy_tool_lineas_gordas.log");
+        let c: String = (1..=200).map(|i| format!("{i} {}\n", "x".repeat(500))).collect();
+        std::fs::write(&p, &c).unwrap();
+        let r = readlines(&format!("{}|1|200", p.to_string_lossy()));
+        let _ = std::fs::remove_file(&p);
+
+        assert!(r.ok, "{}", r.body);
+        assert!(r.body.chars().count() <= MAX_CHARS + 200, "se paso del tope: {}", r.body.chars().count());
+        assert!(r.body.contains("de 200"), "no dice cuantas hay en total");
+        assert!(r.body.contains("Sigue con readlines"), "no dice como seguir tras el corte");
+    }
+
+    #[test]
+    fn una_sola_linea_mas_larga_que_el_tope_no_devuelve_el_vacio() {
+        // El unico caso que el bucle de arriba no acota. Devolver cero lineas
+        // por una linea larga seria el callejon sin salida otra vez, con la
+        // diferencia de que esta vez ni siquiera diria por que.
+        let p = std::env::temp_dir().join("lucy_tool_linea_unica.log");
+        std::fs::write(&p, "y".repeat(MAX_CHARS + 9_000)).unwrap();
+        let r = readlines(&format!("{}|1|1", p.to_string_lossy()));
+        let _ = std::fs::remove_file(&p);
+
+        assert!(r.ok, "{}", r.body);
+        assert!(r.body.starts_with("yyy"), "no devuelve nada del contenido");
+        assert!(r.body.contains("se ha cortado"), "corta en silencio: {}", r.body);
+    }
+
+    #[test]
+    fn los_dos_lectores_siguen_rechazando_lo_mismo() {
+        // La razon por la que `readlines` reutilizaba `readfile` era buena: un
+        // solo criterio sobre que es un binario y en que codificacion viene un
+        // log. Al separarlos, eso es lo que habia que no perder.
+        let p = std::env::temp_dir().join("lucy_tool_dos_lectores.dat");
+        std::fs::write(&p, [0x4Du8, 0x5A, 0x00, 0x00, 0x00, 0x41]).unwrap();
+        let rf = readfile(&p.to_string_lossy());
+        let rl = readlines(&format!("{}|1|10", p.to_string_lossy()));
+        let _ = std::fs::remove_file(&p);
+        assert!(!rf.ok && rf.body.contains("binario"), "readfile: {}", rf.body);
+        assert!(!rl.ok && rl.body.contains("binario"), "readlines: {}", rl.body);
+
+        // Y una carpeta, que es el otro error que el modelo se come a menudo.
+        let d = std::env::temp_dir().to_string_lossy().to_string();
+        assert!(readlines(&format!("{d}|1|10")).body.contains("carpeta"));
     }
 }
