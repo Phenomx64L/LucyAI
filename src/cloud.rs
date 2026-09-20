@@ -758,7 +758,25 @@ fn funde_uso(antes: (u32, u32), nuevo: (u32, u32)) -> (u32, u32) {
 /// buena. Lo que estaba mal era mandarlo tantas veces.
 ///
 /// El orden se mantiene: `stream` lo suelta antes de devolver, y `Done` lo manda
-/// `start_cancellable` DESPUÉS de que `stream` devuelva.
+/// `start_cancellable` DESPUÉS de que `stream` devuelva. Dicho al revés, que es
+/// como lo necesita quien consume: **si te llegó `Done`, ya te llegó el uso**.
+///
+/// ── Y LO QUE ESTO NO PUEDE GARANTIZAR ───────────────────────────────────────
+///
+/// Que alguien esté escuchando. Mandar un recuento al final solo sirve si el
+/// `Receiver` sigue vivo al final, y quien lo suelta antes se queda sin él — el
+/// `let _ =` de aquí abajo se traga el error y nadie se entera.
+///
+/// Eso vale para dos consumidores de esta caja, y los dos lo saben:
+///
+/// - El shell lo resolvió: al detener un turno mueve el canal a su lista de
+///   cobros pendientes en vez de soltarlo. Antes lo soltaba, y un turno
+///   detenido se apuntaba a cero con el proveedor cobrando la entrada entera.
+/// - `titles` y `suggest` usan `recv_timeout` y ABANDONAN el canal cuando vence
+///   el plazo. Si vence, ese turno no deja recuento. Es asumido: un título que
+///   tarda más de su plazo es un turno que tampoco sirvió, y montarles la
+///   maquinaria de cobros pendientes por eso sería más código del que arregla.
+///   Lo que no se puede es creer que está cubierto.
 struct UsoDelTurno<'a> {
     tx: &'a std::sync::mpsc::Sender<ChatEvent>,
     uso: Option<(u32, u32)>,
@@ -1531,3 +1549,4 @@ mod un_recuento_por_llamada {
         assert_eq!(funde_uso((120, 45), (0, 0)), (120, 45));
     }
 }
+
