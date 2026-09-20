@@ -91,12 +91,19 @@ mensaje de error. **Aquí no se veía** porque la aplicación de escritorio de
 Ollama arranca el servidor con el contexto en 262144; quien levanta `ollama
 serve` a mano, en un servidor sin escritorio, lo sufre siempre.
 
-Se pide por petición y redondeado a potencias de dos, porque el contexto se paga
-en memoria —el mismo modelo ocupa 0,93 GB a 4096 y 4,31 GB a 32768— y porque
-cambiarlo obliga a Ollama a recargar. Un turno corto sigue pidiendo 4096. Lo
-llevan también los cuatro trabajos de fondo, y en la destilación de memoria
-importa más que en ninguno: un cristal mal formado se escribe de noche y nadie
-lo ve.
+Se pide **por petición** y redondeado a potencias de dos, porque el contexto se
+paga en memoria —el mismo modelo ocupa 0,93 GB a 4096 y 5,40 GB en su máximo— y
+porque cambiarlo obliga a Ollama a recargar el modelo. Un turno corto sigue
+pidiendo 4096, o sea exactamente lo que pedía antes. Lo llevan también los
+cuatro trabajos de fondo, y en la destilación de memoria importa más que en
+ninguno: un cristal mal formado se escribe de noche y nadie lo ve.
+
+El techo son 65.536 y no 32.768, que es donde lo puse primero. Medido, un
+prompt de sistema bien cargado son 27.230 caracteres, y con el tope de historia
+detrás pasan de 67.000: con el techo bajo, ese turno volvía a recortar por el
+principio —y en una máquina con la aplicación de escritorio de Ollama, donde
+antes funcionaba. Subirlo no le cuesta nada a quien no lo necesita, y no se
+puede pedir un imposible: Ollama recorta al máximo del propio modelo.
 
 ### Fix — una pestaña de fondo hablaba con el modo de la que se estaba mirando
 
