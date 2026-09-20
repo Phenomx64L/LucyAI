@@ -17,12 +17,27 @@ const OLLAMA: &str = "http://localhost:11434";
 /// mensaje de sistema.
 const CTX_MINIMO: u32 = 4_096;
 
-/// El techo. Cubre el caso peor de Lucy —`turns::MAX_HISTORY_CHARS` más el
-/// prompt de sistema— y se para ahí porque el contexto se paga en memoria: en
-/// una medición sobre `qwen3:0.6b`, el mismo modelo ocupa 0,93 GB a 4096 y
-/// **4,31 GB a 32768**. Pedir el techo siempre sería cobrarle 3,4 GB a quien
-/// solo escribió "hola".
-const CTX_MAXIMO: u32 = 32_768;
+/// El techo.
+///
+/// Está en 65536 y no en 32768, que es donde lo puse primero. Con 32768 el caso
+/// peor de Lucy NO cabía: el prompt de sistema bien cargado —skills, memorias,
+/// patrones, cola del log— llega a 27.230 caracteres, y con
+/// `turns::MAX_HISTORY_CHARS` detrás son 67.230, o sea unos 35.700 tokens. Pedir
+/// 32768 ahí es recortar, y encima recortar **por debajo de lo que el servidor
+/// daba** a quien tenga `OLLAMA_CONTEXT_LENGTH` más alto: el arreglo habría
+/// reintroducido el fallo que viene a cerrar, solo que para menos gente.
+///
+/// Subirlo no le cuesta nada a quien no lo necesita, porque esto se pide POR
+/// PETICIÓN: un turno corto sigue pidiendo 4096. Y no puede pedir un imposible,
+/// porque **Ollama recorta al máximo del propio modelo** — medido con `/api/ps`
+/// sobre `qwen3:0.6b`, que tiene 40.960: pedirle 65536 lo carga con 40.960, y
+/// pedirle 131072 también. Nunca da error.
+///
+/// Sigue habiendo techo porque el contexto se paga en memoria aunque no se use:
+/// ese mismo modelo ocupa 0,93 GB a 4096, 4,31 GB a 32768 y 5,40 GB en su
+/// máximo. Lo que se evita es pedir un número absurdo, no pedir lo que hace
+/// falta.
+const CTX_MAXIMO: u32 = 65_536;
 
 /// Caracteres por token, a la baja **a propósito**.
 ///
