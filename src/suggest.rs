@@ -547,7 +547,13 @@ pub fn pide(ctx: &str, modelo: &str) -> Result<(Vec<Chip>, u32, u32, String), St
         // no se le da más presupuesto, se le apaga el rumiar.
         "think": false,
         // Y con eso sobra la mitad: cuatro atajos son cuatro líneas cortas.
-        "options": { "temperature": 0.4, "num_predict": 350 },
+        "options": {
+            "temperature": 0.4,
+            "num_predict": 350,
+            // Por lo mismo que en `chat`: sin esto Ollama sirve 4096 y
+            // descarta por el principio, que es donde esta el sistema.
+            "num_ctx": crate::chat::num_ctx(SISTEMA.chars().count() + ctx.chars().count()),
+        },
     });
     let resp = ureq::post(&format!("{OLLAMA}/api/chat"))
         .set("content-type", "application/json")

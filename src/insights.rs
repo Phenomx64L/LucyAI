@@ -417,7 +417,15 @@ fn pregunta(texto: &str, modelo: &str) -> Result<(String, u32, u32), String> {
             { "role": "user", "content": texto },
         ],
         "stream": false,
-        "options": { "temperature": 0.4, "num_predict": 800 },
+        "options": {
+            "temperature": 0.4,
+            "num_predict": 800,
+            // Por lo mismo que en `chat`: sin esto Ollama sirve 4096 y
+            // descarta por el principio, que es donde esta el sistema.
+            // Aqui hace falta de verdad: `MAX_GRUPO` son veinte filas de
+            // hasta 370 caracteres, ~7.400 mas `SISTEMA`. Roza los 4096.
+            "num_ctx": crate::chat::num_ctx(SISTEMA.chars().count() + texto.chars().count()),
+        },
     });
     let resp = ureq::post("http://localhost:11434/api/chat")
         .set("content-type", "application/json")
@@ -940,3 +948,5 @@ mod tests {
         assert!(!p.contains("3."));
     }
 }
+
+// ═══════════════ TEMPORAL — REPRODUCCION, BORRAR ═══════════════

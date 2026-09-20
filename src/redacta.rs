@@ -280,7 +280,16 @@ fn pregunta(m: &Material, modelo: &str) -> Result<String, String> {
         "think": false,
         // Frío a propósito: aquí no se quiere creatividad, se quiere que repita
         // lo que se le ha dado con mejores palabras.
-        "options": { "temperature": 0.2, "num_predict": NUM_PREDICT },
+        "options": {
+            "temperature": 0.2,
+            "num_predict": NUM_PREDICT,
+            // Por lo mismo que en `chat`: sin esto Ollama sirve 4096 y
+            // descarta por el principio, que es donde esta el sistema.
+            // Aqui la entrada es corta y casi siempre saldran los 4096 de
+            // siempre. Se pide igual porque el tamano lo trae un aviso del
+            // sistema, y el detalle de un aviso no lo acota nadie.
+            "num_ctx": crate::chat::num_ctx(SISTEMA.chars().count() + usuario.chars().count()),
+        },
     });
     let resp = ureq::post(&format!("{OLLAMA}/api/chat"))
         .set("content-type", "application/json")
