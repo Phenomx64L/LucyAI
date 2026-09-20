@@ -7,6 +7,91 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ---
 
+## [Sin publicar]
+
+**Cinco fallos que no dan error.** Ninguno escribe una línea en el log, ninguno
+rompe una prueba y ninguno se ve en pantalla: cuatro le dan al modelo algo
+distinto de lo que el propio prompt le promete, y el quinto infla la única
+cifra sobre la que cuelga el tope de gasto. Los cinco estaban medidos antes de
+tocarse y los cinco tienen una prueba que falla sobre el código viejo.
+
+### Fix — el contador de Gemini multiplicaba por seis lo que se cobraba
+
+`usageMetadata` de Gemini es **acumulado y viaja en TODAS las tramas**, no en la
+última. Se mandaba un evento de uso por cada trama que lo trajera, y quien lo
+recibe suma: la entrada se contaba una vez por trozo de texto y la salida salía
+como la suma de una serie creciente.
+
+Sobre la base real: 174 llamadas guardadas como **1.098 filas** —6,3 por
+llamada—, la entrada 5,1× y la salida 8,8× por encima de lo cobrado. El tope de
+gasto cuelga de esa cifra, así que el automático se apagaba antes de tiempo por
+un número inventado, y el gasto del día y del mes eran del mismo material.
+
+No era solo Gemini. Anthropic reparte los campos en dos tramas y sumaba un token
+de salida de más en cada turno; los compatibles con OpenAI meten `"usage": null`
+en cada trama de texto, que se leía como un cero y escribía una fila vacía por
+cada trozo. Ahora se funde quedándose con el máximo de cada campo y sale **un
+solo recuento por llamada**, por un guardia que salta al cerrarse el flujo —
+también cuando el flujo se corta, que el proveedor cobra igual.
+
+Las filas ya guardadas siguen infladas: corregirlas hacia atrás es una decisión
+sobre datos, no un arreglo de código.
+
+### Fix — una salida grande dejaba al modelo con una frase que apuntaba a la nada
+
+Cuando un comando devuelve un volcado grande, entra en la conversación como
+turno del operador y detrás va uno que dice «su salida literal está en el turno
+anterior». Con 45.000 caracteres contra los 40.000 de presupuesto, ese bloque no
+cabía y **se tiraba entero**: sobrevivía un turno de 84 caracteres señalando algo
+que no viajaba. Ni la salida, ni la pregunta que la provocó.
+
+Y Lucy no puede notarlo —lo que recibe es coherente— así que contesta igual,
+sobre nada. Ahora se recorta por el centro conservando los dos extremos: viajan
+39.883 de los 45.000, con la cabecera que dice de qué comando es y el final
+donde está el error.
+
+### Fix — `readlines` decía que un log de 3.000 líneas tenía 770
+
+Reutilizaba `readfile` entero para no tener dos criterios sobre qué es un
+binario y en qué codificación viene un log — buena intención, alcance
+equivocado: se traía también su recorte a 16.000 caracteres y partía en líneas
+**lo ya recortado**.
+
+No era quedarse corto. Era responder «tiene 770 líneas; pediste desde la 2900»:
+una cifra concreta, sin señal de que faltara nada, diciendo que el fichero acaba
+donde acaba el recorte. Y el callejón lo señalaba el propio `readfile`, que
+remata sus recortes con «para el resto: readlines…». Ahora los dos lectores
+comparten las comprobaciones y solo `readfile` aplica su tope.
+
+### Fix — con Ollama a pelo, Lucy perdía su prompt de sistema entero
+
+No se mandaba `num_ctx`. Ollama sirve 4096 tokens si nadie le dice nada, y lo
+que no cabe lo descarta **por el principio**, que es donde vive el mensaje de
+sistema. Medido con una petición del tamaño real de Lucy y una palabra puesta en
+su primera línea: a 4096 el modelo no la ve, a 32768 sí.
+
+En ese estado Lucy no sabe que puede ejecutar nada —las instrucciones de
+`<TOOL>` y `<EXECUTE>` viven en el sistema— y se queda charlando, sin un solo
+mensaje de error. **Aquí no se veía** porque la aplicación de escritorio de
+Ollama arranca el servidor con el contexto en 262144; quien levanta `ollama
+serve` a mano, en un servidor sin escritorio, lo sufre siempre.
+
+Se pide por petición y redondeado a potencias de dos, porque el contexto se paga
+en memoria —el mismo modelo ocupa 0,93 GB a 4096 y 4,31 GB a 32768— y porque
+cambiarlo obliga a Ollama a recargar. Un turno corto sigue pidiendo 4096. La
+destilación de memoria también lo lleva, y ahí importa más: un cristal mal
+formado se escribe de noche y nadie lo ve.
+
+### Fix — una pestaña de fondo hablaba con el modo de la que se estaba mirando
+
+El prompt se armaba con la pestaña **visible** para dos datos que son de la
+conversación que habla: el modo automático y el presupuesto de pasos. Con una
+sola pestaña coinciden; con una de fondo siguiendo una cadena mientras el
+operador mira otra, a Lucy se le mandaba «los comandos NO se ejecutan solos […]
+NUNCA digas que ya lo ejecutaste» mientras el bucle se los ejecutaba.
+
+---
+
 ## [2.1.1] — 2026-09-17
 
 **Actualización de seguridad.** La 2.1.0 salió el 11 con una versión de `rustls`
