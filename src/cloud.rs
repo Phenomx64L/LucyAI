@@ -599,6 +599,8 @@ fn stream(
     // perdidos: ni error, ni respuesta, ni pista. Es lo que pasó.
     let mut tokens = 0usize;
     let mut motivo: Option<String> = None;
+    // Se acumula aquí y sale UNA vez, al soltarse. Ver `UsoDelTurno`.
+    let mut uso = UsoDelTurno::nuevo(tx);
 
     for line in reader.lines() {
         // El operador pidió parar. No se cierra el socket a mano: basta con
@@ -620,10 +622,11 @@ fn stream(
         if let Some(r) = stop_reason(p, &v) {
             motivo = Some(r);
         }
-        // El uso llega en la última trama y solo a veces. Se manda en cuanto
-        // aparece: esperar al final del bucle lo perdería si el flujo se corta.
-        if let Some((i, o)) = usage(p, &v) {
-            let _ = tx.send(ChatEvent::Usage(i, o));
+        // Cada casa lo manda a su ritmo —Gemini en cada trama y acumulado,
+        // Anthropic partido en dos, los demás una vez al final— así que aquí
+        // solo se anota. Quien decide qué sale es `UsoDelTurno`.
+        if let Some(u) = usage(p, &v) {
+            uso.anota(u);
         }
         if let Some(t) = extract_delta(p, &v) {
             if !t.is_empty() {
@@ -646,6 +649,11 @@ fn stream(
     //
     // Se manda antes que `Done` a propósito: quien lo recibe tiene que poder
     // marcar ESE mensaje, y después de `Done` la pestaña ya lo ha cerrado.
+    //
+    // Y el uso sale antes que el corte, que es donde salía cuando iba dentro del
+    // bucle. Explícito para que el camino normal no dependa de dónde acabe la
+    // función: las cuatro salidas de arriba lo sueltan solas.
+    drop(uso);
     if tokens > 0 {
         if let Some(r) = &motivo {
             let _ = tx.send(ChatEvent::Corte(r.clone()));
@@ -711,6 +719,70 @@ pub fn usage(p: Provider, v: &serde_json::Value) -> Option<(u32, u32)> {
         _ => {
             let u = v.get("usage")?;
             Some((n(u.get("prompt_tokens")), n(u.get("completion_tokens"))))
+        }
+    }
+}
+
+/// Funde dos lecturas de uso quedándose con **el máximo de cada campo**.
+///
+/// No se suman, y la diferencia entre sumar y fundir es la factura entera:
+///
+/// - **Gemini manda `usageMetadata` ACUMULADO en TODAS las tramas**, no en la
+///   última. Un turno de sesenta tramas emitía sesenta recuentos, cada uno con
+///   el total hasta ese punto, y quien los suma acaba con la suma de una serie
+///   creciente. Medido sobre la base real: 174 llamadas guardadas como 1.098
+///   filas, con la entrada 5,1× y la salida 8,8× por encima de lo cobrado.
+/// - **Anthropic reparte los campos**: `message_start` trae la entrada y un
+///   `output_tokens: 1` de relleno, `message_delta` trae la salida de verdad.
+///   El máximo por campo coge cada uno de donde viene, y de paso se lleva ese
+///   +1 que se sumaba a la salida de cada turno.
+/// - **Los compatibles con OpenAI** lo mandan una sola vez, así que el máximo
+///   es ese mismo número. Sus tramas intermedias llevan `"usage": null`, que se
+///   lee como `(0, 0)`: fundir lo descarta, sumar lo colaba como una fila de
+///   ceros por cada trozo de texto.
+///
+/// Ninguno de los cuatro protocolos manda INCREMENTOS, que es el único caso en
+/// el que sumar sería lo correcto. Si alguna casa empieza a hacerlo, esta
+/// función es el sitio donde se nota.
+fn funde_uso(antes: (u32, u32), nuevo: (u32, u32)) -> (u32, u32) {
+    (antes.0.max(nuevo.0), antes.1.max(nuevo.1))
+}
+
+/// Acumula el uso del turno y lo manda **una sola vez**, al soltarse.
+///
+/// Va por `Drop` y no por una línea al final del bucle porque el bucle tiene
+/// cuatro salidas —parada del operador, error de lectura, receptor cerrado y
+/// final normal— y el proveedor cobra también los flujos que se cortan. Con la
+/// línea al final, tres de las cuatro salidas perdían el recuento; ésa era la
+/// razón que daba el comentario para mandarlo trama a trama, y sigue siendo
+/// buena. Lo que estaba mal era mandarlo tantas veces.
+///
+/// El orden se mantiene: `stream` lo suelta antes de devolver, y `Done` lo manda
+/// `start_cancellable` DESPUÉS de que `stream` devuelva.
+struct UsoDelTurno<'a> {
+    tx: &'a std::sync::mpsc::Sender<ChatEvent>,
+    uso: Option<(u32, u32)>,
+}
+
+impl<'a> UsoDelTurno<'a> {
+    fn nuevo(tx: &'a std::sync::mpsc::Sender<ChatEvent>) -> Self {
+        Self { tx, uso: None }
+    }
+
+    fn anota(&mut self, nuevo: (u32, u32)) {
+        self.uso = Some(match self.uso {
+            Some(antes) => funde_uso(antes, nuevo),
+            None => nuevo,
+        });
+    }
+}
+
+impl Drop for UsoDelTurno<'_> {
+    fn drop(&mut self) {
+        // Un (0, 0) no se manda: no dice nada y el shell escribe una fila en la
+        // tabla de gasto por cada evento que recibe.
+        if let Some((i, o)) = self.uso.take().filter(|&(i, o)| i > 0 || o > 0) {
+            let _ = self.tx.send(ChatEvent::Usage(i, o));
         }
     }
 }
@@ -1310,5 +1382,152 @@ mod recuento_de_los_compatibles {
         // un flujo son texto y no traen uso. Un cero por defecto seria
         // indistinguible de «salio gratis».
         assert_eq!(usage(Provider::OpenAi, &json!({"choices":[{"delta":{"content":"x"}}]})), None);
+    }
+}
+
+#[cfg(test)]
+mod un_recuento_por_llamada {
+    use super::*;
+    use serde_json::json;
+
+    /// Pasa las tramas por donde las pasa `stream` y devuelve los `Usage` que
+    /// salen por el canal. Es el bucle sin la red: lo que se prueba es la
+    /// decisión de cuántos eventos salen y con qué cifras.
+    fn recuentos(p: Provider, tramas: &[serde_json::Value]) -> Vec<(u32, u32)> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        {
+            let mut uso = UsoDelTurno::nuevo(&tx);
+            for v in tramas {
+                if let Some(u) = usage(p, v) {
+                    uso.anota(u);
+                }
+            }
+        }
+        drop(tx);
+        rx.into_iter()
+            .filter_map(|e| match e {
+                ChatEvent::Usage(i, o) => Some((i, o)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn gemini_manda_el_acumulado_en_cada_trama_y_se_contaba_una_vez_por_trama() {
+        // ESTO ES LO QUE SE VEÍA EN LA FACTURA. `usageMetadata` de Gemini es
+        // ACUMULADO y viaja en TODAS las tramas, no en la última. Cada una
+        // emitía su propio `Usage`, y el shell suma: la entrada se contaba una
+        // vez por trozo de texto y la salida salía como la suma de una serie
+        // creciente.
+        //
+        // Sobre la base real del operador: 174 llamadas a Gemini guardadas como
+        // 1.098 filas —6,3 por llamada—, la entrada 5,1× y la salida 8,8× por
+        // encima de lo cobrado. Con el tope de gasto colgando de esa cifra, el
+        // automático se apagaba antes de tiempo por un número inventado.
+        let tramas: Vec<_> = [(3, "Voy"), (17, " a"), (64, " mirar"), (128, " el registro.")]
+            .iter()
+            .map(|(salida, texto)| {
+                json!({
+                    "candidates": [{"content": {"parts": [{"text": texto}], "role": "model"}}],
+                    "usageMetadata": {
+                        "promptTokenCount": 1042,
+                        "candidatesTokenCount": salida,
+                        "totalTokenCount": 1042 + salida
+                    }
+                })
+            })
+            .collect();
+
+        let r = recuentos(Provider::Gemini, &tramas);
+        assert_eq!(r.len(), 1, "una llamada, un recuento — salían {}", r.len());
+        assert_eq!(
+            r[0],
+            (1042, 128),
+            "el acumulado final, no la suma de los acumulados (4168, 212)"
+        );
+    }
+
+    #[test]
+    fn anthropic_reparte_los_campos_y_el_relleno_de_salida_no_se_suma() {
+        // `message_start` trae la entrada —los tres campos— y un `output_tokens`
+        // de relleno que vale 1. `message_delta` trae la salida de verdad y no
+        // repite la entrada. Sumando salían 1 + 140 de salida; cogiendo la
+        // última se perdían los 2.075 de entrada enteros, que es lo que les
+        // pasaba a `titles` y `suggest`, que asignan en vez de acumular.
+        let tramas = vec![
+            json!({"type": "message_start", "message": {"usage": {
+                "input_tokens": 53,
+                "cache_creation_input_tokens": 2022,
+                "cache_read_input_tokens": 0,
+                "output_tokens": 1
+            }}}),
+            json!({"type": "content_block_delta", "delta": {"text": "hola"}}),
+            json!({"type": "message_delta", "usage": {"output_tokens": 140}}),
+        ];
+
+        let r = recuentos(Provider::Anthropic, &tramas);
+        assert_eq!(r.len(), 1, "una llamada, un recuento");
+        assert_eq!(r[0], (2075, 140), "entrada del start, salida del delta, sin el +1");
+    }
+
+    #[test]
+    fn los_nulos_de_los_compatibles_ya_no_escriben_filas_de_ceros() {
+        // Con `include_usage`, OpenAI mete `"usage": null` en cada trama de
+        // texto. `usage()` lo lee como `(0, 0)` —no como «no hay»— así que cada
+        // trozo emitía un `Usage(0, 0)` y el shell escribía una fila vacía en la
+        // tabla de gasto por cada uno. El recuento de verdad llega al final.
+        let tramas = vec![
+            json!({"choices": [{"delta": {"content": "hola"}}], "usage": null}),
+            json!({"choices": [{"delta": {"content": " mundo"}}], "usage": null}),
+            json!({"choices": [], "usage": {"prompt_tokens": 120, "completion_tokens": 45}}),
+        ];
+
+        let r = recuentos(Provider::OpenAi, &tramas);
+        assert_eq!(r.len(), 1, "una llamada, un recuento");
+        assert_eq!(r[0], (120, 45));
+    }
+
+    #[test]
+    fn un_flujo_que_se_corta_no_pierde_lo_que_ya_se_cobro() {
+        // La razón por la que esto va en un `Drop` y no en una línea al final
+        // del bucle: el bucle sale por cuatro sitios —parada, error de lectura,
+        // receptor cerrado, final normal— y el proveedor cobra el flujo aunque
+        // se corte. Aquí se simula la parada del operador soltando el guardia a
+        // media secuencia.
+        let (tx, rx) = std::sync::mpsc::channel();
+        {
+            let mut uso = UsoDelTurno::nuevo(&tx);
+            uso.anota(usage(
+                Provider::Gemini,
+                &json!({"usageMetadata": {"promptTokenCount": 1042, "candidatesTokenCount": 17}}),
+            ).unwrap());
+            // Aquí el operador pulsa Detener: `stream` hace `return Ok(())`.
+        }
+        drop(tx);
+        let r: Vec<_> = rx.into_iter().collect();
+        assert!(
+            matches!(r.as_slice(), [ChatEvent::Usage(1042, 17)]),
+            "el corte tiene que dejar apuntado lo consumido: {r:?}"
+        );
+    }
+
+    #[test]
+    fn un_turno_sin_recuento_no_inventa_una_fila() {
+        // Ollama no cobra y no manda uso; una llamada que falla antes de la
+        // primera trama tampoco. Un `Usage(0, 0)` ahí es una fila en la tabla de
+        // gasto que dice «esta llamada salió gratis», que no es lo mismo que «no
+        // se sabe».
+        assert!(recuentos(Provider::Anthropic, &[json!({"type": "ping"})]).is_empty());
+        assert!(recuentos(Provider::OpenAi, &[json!({"usage": null})]).is_empty());
+    }
+
+    #[test]
+    fn fundir_coge_el_maximo_de_cada_campo_por_separado() {
+        // Que es la propiedad de la que cuelgan las cuatro pruebas de arriba:
+        // un campo que llega en una trama y el otro en otra acaban juntos, y
+        // ninguno de los dos se suma consigo mismo.
+        assert_eq!(funde_uso((2075, 1), (0, 140)), (2075, 140));
+        assert_eq!(funde_uso((1042, 17), (1042, 128)), (1042, 128));
+        assert_eq!(funde_uso((120, 45), (0, 0)), (120, 45));
     }
 }
