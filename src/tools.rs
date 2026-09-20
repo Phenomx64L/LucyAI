@@ -845,18 +845,29 @@ fn readlines(args: &str) -> ToolResult {
     // abajo apunte al MISMO fichero que se acaba de leer. Con la relativa, el
     // siguiente tramo vuelve a pasar por la búsqueda y puede caer en otro sitio
     // si entretanto apareció uno con ese nombre en una carpeta anterior.
-    let path = resuelve(pedido).display().to_string();
-    let label = format!("readlines {path} desde {desde}");
+    // LA PEDIDA Y NO LA RESUELTA, que es lo que se le pasa abajo. `lee_texto`
+    // decide si avisar de una ruta relativa comparando lo resuelto con lo que se
+    // pidio; dándole la resuelta compara algo consigo mismo y no avisa NUNCA.
+    // `readfile` con esa misma ruta si avisaba, asi que los dos lectores decian
+    // cosas distintas del mismo fichero — y compartir codigo era justamente para
+    // que no pasara eso.
+    let label = format!("readlines {} desde {desde}", resuelve(pedido).display());
     // `lee_texto` y NO `readfile`: el mismo lector —mismo criterio sobre qué es
     // un binario y en qué codificación viene un log— pero SIN su recorte a
     // 16 000 caracteres. Reutilizar `readfile` entero era heredar el tope del
     // que esta función existe para escapar. Ver `lee_texto`.
-    let Leido { path, texto, aviso } = match lee_texto(&path, &label) {
+    let Leido { path, texto, aviso } = match lee_texto(pedido, &label) {
         Ok(l) => l,
         Err(e) => return e,
     };
-    let lineas: Vec<&str> = texto.lines().collect();
-    let total = lineas.len();
+    // ── SE CUENTA, NO SE INDEXA ─────────────────────────────────────────────
+    //
+    // Aqui habia un `Vec<&str>` con TODAS las lineas. `MAX_BYTES` acota el
+    // fichero a 8 MB pero no el indice: un log de lineas cortas son millones de
+    // entradas de dieciseis bytes, o sea decenas de megas de punteros para leer
+    // quinientas lineas. Recorrer cuesta dos pasadas sobre texto que ya esta en
+    // memoria y no reserva nada.
+    let total = texto.lines().count();
     if desde > total {
         return ToolResult::err(
             label,
@@ -872,18 +883,21 @@ fn readlines(args: &str) -> ToolResult {
     //
     // Al menos una siempre, aunque esa sola pase del tope: devolver cero líneas
     // por una línea larga sería el callejón sin salida otra vez.
-    let tope = (desde - 1 + cuantas).min(total);
     let mut fin = desde - 1;
     let mut usados = 0usize;
-    for l in &lineas[desde - 1..tope] {
+    let mut bruto = String::new();
+    for l in texto.lines().skip(desde - 1).take(cuantas) {
         let c = l.chars().count() + 1;
         if usados + c > MAX_CHARS && fin > desde - 1 {
             break;
         }
+        if fin > desde - 1 {
+            bruto.push('\n');
+        }
+        bruto.push_str(l);
         usados += c;
         fin += 1;
     }
-    let bruto = lineas[desde - 1..fin].join("\n");
     // El único caso que el bucle no acota: UNA sola línea más larga que el tope.
     let largo = bruto.chars().count();
     let cortada = largo > MAX_CHARS;
