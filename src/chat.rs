@@ -170,11 +170,26 @@ pub fn start_ollama(
                 m
             })
             .collect();
-        // Lo que de verdad va a viajar, para pedir el contexto que hace falta y
-        // no uno inventado. Se cuenta sobre los mensajes ya armados: las
-        // imágenes en base64 también ocupan contexto, y son lo más gordo que
-        // manda esta función.
-        let tamano: usize = msgs.iter().map(|m| m.to_string().chars().count()).sum();
+        // ── SE MIDE SOBRE LOS TURNOS, NO SOBRE EL JSON ──────────────────────
+        //
+        // Contarlo sobre `msgs` ya serializados parecía lo más fiel —«lo que de
+        // verdad va a viajar»— y es justo lo que lo rompía: ahí las imágenes
+        // están en base64, y el base64 no tiene NADA que ver con lo que la
+        // imagen ocupa en el contexto del modelo.
+        //
+        // Medido: una captura de 200 KB da 266.722 caracteres de mensaje, o sea
+        // 133.361 tokens estimados, o sea el techo. **Cualquier captura
+        // adjunta fijaba `num_ctx` en 32768** — recargando el modelo y pidiendo
+        // 4,31 GB por una imagen que en tokens de visión vale unos mil.
+        //
+        // Se cuenta como lo cuenta `turns::weight`, que es la misma pregunta ya
+        // resuelta en esta casa: el texto tal cual y una asignación fija por
+        // imagen. Con eso la misma captura da 6.014 caracteres y sube un solo
+        // escalón, a 8192.
+        let tamano: usize = turns
+            .iter()
+            .map(|t| t.text.chars().count() + t.images.len() * crate::turns::IMAGE_COST_CHARS)
+            .sum();
         let body = serde_json::json!({
             "model": model,
             "messages": msgs,
@@ -364,17 +379,39 @@ mod el_contexto_que_se_le_pide_a_ollama {
     #[test]
     fn la_peticion_lleva_el_campo_puesto() {
         // LA LINEA QUE ENCIENDE LA PIEZA. Toda la funcion de arriba no sirve de
-        // nada si el cuerpo sale sin `options`, que es exactamente lo que pasaba:
-        // `num_ctx` no se mandaba, Ollama servia 4096 y tiraba el sistema.
+        // nada si el cuerpo sale sin `options`, que es exactamente lo que
+        // pasaba: `num_ctx` no se mandaba, Ollama servia 4096 y tiraba el
+        // sistema.
+        //
+        // ANCLADO EN LA FIRMA Y EN LA LLAMADA, no en "/api/chat". La primera
+        // version buscaba esa cadena y casaba con SU PROPIO LITERAL, tres lineas
+        // mas abajo en este mismo modulo: el tramo que examinaba acababa siendo
+        // el fichero casi entero, asi que comprobaba «aparece en algun sitio» y
+        // no «aparece en la peticion». Cazaba el fallo por casualidad.
         let fuente = include_str!("chat.rs");
-        let i = fuente
-            .find("\"/api/chat\"")
-            .or_else(|| fuente.find("/api/chat"))
-            .expect("ya no se llama a /api/chat");
-        let antes = &fuente[..i];
+        let firma = "\npub fn start_ollama(";
+        assert_eq!(fuente.matches(firma).count(), 1, "la firma de start_ollama ya no es unica");
+        let tras = fuente.split(firma).nth(1).expect("ya no existe start_ollama");
+        // Desde la firma hasta la llamada: justo el trozo que arma el cuerpo.
+        let arma = &tras[..tras.find("ureq::post").expect("start_ollama ya no hace la peticion")];
         assert!(
-            antes.contains("\"num_ctx\": num_ctx(tamano)"),
-            "el cuerpo de start_ollama sale sin num_ctx"
+            arma.contains("\"num_ctx\""),
+            "el cuerpo de start_ollama sale sin num_ctx:\n{arma}"
+        );
+        assert!(
+            arma.contains("num_ctx(tamano)"),
+            "se manda un num_ctx que no sale de la funcion que lo calcula"
+        );
+        // Y que el tamano NO se mida sobre el JSON ya serializado: ahi las
+        // imagenes van en base64, y una captura de 200 KB medida asi son 266.722
+        // caracteres — el techo, por una imagen que en tokens vale mil.
+        assert!(
+            !arma.contains("msgs.iter().map(|m| m.to_string()"),
+            "el tamano se vuelve a medir sobre el base64 de las imagenes"
+        );
+        assert!(
+            arma.contains("IMAGE_COST_CHARS"),
+            "las imagenes ya no se cuentan como las cuenta el resto de la casa"
         );
     }
 }
