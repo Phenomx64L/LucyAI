@@ -22,7 +22,7 @@ Lee tu base real —`%APPDATA%\com.lucy.dev\lucy.db`— y la crea si no está.
 ## Probar
 
 ```powershell
-cargo test                      # 237, más 2 mediciones ignoradas
+cargo test                      # 242, más 2 mediciones ignoradas
 cargo clippy --all-targets      # 12 avisos de línea base, sin contar los dos resúmenes
 cargo test cuanto_cuesta -- --ignored --nocapture
 ```
