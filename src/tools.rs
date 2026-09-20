@@ -885,11 +885,12 @@ fn readlines(args: &str) -> ToolResult {
     }
     let bruto = lineas[desde - 1..fin].join("\n");
     // El único caso que el bucle no acota: UNA sola línea más larga que el tope.
-    let tramo = if bruto.chars().count() > MAX_CHARS {
+    let largo = bruto.chars().count();
+    let cortada = largo > MAX_CHARS;
+    let tramo = if cortada {
         format!(
-            "{}\n\n[…la línea {desde} mide {} caracteres y se ha cortado en {MAX_CHARS}…]",
-            bruto.chars().take(MAX_CHARS).collect::<String>(),
-            bruto.chars().count()
+            "{}\n\n[…la línea {desde} mide {largo} caracteres y se ha cortado en {MAX_CHARS}…]",
+            bruto.chars().take(MAX_CHARS).collect::<String>()
         )
     } else {
         bruto
@@ -899,6 +900,24 @@ fn readlines(args: &str) -> ToolResult {
     // no existe.
     let nota = if fin < total {
         format!("\n\n[líneas {desde}–{fin} de {total}. Sigue con readlines:{path}|{}|{cuantas}]", fin + 1)
+    } else if cortada {
+        // NO SE DICE «ES EL FINAL DEL FICHERO» CUANDO SE HA CORTADO ALGO.
+        //
+        // Con una sola línea más larga que el tope —un volcado XML de
+        // `wevtutil`, un JSON minificado, un blob en base64— se llegaba al
+        // final de las LÍNEAS habiendo tirado contenido, y la nota decía las dos
+        // cosas a la vez: «se ha cortado» arriba y «es el final del fichero»
+        // abajo. El modelo se queda con la segunda, que es la que suena a
+        // conclusión.
+        //
+        // Y lo cortado no lo alcanza ninguna herramienta: `readlines` trocea por
+        // líneas y aquí solo hay una. Así que se dice, y se dice por dónde salir.
+        format!(
+            "\n\n[es la última línea del fichero, pero NO está entera: se han \
+             tirado {} caracteres que no se pueden pedir por líneas. Si hace \
+             falta el resto, léelo con Get-Content o pártelo antes]",
+            largo - MAX_CHARS
+        )
     } else {
         format!("\n\n[líneas {desde}–{fin} de {total} — es el final del fichero]")
     };
@@ -1655,6 +1674,18 @@ mod readlines_llega_al_final {
         assert!(r.ok, "{}", r.body);
         assert!(r.body.starts_with("yyy"), "no devuelve nada del contenido");
         assert!(r.body.contains("se ha cortado"), "corta en silencio: {}", r.body);
+        // Y NO DICE QUE TENGA EL FICHERO ENTERO. Se llego al final de las LINEAS
+        // habiendo tirado contenido, y la nota decia las dos cosas a la vez: «se
+        // ha cortado» arriba y «es el final del fichero» abajo. El modelo se
+        // queda con la segunda, que es la que suena a conclusion — y lo tirado
+        // no lo alcanza ninguna herramienta, porque aqui solo hay una linea.
+        assert!(
+            !r.body.contains("es el final del fichero"),
+            "dice que esta entero justo despues de decir que lo corto: {}",
+            r.body
+        );
+        assert!(r.body.contains("NO está entera"), "no avisa de que falta parte de la linea");
+        assert!(r.body.contains("Get-Content"), "no dice por donde salir del callejon");
     }
 
     #[test]
