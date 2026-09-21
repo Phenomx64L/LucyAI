@@ -331,6 +331,10 @@ impl App {
                         // viaja con el resultado, y aquí no hubo resultado.
                         tokens_in: 0,
                         tokens_out: 0,
+                        // Vacio y no el del selector: con cero tokens no se cobra
+                        // nada —ver el cobro de abajo— asi que nadie lo lee, y
+                        // poner uno inventado seria dejar un dato falso a mano.
+                        modelo: String::new(),
                     });
                     false
                 }
@@ -344,19 +348,39 @@ impl App {
                 // enseña podía ir veinte llamadas por detrás de la factura.
                 self.tabs[i].tokens_in += r.tokens_in;
                 self.tabs[i].tokens_out += r.tokens_out;
+                // ── LO QUE NO GASTO NADA NO SE COBRA ────────────────────────
+                //
+                // `pricing::cost` devuelve `None` para un modelo que no esta en
+                // el catalogo, y `suma_coste` convierte eso en «no se sabe» PARA
+                // SIEMPRE. Con cero tokens eso es una mentira: una tarea que se
+                // murio antes de gastar nada dejaba el coste de la pestana en
+                // «no se sabe» el resto de la sesion.
+                //
+                // Y no es nuevo de este arreglo: con el selector en un modelo
+                // local, el `self.chat_model` de antes hacia lo mismo con
+                // cualquier tarea caida.
+                let gasto = r.tokens_in > 0 || r.tokens_out > 0;
                 // Y SU COSTE, cobrado con el modelo que corrio la tarea. Ver
                 // `Tab::coste`: sumar solo los tokens dejaba el gasto del
                 // sub-agente a merced de lo que hubiera en el selector despues.
-                self.tabs[i].coste = suma_coste(
-                    self.tabs[i].coste,
-                    lucy_core::pricing::cost(&self.chat_model, r.tokens_in, r.tokens_out),
-                );
+                //
+                // `r.modelo` Y NO `self.chat_model`. Este comentario decia esto
+                // mismo encima de un `self.chat_model`, que es exactamente «lo que
+                // hubiera en el selector despues». Un sub-agente vive por encima
+                // de los turnos, asi que es la ventana mas larga del programa
+                // para que el operador cambie de modelo antes del cobro.
+                if gasto {
+                    self.tabs[i].coste = suma_coste(
+                        self.tabs[i].coste,
+                        lucy_core::pricing::cost(&r.modelo, r.tokens_in, r.tokens_out),
+                    );
+                }
                 // APUNTADO APARTE COMO «fork». El coste de un sub-agente es la
                 // parte de la factura que nadie ve pasar, y sumarlo al del chat
                 // en el mismo cubo dejaría sin contestar «¿me salen a cuenta los
                 // sub-agentes?».
                 let _ = lucy_core::usage::apunta(
-                    &self.chat_model,
+                    &r.modelo,
                     r.tokens_in,
                     r.tokens_out,
                     lucy_core::usage::Para::Fork,

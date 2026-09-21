@@ -1740,6 +1740,51 @@ struct ChatTab {
     /// que el total de la pestaña ya no se puede saber. Se dice, en vez de
     /// enseñar un número corto que parecería completo.
     coste: Option<f64>,
+    /// El modelo con el que arranco el turno EN VUELO de esta pestana.
+    ///
+    /// ── EL QUE HIZO LA LLAMADA, NO EL DEL SELECTOR ──────────────────────────
+    ///
+    /// Cada sitio que cobraba un turno echaba mano de `self.chat_model`, que es
+    /// lo que hay en el selector AHORA. Y el selector no se bloquea mientras un
+    /// turno corre, asi que bastaba con cambiarlo a media respuesta —cosa que el
+    /// propio aviso de enrutado invita a hacer— para que el turno de Opus se
+    /// cobrara a precio de Haiku. O a precio de nada: con un modelo local
+    /// `pricing::cost` devuelve `None`, `coste` se queda en «no se sabe» para
+    /// siempre, y `gasto_sesion` deja de ver la pestana entera. O sea que el
+    /// tope de gasto que apaga el automatico se desactivaba cambiando de modelo.
+    ///
+    /// Con dos pestanas ni siquiera hacia falta cambiar nada a proposito:
+    /// elegir modelo para mandar en la B cobraba el turno en vuelo de la A al
+    /// precio de la B.
+    ///
+    /// El dato bueno existia —es el `modelo` que se le pasa a `start_turn`—
+    /// pero no se guardaba en ninguna parte. Se guarda aqui en los tres sitios
+    /// que arrancan un turno, y lo leen los tres que lo cobran.
+    modelo_turno: String,
+    /// Por que el automatico no ha tomado el paso siguiente EN ESTA PESTANA.
+    ///
+    /// ── EL MOTIVO ESTABA, Y CAIA DONDE NADIE MIRA ────────────────────────────
+    ///
+    /// `next_auto` devuelve `Pause(motivo)` con la razon escrita —«este paso
+    /// corre en WIN-AD, no en este equipo»— y se anotaba SOLO en el carril de
+    /// Trace. Mientras tanto, en la conversacion salia «1 comando propuesto —
+    /// apruebalo en el panel de Plan», que no dice nada de por que el automatico
+    /// lo dejo pasar. Reportado como un fallo del automatico; no lo era, pero
+    /// una negativa de seguridad que no dice por que SE LEE como un fallo.
+    ///
+    /// ── Y LUEGO NO SE QUITABA NUNCA ─────────────────────────────────────────
+    ///
+    /// Vivia en la APLICACION, no en la pestana, y solo se asignaba a `Some`.
+    /// Tras una sola pausa, el motivo salia en ambar bajo CUALQUIER mensaje con
+    /// comandos de CUALQUIER pestana, para siempre — tambien en los viejos al
+    /// desplazarse hacia arriba, y en la de al lado con el automatico apagado.
+    /// Una negativa donde no hay ninguna, que es exactamente lo que este campo
+    /// existia para evitar.
+    ///
+    /// Ahora es de la pestana, se vacia en cada vuelta de `auto_step` que no
+    /// sea una pausa, al mandar una orden nueva y al tocar el interruptor del
+    /// automatico, y solo se pinta bajo el ULTIMO mensaje de Lucy.
+    auto_pausa: Option<String>,
     /// Transcripción en vuelo: el canal por el que llegará el texto.
     tr_rx: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     /// Grabación de voz en curso, si la hay. Vive en la pestaña porque el
@@ -1838,6 +1883,8 @@ impl ChatTab {
             tokens_in: 0,
             tokens_out: 0,
             coste: Some(0.0),
+            modelo_turno: String::new(),
+            auto_pausa: None,
             auto: false,
             loops: 0,
             tool_loops: 0,
@@ -5508,22 +5555,6 @@ struct App {
     /// colapsada— y por la misma razon: hay estados de los que Windows no sabe
     /// salir solo.
     restaurando: Option<Instant>,
-    /// Por que el automatico no ha tomado el paso siguiente.
-    ///
-    /// ── EL MOTIVO ESTABA, Y CAIA DONDE NADIE MIRA ────────────────────────────
-    ///
-    /// `next_auto` devuelve `Pause(motivo)` con la razon escrita —«este paso
-    /// corre en WIN-AD, no en este equipo»— y se anotaba SOLO en el carril de
-    /// Trace. Mientras tanto, en la conversacion salia «1 comando propuesto —
-    /// apruebalo en el panel de Plan», que no dice nada de por que el automatico
-    /// lo dejo pasar.
-    ///
-    /// Reportado como un fallo del automatico: «me sale la opcion de enviar
-    /// comando aun cuando esta configurada en automatico». No lo era —la puerta
-    /// es deliberada, ver `next_auto`— pero una negativa de seguridad que no
-    /// dice por que, donde el operador esta mirando, SE LEE como un fallo. Y
-    /// entonces el ajuste parece roto y se busca la averia donde no esta.
-    auto_pausa: Option<String>,
     /// QUE esta haciendo Lucy ahora mismo en NexShell, y desde cuando.
     ///
     /// LA CABECERA DECIA «ejecutando…» PARA CUATRO COSAS DISTINTAS —traducir una
@@ -6289,7 +6320,6 @@ impl App {
             minis: std::collections::HashMap::new(),
             mini_rx: Vec::new(),
             restaurando: None,
-            auto_pausa: None,
             nx_fase: None,
             nx_diag_rx: None,
             nx_sugerido: None,
@@ -6496,10 +6526,6 @@ impl App {
         // pestaña que se está mirando.
         // El tercero es el motivo del fallo, `None` si el turno cerró bien.
         let mut cerrados: Vec<(usize, String, Option<String>)> = Vec::new();
-        // EL MODELO, ANTES DEL PRÉSTAMO. Dentro del bucle `self` está prestado
-        // por las pestañas y no se puede leer un campo suyo; hace falta para
-        // apuntar el gasto, que va tarifado por modelo.
-        let modelo = self.chat_model.clone();
         for t in &mut self.tabs {
             if t.rx.is_none() {
                 continue;
@@ -6551,8 +6577,16 @@ impl App {
                             // COBRADO AQUI, con el modelo que hizo la llamada.
                             // Ver el campo: recalcularlo despues con el modelo
                             // seleccionado en ese momento retarifaba el pasado.
-                            t.coste =
-                                suma_coste(t.coste, lucy_core::pricing::cost(&modelo, i, o));
+                            //
+                            // Y ESE MODELO ES `modelo_turno`. Este comentario
+                            // decia lo mismo encima de un `self.chat_model`
+                            // leido una vez por frame: cambiar el selector a
+                            // media respuesta retarifaba el turno en vuelo, que
+                            // es justo lo que la frase de arriba prohibe.
+                            t.coste = suma_coste(
+                                t.coste,
+                                lucy_core::pricing::cost(&t.modelo_turno, i, o),
+                            );
                             // Y AL DISCO, que es donde faltaba. Estos dos
                             // contadores viven en el struct de la pestaña: al
                             // cerrar el programa desaparecían, y con ellos la
@@ -6567,7 +6601,7 @@ impl App {
                             // perdería justo el detalle que explica por qué un
                             // turno costó lo que costó.
                             let _ = lucy_core::usage::apunta(
-                                &modelo,
+                                &t.modelo_turno,
                                 i,
                                 o,
                                 lucy_core::usage::Para::Chat,
@@ -8140,7 +8174,7 @@ impl App {
                 let uid = self.tabs[i].uid;
                 self.cobros.push(CobroPendiente {
                     uid,
-                    modelo: self.chat_model.clone(),
+                    modelo: self.tabs[i].modelo_turno.clone(),
                     rx,
                     desde: Instant::now(),
                 });
@@ -8581,6 +8615,10 @@ impl App {
         // comando plegado, por ejemplo— y una medida escrita al final del bucle
         // se los saltaría todos. Así se mide siempre, salga por donde salga.
         let mut midiendo: Option<(usize, f32)> = None;
+        // El motivo de la pausa es del paso PENDIENTE, o sea de la ultima
+        // respuesta. Pintado bajo todas, un mensaje de hace una hora decia que
+        // el automatico no lo habia tomado por un motivo que es de ahora.
+        let ultima_lucy = self.tabs[self.tab].log.iter().rposition(|m| m.role == Role::Lucy);
         for i in 0..n {
             if let Some((j, arriba)) = midiendo.take() {
                 self.alturas[j] = ui.cursor().top() - arriba;
@@ -8745,6 +8783,11 @@ impl App {
                         // bloque de código; si pidió una acción, se esconde y
                         // va al panel. La intención sale de su último mensaje.
                         let shown = lucy_core::tags::clean_display_with(&text, code_gen);
+                        let pausa = if Some(i) == ultima_lucy {
+                            self.tabs[self.tab].auto_pausa.clone()
+                        } else {
+                            None
+                        };
                         if shown.text.is_empty() && pulse {
                             ui.label(
                                 egui::RichText::new(i18n::tr("Pensando…"))
@@ -8769,7 +8812,7 @@ impl App {
                                     ui.spacing_mut().item_spacing.x = 7.0;
                                     icons::show(ui, icons::Icon::Terminal, 13.0, theme::acc());
                                     ui.label(
-                                        egui::RichText::new(match (&self.auto_pausa, shown.commands) {
+                                        egui::RichText::new(match (&pausa, shown.commands) {
                                             // EL MOTIVO MANDA SOBRE EL TEXTO
                                             // GENÉRICO. «Apruébalo en el panel»
                                             // es cierto y no explica nada; con el
@@ -8789,7 +8832,7 @@ impl App {
                                         // En ámbar cuando es una negativa: el
                                         // acento dice «esto está bien», y una
                                         // puerta que se cierra no lo está.
-                                        .color(if self.auto_pausa.is_some() {
+                                        .color(if pausa.is_some() {
                                             theme::amber()
                                         } else {
                                             theme::acc()
@@ -8895,6 +8938,7 @@ impl App {
         t.stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         // Sin consulta: reintentar no es una pregunta nueva, así que no hay
         // memorias que buscar y el hilo arranca de inmediato.
+        t.modelo_turno = modelo.clone();
         t.rx = Some(start_turn(pi, String::new(), conv, modelo, privado, t.stop.clone()));
         t.ws.status.running = true;
         t.turn_start = Some(Instant::now());
@@ -9095,6 +9139,9 @@ impl App {
                         // que todavía no ha pasado.
                         self.tabs[self.tab].auto = !auto;
                         self.tabs[self.tab].loops = 0;
+                        // Apagado no hay «por que no lo tomo»; encendido, lo dira
+                        // la siguiente vuelta de `auto_step` si hace falta.
+                        self.tabs[self.tab].auto_pausa = None;
                     }
 
                     let field_w = (ui.available_width() - 68.0).max(80.0);
@@ -9352,7 +9399,6 @@ impl App {
             // Se marca la bandera y se cierra el turno EN EL SITIO: el hilo la
             // verá entre tramas, pero la interfaz tiene que responder al clic
             // ahora, no cuando llegue la siguiente trama de la red.
-            let modelo = self.chat_model.clone();
             let t = &mut self.tabs[self.tab];
             t.stop.store(true, std::sync::atomic::Ordering::Relaxed);
             // EL CANAL SE MUEVE, NO SE SUELTA. `t.rx` se vacia aqui igual que
@@ -9360,7 +9406,13 @@ impl App {
             // Receiver sigue vivo en `self.cobros` hasta que el hilo mande el
             // recuento del turno. Soltarlo aqui tiraba la factura entera: ver
             // el campo `cobros`.
-            let (uid, rx) = (t.uid, t.rx.take());
+            // CON EL MODELO DEL TURNO, no con el del selector. Aqui ponia
+            // `self.chat_model` copiado en el instante del clic, y el commit que
+            // lo introdujo decia «tarifado con el modelo que HIZO la llamada».
+            // No lo era: tapaba la ventana entre el clic y la trama —segundos— y
+            // dejaba abierta la que va del arranque al clic, que es el turno
+            // entero y la que el operador usa de verdad.
+            let (uid, modelo, rx) = (t.uid, t.modelo_turno.clone(), t.rx.take());
             if let Some(rx) = rx {
                 self.cobros.push(CobroPendiente {
                     uid,
@@ -10025,6 +10077,8 @@ impl App {
             let t = &mut self.tabs[self.tab];
             t.loops = 0;
             t.tool_loops = 0;
+            // Y la pausa de la cadena anterior, que no es de esta orden.
+            t.auto_pausa = None;
         }
         let pi = self.prompt_input(self.tab);
         let consulta = text.clone();
@@ -10137,6 +10191,8 @@ impl App {
             let t = &mut self.tabs[self.tab];
             t.abre_respuesta();
             t.stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            // CON EL QUE SALE, que es con el que se va a cobrar. Ver el campo.
+            t.modelo_turno = modelo.clone();
             t.rx = Some(start_turn(pi, consulta, conv, modelo, privado, t.stop.clone()));
         }
 
@@ -10986,6 +11042,11 @@ impl App {
         let Some(ti) = self.tabs.iter().position(|t| t.uid == uid) else { return };
         let gastado = self.gasto_sesion();
         let tope = self.spend_limit;
+        // SE TOMA, no se lee. Cualquier vuelta que no sea una pausa la deja
+        // vacia, que es lo que faltaba: solo se asignaba a `Some` y un motivo
+        // viejo se quedaba pintado para siempre. La de pausa la repone, y la
+        // compara con la previa para no llenar el carril con la misma linea.
+        let previa = self.tabs[ti].auto_pausa.take();
         let t = &self.tabs[ti];
         match next_auto(
             t.auto,
@@ -11012,7 +11073,7 @@ impl App {
                 // comprobacion del bucle, y con un paso remoto pendiente el
                 // carril se llenaba de la misma linea repetida — que ademas
                 // entierra las que si son nuevas.
-                if self.auto_pausa.as_deref() != Some(motivo.as_str()) {
+                if previa.as_deref() != Some(motivo.as_str()) {
                     self.tabs[ti].ws.trace_push(lucy_core::agent::TraceEntry {
                         phase: "info".into(),
                         label: i18n::tr("Automático en pausa").into(),
@@ -11021,7 +11082,7 @@ impl App {
                     });
                 }
                 // Y AL SITIO DONDE SE ESTA MIRANDO. Ver `auto_pausa`.
-                self.auto_pausa = Some(motivo);
+                self.tabs[ti].auto_pausa = Some(motivo);
             }
             // El tope APAGA el modo, no solo salta esta vuelta. Dejarlo
             // encendido haría que la siguiente orden arrancara sola otra vez
@@ -11208,6 +11269,7 @@ impl App {
         t.abre_respuesta();
         t.stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         // Sin consulta: la salida de un comando no es una pregunta nueva.
+        t.modelo_turno = modelo.clone();
         t.rx = Some(start_turn(pi, String::new(), conv, modelo, privado, t.stop.clone()));
         self.tabs[ti].ws.status.running = true;
         self.tabs[ti].turn_start = Some(Instant::now());
@@ -18002,7 +18064,9 @@ mod el_turno_detenido_se_cobra {
         let i = fuente
             .find("t.stop.store(true, std::sync::atomic::Ordering::Relaxed);\n            // EL CANAL SE MUEVE")
             .expect("el camino de Detener ya no traslada el canal");
-        let tramo = &fuente[i..i + 900];
+        // 1.800 y no 900: el comentario que explica de donde sale el modelo
+        // del cobro empujo el `push` fuera de la ventana vieja.
+        let tramo = &fuente[i..(i + 1_800).min(fuente.len())];
         assert!(
             tramo.contains("self.cobros.push(CobroPendiente"),
             "Detener no guarda el canal para cobrarlo:\n{tramo}"
@@ -18020,6 +18084,16 @@ mod el_turno_detenido_se_cobra {
         // segundos, y en esos segundos el operador puede cambiar de modelo. Si
         // se tarifara con `self.chat_model`, pasar de Opus a Haiku despues de
         // detener dividiria por cinco una factura ya hecha.
+        //
+        // ESTA PRUEBA ERA UN GUARDIA QUE NO GUARDABA. Comprobaba que `pump_cobros`
+        // cobrara con `c.modelo` y no con `self.chat_model` — y pasaba, porque
+        // era cierto. Pero `c.modelo` SALIA de `self.chat_model`, copiado en el
+        // instante del clic. Miraba el destino del dato y no su origen, asi que
+        // el fallo que decia vigilar seguia entero una linea mas arriba. Lo
+        // encontro una revision del commit que la escribio.
+        //
+        // Ahora mira las dos cosas: donde se cobra, y de donde sale lo que se
+        // cobra en las DOS puertas que crean un cobro pendiente.
         let fuente = include_str!("main.rs");
         let cuerpo = fuente
             .split("\n    fn pump_cobros(&mut self) {\n")
@@ -18030,10 +18104,179 @@ mod el_turno_detenido_se_cobra {
             !cuerpo.contains("self.chat_model"),
             "el cobro pendiente se tarifa con el modelo de AHORA:\n{cuerpo}"
         );
-        assert!(cuerpo.contains("&c.modelo"), "no usa el modelo que hizo la llamada");
+        assert!(cuerpo.contains("&c.modelo"), "no usa el modelo guardado en el cobro");
         // Y que siga escribiendo la fila aunque la pestaña ya no este: el dinero
         // se gasto aunque la conversacion se cerrara.
         assert!(cuerpo.contains("usage::apunta"), "ya no apunta la fila de gasto");
+
+        // EL ORIGEN. Cada `CobroPendiente {` tiene que llevar el modelo del
+        // TURNO. Se mira el trozo que va desde la construccion hacia atras, que
+        // es donde se decide que modelo se mete. Sobre el codigo de produccion:
+        // el literal de aqui abajo contaba como una tercera puerta.
+        let fuente = crate::fuente_sin_pruebas::produccion(fuente);
+        let fuente = fuente.as_str();
+        let construcciones: Vec<usize> =
+            fuente.match_indices("self.cobros.push(CobroPendiente {").map(|(i, _)| i).collect();
+        assert_eq!(construcciones.len(), 2, "ya no son las dos puertas: Detener y cerrar pestana");
+        for i in construcciones {
+            let antes = &fuente[i.saturating_sub(700)..i + 200];
+            assert!(
+                antes.contains("modelo_turno"),
+                "un cobro pendiente no sale del modelo del turno:\n{antes}"
+            );
+            assert!(
+                !antes.contains("modelo: self.chat_model"),
+                "un cobro pendiente vuelve a copiar el selector:\n{antes}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod el_turno_se_cobra_con_su_modelo {
+    /// El cuerpo de un metodo del impl, desde su firma hasta la firma siguiente.
+    /// Anclado a principio de linea y con su sangria: `include_str!` se trae
+    /// tambien este modulo, donde las firmas aparecen como literales.
+    fn cuerpo(fuente: &str, firma: &str) -> String {
+        let p = crate::fuente_sin_pruebas::produccion(fuente);
+        let ancla = format!("\n    {firma}");
+        assert_eq!(p.matches(&ancla).count(), 1, "{firma} ya no esta donde se busca");
+        let tras = p.split(&ancla).nth(1).unwrap();
+        tras[..tras.find("\n    fn ").unwrap_or(tras.len())].to_string()
+    }
+
+    #[test]
+    fn el_chat_se_cobra_con_el_modelo_que_hizo_la_llamada() {
+        // EL FALLO. `pump_chat` leia `self.chat_model` una vez por frame y con eso
+        // tarifaba el `Usage` de cualquier pestana. El selector no se bloquea con
+        // un turno en vuelo, asi que cambiarlo a media respuesta cobraba el turno
+        // de Opus a precio de Haiku — o, con un modelo local, a precio de nada:
+        // `cost` devuelve `None`, el coste de la pestana queda en «no se sabe»
+        // para siempre y el tope de gasto deja de verla.
+        //
+        // Y el comentario de encima decia «COBRADO AQUI, con el modelo que hizo
+        // la llamada». Por eso se mira el fuente: el fallo estaba debajo de la
+        // frase que lo prohibia.
+        let fuente = include_str!("main.rs");
+        let c = cuerpo(fuente, "fn pump_chat(&mut self) {");
+        assert!(!c.contains("self.chat_model"), "pump_chat vuelve a cobrar con el selector");
+        assert!(
+            c.contains("pricing::cost(&t.modelo_turno"),
+            "el coste del turno no sale del modelo del turno"
+        );
+        assert!(c.contains("&t.modelo_turno,"), "la fila del mes no lleva el modelo del turno");
+    }
+
+    #[test]
+    fn todo_turno_que_arranca_apunta_con_que_modelo() {
+        // El campo solo sirve si lo rellenan TODOS los sitios que arrancan un
+        // turno. Uno que se lo salte cobra ese turno con lo que quedara del
+        // anterior — o con una cadena vacia, que es «no se sabe» para siempre.
+        let fuente = crate::fuente_sin_pruebas::produccion(include_str!("main.rs"));
+        let llamadas: Vec<usize> = fuente
+            .match_indices("t.rx = Some(start_turn(")
+            .map(|(i, _)| i)
+            .collect();
+        // Tres: reintentar, mandar una orden, y `send_raw`. Si sale otro numero
+        // es que ha aparecido uno nuevo, y hay que mirar si apunta su modelo.
+        assert_eq!(llamadas.len(), 3, "han cambiado los sitios que arrancan un turno");
+        for i in llamadas {
+            let antes = &fuente[i.saturating_sub(250)..i];
+            assert!(
+                antes.contains("t.modelo_turno = modelo.clone();"),
+                "un turno arranca sin apuntar su modelo:\n{antes}"
+            );
+        }
+    }
+
+    #[test]
+    fn un_sub_agente_se_cobra_con_el_modelo_que_lo_corrio() {
+        // El mismo fallo en `pump_forks`, con el mismo comentario encima diciendo
+        // lo contrario: «cobrado con el modelo que corrio la tarea», sobre un
+        // `self.chat_model`. Y aqui la ventana es la mas larga del programa: un
+        // sub-agente vive por encima de los turnos.
+        let fuente = crate::fuente_sin_pruebas::produccion(include_str!("bombas.rs"));
+        let i = fuente.find("pub(crate) fn pump_forks(&mut self) {").expect("ya no hay pump_forks");
+        let c = &fuente[i..];
+        let c = &c[..c.find("\n    pub(crate) fn ").unwrap_or(c.len())];
+        assert!(!c.contains("&self.chat_model"), "los sub-agentes vuelven a cobrarse con el selector");
+        assert!(c.contains("pricing::cost(&r.modelo"), "el coste no sale del modelo de la tarea");
+        assert!(c.contains("&r.modelo,"), "la fila del mes no lleva el modelo de la tarea");
+    }
+
+    #[test]
+    fn una_tarea_que_no_gasto_nada_no_toca_el_coste() {
+        // `cost` de un modelo fuera del catalogo es `None`, y `suma_coste` lo
+        // convierte en «no se sabe» PARA SIEMPRE. Una tarea que muere antes de
+        // gastar nada llega con cero tokens y el modelo vacio: cobrarla dejaba el
+        // coste de la pestana en «no se sabe» el resto de la sesion por una
+        // llamada que no costo un centimo.
+        assert_eq!(lucy_core::pricing::cost("", 0, 0), None, "si esto cambia, el guardia sobra");
+        let fuente = crate::fuente_sin_pruebas::produccion(include_str!("bombas.rs"));
+        let i = fuente.find("pub(crate) fn pump_forks(&mut self) {").unwrap();
+        let c = &fuente[i..];
+        let c = &c[..c.find("\n    pub(crate) fn ").unwrap_or(c.len())];
+        let guarda = c.find("let gasto = r.tokens_in > 0 || r.tokens_out > 0;")
+            .expect("ya no se mira si la tarea gasto algo");
+        let cobra = c.find("pricing::cost(&r.modelo").unwrap();
+        assert!(guarda < cobra, "se cobra antes de mirar si hubo gasto");
+        assert!(c[guarda..cobra].contains("if gasto {"), "el cobro no depende de que haya gasto");
+    }
+}
+
+#[cfg(test)]
+mod la_pausa_del_automatico {
+    #[test]
+    fn es_de_la_pestana_y_no_de_la_aplicacion() {
+        // Vivia en la APLICACION: una pausa en una pestana de fondo se pintaba
+        // bajo los mensajes de la que se estaba mirando. El mismo fallo de
+        // pestana equivocada que se cerro en `prompt_input`.
+        let fuente = crate::fuente_sin_pruebas::produccion(include_str!("main.rs"));
+        let tab = fuente.split("\nstruct ChatTab {\n").nth(1).expect("ya no hay ChatTab");
+        let tab = &tab[..tab.find("\n}\n").unwrap()];
+        assert!(tab.contains("    auto_pausa: Option<String>,"), "la pausa ya no es de la pestana");
+        assert!(
+            !fuente.contains("self.auto_pausa"),
+            "vuelve a haber una pausa global en la aplicacion"
+        );
+    }
+
+    #[test]
+    fn se_vacia_cuando_ya_no_hay_pausa() {
+        // Solo se asignaba a `Some`. Tras una pausa, el motivo salia en ambar
+        // bajo cualquier mensaje con comandos para siempre: una negativa donde
+        // no habia ninguna, que es lo que este campo existia para evitar.
+        // Sobre produccion. Con el fichero entero, el literal de abajo contaba
+        // como una puerta mas y esta guardia pasaba con UNA sola real.
+        let fuente = crate::fuente_sin_pruebas::produccion(include_str!("main.rs"));
+        let firma = "\n    fn auto_step(&mut self, uid: usize) {";
+        let c = fuente.split(firma).nth(1).expect("ya no hay auto_step");
+        let c = &c[..c.find("\n    fn ").unwrap_or(c.len())];
+        let toma = c.find("let previa = self.tabs[ti].auto_pausa.take();").expect("la pausa no se toma");
+        let decide = c.find("match next_auto(").unwrap();
+        assert!(toma < decide, "la pausa se toma despues de decidir, y no se vacia");
+        // Y las otras dos puertas: orden nueva e interruptor.
+        assert!(
+            fuente.matches(".auto_pausa = None;").count() >= 2,
+            "ni la orden nueva ni el interruptor vacian la pausa"
+        );
+    }
+
+    #[test]
+    fn solo_se_pinta_bajo_la_ultima_respuesta() {
+        // El motivo es del paso PENDIENTE. Pintado bajo todas, un mensaje de hace
+        // una hora decia que el automatico no lo habia tomado por algo de ahora.
+        // Sobre produccion. Con el fichero entero esta guardia NO PODIA FALLAR:
+        // la cadena que busca esta escrita dos lineas mas abajo.
+        let fuente = crate::fuente_sin_pruebas::produccion(include_str!("main.rs"));
+        assert!(
+            fuente.contains("let pausa = if Some(i) == ultima_lucy {"),
+            "la pausa se pinta sin mirar si es la ultima respuesta"
+        );
+        assert!(
+            fuente.contains("egui::RichText::new(match (&pausa, shown.commands) {"),
+            "el chip no lee la pausa de este mensaje"
+        );
     }
 }
 
@@ -18071,5 +18314,56 @@ mod el_presupuesto_de_la_orden_nueva {
         // gastar», y dejarlas en sitios distintos es como empezo esto.
         let herr = cuerpo.find("t.tool_loops = 0;").expect("ya no se renuevan las vueltas");
         assert!(herr < lee, "las vueltas de herramienta siguen contando las de antes");
+    }
+}
+
+#[cfg(test)]
+mod fuente_sin_pruebas {
+    /// El codigo de PRODUCCION de un fichero: sin sus modulos de prueba y sin
+    /// comentarios.
+    ///
+    /// ── POR QUE EXISTE ───────────────────────────────────────────────────────
+    ///
+    /// Una guardia que lee su fichero con `include_str!` se trae tambien las
+    /// pruebas — incluida ella misma. Cualquier cadena que busque aparece al
+    /// menos una vez: en la linea que la busca. En esta casa ha pasado CUATRO
+    /// veces en una sola sesion, y lo peor no son las que fallaron por eso:
+    /// son las que PASABAN por eso. Una guardia que busca «que exista X» y se
+    /// encuentra a si misma no puede fallar nunca.
+    ///
+    /// Y los comentarios fuera por lo mismo, al reves: esta casa escribe en el
+    /// comentario lo que el codigo NO hace —«aqui ponia `self.chat_model`»— y
+    /// una guardia que prohibe esa cadena se tropezaba con la explicacion de
+    /// por que se prohibe.
+    ///
+    /// Los modulos se quitan por su llave de cierre y no cortando por el primer
+    /// `#[cfg(test)]`: hay codigo de produccion DESPUES de modulos de prueba
+    /// (`cargar_skills`, por ejemplo), y cortar por ahi lo perdia.
+    pub(crate) fn produccion(fuente: &str) -> String {
+        let mut s = String::with_capacity(fuente.len());
+        let mut resto = fuente;
+        while let Some(i) = resto.find("\n#[cfg(test)]\nmod ") {
+            s.push_str(&resto[..i]);
+            let tras = &resto[i + 1..];
+            // Un modulo de primer nivel cierra con `}` en la columna cero; las
+            // llaves de dentro van sangradas.
+            let fin = tras.find("\n}\n").map(|j| j + 3).unwrap_or(tras.len());
+            resto = &tras[fin..];
+        }
+        s.push_str(resto);
+        s.lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn el_ayudante_quita_las_pruebas_y_se_quita_a_si_mismo() {
+        let p = produccion(include_str!("main.rs"));
+        assert!(!p.contains("fn el_ayudante_quita_las_pruebas"), "no se quita a si mismo");
+        assert!(!p.contains("#[cfg(test)]\nmod "), "queda algun modulo de prueba");
+        // Y NO se lleva por delante lo que hay despues de un modulo de prueba.
+        assert!(p.contains("fn cargar_skills()"), "se ha comido codigo de produccion");
+        assert!(p.contains("fn pump_chat(&mut self)"), "se ha comido codigo de produccion");
     }
 }
