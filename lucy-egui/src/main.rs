@@ -5228,6 +5228,20 @@ struct App {
     /// abierta. Si se cerro, la fila de `token_usage` se escribe igual: el
     /// dinero se gasto aunque la conversacion ya no este.
     cobros: Vec<CobroPendiente>,
+    /// Lo que costaron las pestañas que ya se cerraron.
+    ///
+    /// ── CERRAR UNA PESTAÑA NO DEVUELVE EL DINERO ────────────────────────────
+    ///
+    /// `gasto_sesion` sumaba el coste de las pestañas ABIERTAS, así que cerrar
+    /// una borraba del total todo lo que había gastado. Con un tope de sesión de
+    /// 5 $, una pestaña con 4,20 $ gastados que se cierra dejaba a la de al lado
+    /// seguir en automático hasta otros 5 $: el tope se reiniciaba cerrando
+    /// pestañas. Y el cobro pendiente de un turno a medias en la que se cerró
+    /// escribía su fila en disco pero no llegaba a ningún total.
+    ///
+    /// Se acumula aquí al cerrar, y aquí van también los cobros que llegan
+    /// después para una pestaña que ya no está.
+    gasto_cerradas: f64,
     chat_model: String,
     /// Tope de pasos que Lucy puede encadenar sola. Ajustable en Configuración.
     max_loops: u32,
@@ -6195,6 +6209,7 @@ impl App {
             // Vacio al arrancar: un cobro pendiente no sobrevive al proceso, y
             // no deberia — el hilo que lo iba a mandar se fue con el.
             cobros: Vec::new(),
+            gasto_cerradas: 0.0,
             md_cache: CommonMarkCache::default(),
             alturas: Vec::new(),
             alturas_de: (usize::MAX, 0),
@@ -6481,6 +6496,11 @@ impl App {
                                 t.coste,
                                 lucy_core::pricing::cost(&c.modelo, i, o),
                             );
+                        } else if let Some(x) = lucy_core::pricing::cost(&c.modelo, i, o) {
+                            // La pestaña se cerró con este turno a medias. Su
+                            // total ya está en `gasto_cerradas`; esto es lo que
+                            // faltaba por llegar. Ver el campo.
+                            self.gasto_cerradas += x;
                         }
                         // CON EL MODELO QUE HIZO LA LLAMADA, no con el del
                         // selector: entre el clic y esto el operador ha tenido
@@ -8178,6 +8198,11 @@ impl App {
                     rx,
                     desde: Instant::now(),
                 });
+            }
+            // Lo que llevaba gastado sigue contando para el tope de la sesión.
+            // Ver `gasto_cerradas`.
+            if let Some(x) = self.tabs.get(i).and_then(|t| t.coste) {
+                self.gasto_cerradas += x;
             }
             self.tabs.remove(i);
             self.tab = self.tab.min(self.tabs.len().saturating_sub(1));
@@ -11035,7 +11060,10 @@ impl App {
         // Y lo de poner nombres, que va tarifado con el modelo que los puso y no
         // con el del chat. Suele ser cero —titula Ollama— pero cuando no lo es,
         // es gasto de verdad y el tope de la sesión tiene que verlo.
-        chat + self.gasto_titulos
+        //
+        // Y lo de las pestañas cerradas, que se perdía al cerrarlas: cerrar una
+        // pestaña reiniciaba el tope. Ver `gasto_cerradas`.
+        chat + self.gasto_titulos + self.gasto_cerradas
     }
 
     fn auto_step(&mut self, uid: usize) {
@@ -18221,6 +18249,27 @@ mod el_turno_se_cobra_con_su_modelo {
         let cobra = c.find("pricing::cost(&r.modelo").unwrap();
         assert!(guarda < cobra, "se cobra antes de mirar si hubo gasto");
         assert!(c[guarda..cobra].contains("if gasto {"), "el cobro no depende de que haya gasto");
+    }
+}
+
+#[cfg(test)]
+mod cerrar_no_devuelve_el_dinero {
+    #[test]
+    fn el_gasto_de_una_pestana_cerrada_sigue_en_el_total_de_la_sesion() {
+        // `gasto_sesion` sumaba solo las pestanas abiertas: cerrar una borraba su
+        // gasto del total y el tope de sesion se reiniciaba cerrando pestanas.
+        let p = crate::fuente_sin_pruebas::produccion(include_str!("main.rs"));
+        let g = p.split("\n    fn gasto_sesion(&self) -> f64 {").nth(1).expect("ya no hay gasto_sesion");
+        let g = &g[..g.find("\n    fn ").unwrap_or(g.len())];
+        assert!(g.contains("self.gasto_cerradas"), "el total vuelve a olvidar las pestanas cerradas");
+
+        // Y las dos puertas que lo alimentan: cerrar, y el cobro que llega tarde.
+        let cierra = p.find("            self.tabs.remove(i);").expect("ya no se cierra asi");
+        let antes = &p[cierra.saturating_sub(300)..cierra];
+        assert!(antes.contains("self.gasto_cerradas += x;"), "cerrar no guarda lo gastado");
+        let c = p.split("\n    fn pump_cobros(&mut self) {").nth(1).unwrap();
+        let c = &c[..c.find("\n    fn ").unwrap_or(c.len())];
+        assert!(c.contains("self.gasto_cerradas += x;"), "el cobro tardio de una cerrada no suma");
     }
 }
 
