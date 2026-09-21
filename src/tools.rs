@@ -198,7 +198,13 @@ fn casa() -> Option<std::path::PathBuf> {
 fn resuelto(pedido: &str) -> (std::path::PathBuf, String) {
     let p = resuelve(pedido);
     let mostrado = p.display().to_string();
-    let aviso = if mostrado.eq_ignore_ascii_case(pedido.trim()) {
+    // SOLO SI ERA RELATIVA. Una ruta absoluta que no esta en forma canonica
+    // —`C:/X/log.txt` con barras normales, `C:\X\.\log.txt`— tambien sale
+    // distinta de lo pedido al normalizarse, y el aviso le decia al modelo «es
+    // una ruta relativa» de una que no lo era: le ensenaba a desconfiar de una
+    // ruta perfectamente buena. Es el mismo fichero; no hay nada que avisar.
+    let relativa = !std::path::Path::new(pedido.trim()).is_absolute();
+    let aviso = if !relativa || mostrado.eq_ignore_ascii_case(pedido.trim()) {
         String::new()
     } else {
         format!(
@@ -845,18 +851,19 @@ fn readlines(args: &str) -> ToolResult {
     // abajo apunte al MISMO fichero que se acaba de leer. Con la relativa, el
     // siguiente tramo vuelve a pasar por la búsqueda y puede caer en otro sitio
     // si entretanto apareció uno con ese nombre en una carpeta anterior.
-    // LA PEDIDA Y NO LA RESUELTA, que es lo que se le pasa abajo. `lee_texto`
-    // decide si avisar de una ruta relativa comparando lo resuelto con lo que se
-    // pidio; dándole la resuelta compara algo consigo mismo y no avisa NUNCA.
-    // `readfile` con esa misma ruta si avisaba, asi que los dos lectores decian
-    // cosas distintas del mismo fichero — y compartir codigo era justamente para
-    // que no pasara eso.
-    let label = format!("readlines {} desde {desde}", resuelve(pedido).display());
+    // UNA SOLA RESOLUCION, y el aviso sacado de la ruta PEDIDA. Aqui se
+    // resolvia para la etiqueta y se le pasaba la resuelta a `lee_texto`, que la
+    // volvia a resolver y comparaba el resultado consigo mismo: el aviso de ruta
+    // relativa no salia NUNCA en `readlines`, y `readfile` con la misma ruta si
+    // lo daba. Dos lectores diciendo cosas distintas del mismo fichero, que era
+    // justo lo que compartir codigo tenia que evitar. Ver `lee_texto`.
+    let (p, aviso) = resuelto(pedido);
+    let label = format!("readlines {} desde {desde}", p.display());
     // `lee_texto` y NO `readfile`: el mismo lector —mismo criterio sobre qué es
     // un binario y en qué codificación viene un log— pero SIN su recorte a
     // 16 000 caracteres. Reutilizar `readfile` entero era heredar el tope del
     // que esta función existe para escapar. Ver `lee_texto`.
-    let Leido { path, texto, aviso } = match lee_texto(pedido, &label) {
+    let Leido { path, texto, aviso } = match lee_texto(&p, aviso, &label) {
         Ok(l) => l,
         Err(e) => return e,
     };
@@ -912,8 +919,28 @@ fn readlines(args: &str) -> ToolResult {
     // DÓNDE ESTÁ Y CUÁNTO QUEDA, en la propia respuesta. Sin eso, el modelo no
     // sabe si ha llegado al final y o para antes de tiempo o pide un tramo que
     // no existe.
+    // ── LO CORTADO DE UNA LINEA NO LO ALCANZA NINGUNA HERRAMIENTA ────────────
+    //
+    // `readlines` trocea por lineas, y aqui solo hay una: seguir con la linea
+    // siguiente se salta el resto de esta. Se dice por donde salir en los dos
+    // casos, y no solo cuando la linea era la ultima del fichero, que es donde
+    // lo decia antes — a mitad de fichero la nota invitaba a «seguir» y el
+    // resto de la linea se perdia sin que nada lo avisara.
+    let corte = if cortada {
+        format!(
+            "\n\n[la línea {desde} NO está entera: se han tirado {} caracteres que no \
+             se pueden pedir por líneas. Si hace falta el resto, léela con \
+             Get-Content o pártela antes]",
+            largo - MAX_CHARS
+        )
+    } else {
+        String::new()
+    };
     let nota = if fin < total {
-        format!("\n\n[líneas {desde}–{fin} de {total}. Sigue con readlines:{path}|{}|{cuantas}]", fin + 1)
+        format!(
+            "{corte}\n\n[líneas {desde}–{fin} de {total}. Sigue con readlines:{path}|{}|{cuantas}]",
+            fin + 1
+        )
     } else if cortada {
         // NO SE DICE «ES EL FINAL DEL FICHERO» CUANDO SE HA CORTADO ALGO.
         //
@@ -926,12 +953,7 @@ fn readlines(args: &str) -> ToolResult {
         //
         // Y lo cortado no lo alcanza ninguna herramienta: `readlines` trocea por
         // líneas y aquí solo hay una. Así que se dice, y se dice por dónde salir.
-        format!(
-            "\n\n[es la última línea del fichero, pero NO está entera: se han \
-             tirado {} caracteres que no se pueden pedir por líneas. Si hace \
-             falta el resto, léelo con Get-Content o pártelo antes]",
-            largo - MAX_CHARS
-        )
+        format!("{corte}\n\n[y era la última línea del fichero]")
     } else {
         format!("\n\n[líneas {desde}–{fin} de {total} — es el final del fichero]")
     };
@@ -962,8 +984,18 @@ struct Leido {
 /// nada. Y `readlines` existe exactamente para alcanzar lo que `readfile` no
 /// alcanza — su propio comentario dice que nació porque «lo que se busca casi
 /// siempre está al final». No llegaba al final de nada.
-fn lee_texto(pedido: &str, label: &str) -> Result<Leido, ToolResult> {
-    let (p, aviso) = resuelto(pedido);
+/// RECIBE LA RUTA YA RESUELTA, y no la pedida. Resolverla aqui dentro hacia
+/// que cada lector la resolviera DOS veces —una para su etiqueta, otra aqui— y
+/// `resuelve` no es puramente lexico: `sin_normalizar` prueba con `exists()`
+/// cinco carpetas candidatas y se queda con la primera que tenga el fichero.
+/// Si entre las dos resoluciones aparece uno con ese nombre en una carpeta
+/// anterior —un `writefile` de una tarea en paralelo—, la etiqueta apunta a un
+/// fichero y el cuerpo es de otro.
+///
+/// (Un commit anterior descarto esto diciendo que `resuelve` «es LEXICO, no
+/// toca el disco». Se leyo el comentario de `normaliza` y se aplico a
+/// `resuelve` entero. Lo encontro una revision.)
+fn lee_texto(p: &std::path::Path, aviso: String, label: &str) -> Result<Leido, ToolResult> {
     // LA RESUELTA Y NO LA QUE PIDIÓ, en todas partes. El error tiene que decir
     // dónde se miró de verdad: «no se encuentra 'informe.txt'» deja al modelo
     // reintentando lo mismo, y «no se encuentra 'C:\Users\x\informe.txt'» le
@@ -971,7 +1003,7 @@ fn lee_texto(pedido: &str, label: &str) -> Result<Leido, ToolResult> {
     let path = p.display().to_string();
     let err = |m: String| Err(ToolResult::err(label.to_string(), m));
 
-    let meta = match std::fs::metadata(&p) {
+    let meta = match std::fs::metadata(p) {
         Ok(m) => m,
         // El mensaje lleva la ruta. Sin ella, con tres lecturas en el mismo
         // turno el modelo no sabe cuál de las tres falló.
@@ -989,7 +1021,7 @@ fn lee_texto(pedido: &str, label: &str) -> Result<Leido, ToolResult> {
         ));
     }
 
-    let bytes = match std::fs::read(&p) {
+    let bytes = match std::fs::read(p) {
         Ok(b) => b,
         Err(e) => return err(format!("No se pudo leer '{path}': {e}")),
     };
@@ -1013,8 +1045,10 @@ fn lee_texto(pedido: &str, label: &str) -> Result<Leido, ToolResult> {
 }
 
 fn readfile(pedido: &str) -> ToolResult {
-    let label = format!("readfile {}", resuelto(pedido).0.display());
-    let Leido { path, texto, aviso } = match lee_texto(pedido, &label) {
+    // Una sola resolucion para la etiqueta y para la lectura. Ver `lee_texto`.
+    let (p, aviso) = resuelto(pedido);
+    let label = format!("readfile {}", p.display());
+    let Leido { path, texto, aviso } = match lee_texto(&p, aviso, &label) {
         Ok(l) => l,
         Err(e) => return e,
     };
@@ -1700,6 +1734,65 @@ mod readlines_llega_al_final {
         );
         assert!(r.body.contains("NO está entera"), "no avisa de que falta parte de la linea");
         assert!(r.body.contains("Get-Content"), "no dice por donde salir del callejon");
+    }
+
+    #[test]
+    fn una_linea_larga_a_mitad_de_fichero_tambien_dice_por_donde_salir() {
+        // El aviso de «NO esta entera, leela con Get-Content» salia solo cuando la
+        // linea cortada era la ULTIMA del fichero. A mitad, la nota invitaba a
+        // «seguir con readlines» desde la siguiente — que se salta el resto de
+        // esta, y nada lo decia.
+        let p = std::env::temp_dir().join("lucy_tool_larga_en_medio.log");
+        let c = format!("primera\n{}\ntercera\n", "y".repeat(MAX_CHARS + 9_000));
+        std::fs::write(&p, &c).unwrap();
+        let r = readlines(&format!("{}|2|1", p.to_string_lossy()));
+        let _ = std::fs::remove_file(&p);
+
+        assert!(r.ok, "{}", r.body);
+        assert!(r.body.contains("NO está entera"), "no avisa del corte a mitad: {}", r.body);
+        assert!(r.body.contains("Get-Content"), "no dice por donde salir");
+        assert!(r.body.contains("Sigue con readlines"), "tampoco dice como seguir con el resto");
+    }
+
+    #[test]
+    fn una_ruta_absoluta_con_barras_normales_no_es_una_ruta_relativa() {
+        // `C:/X/log.txt` se normaliza a `C:\X\log.txt`, sale distinta de lo
+        // pedido, y el aviso le decia al modelo «es una ruta relativa» de una que
+        // no lo era. Le ensenaba a desconfiar de una ruta buena.
+        let p = std::env::temp_dir().join("lucy_tool_barras.log");
+        std::fs::write(&p, "una\ndos\n").unwrap();
+        let con_barras = p.to_string_lossy().replace('\\', "/");
+        assert!(con_barras.contains('/'), "la prueba no esta probando nada: {con_barras}");
+        let rf = readfile(&con_barras);
+        let rl = readlines(&format!("{con_barras}|1|1"));
+        let _ = std::fs::remove_file(&p);
+        assert!(rf.ok && rl.ok, "{} / {}", rf.body, rl.body);
+        assert!(!rf.body.contains("ruta relativa"), "readfile: {}", rf.body);
+        assert!(!rl.body.contains("ruta relativa"), "readlines: {}", rl.body);
+    }
+
+    #[test]
+    fn los_dos_lectores_resuelven_una_sola_vez() {
+        // `resuelve` no es lexico: `sin_normalizar` prueba con `exists()` varias
+        // carpetas. Resolver dos veces —una para la etiqueta, otra para leer—
+        // podia dar dos ficheros distintos si entre medias aparecia uno. Se mira
+        // el fuente porque la carrera no se reproduce a voluntad.
+        let fuente = include_str!("tools.rs");
+        for firma in ["\nfn readfile(pedido: &str) -> ToolResult {", "\nfn readlines(args: &str) -> ToolResult {"] {
+            assert_eq!(fuente.matches(firma).count(), 1, "{firma} ya no esta donde se busca");
+            let c = fuente.split(firma).nth(1).unwrap();
+            let c = &c[..c.find("\nfn ").unwrap_or(c.len())];
+            let codigo: String = c
+                .lines()
+                .filter(|l| !l.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let veces = codigo.matches("resuelto(").count() + codigo.matches("resuelve(").count();
+            assert_eq!(veces, 1, "{firma} resuelve la ruta {veces} veces");
+        }
+        let lee = fuente.split("\nfn lee_texto(").nth(1).expect("ya no hay lee_texto");
+        let lee = &lee[..lee.find("\nfn ").unwrap_or(lee.len())];
+        assert!(!lee.contains("resuelto(") && !lee.contains("resuelve("), "lee_texto vuelve a resolver");
     }
 
     #[test]
