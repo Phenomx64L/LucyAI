@@ -106,8 +106,15 @@ const MARCA_MAX: usize = 100;
 /// Ni solo el principio ni solo el final. En la salida de un comando la cabecera
 /// dice qué se listó y el final trae el error y el resumen, y quedarse con uno de
 /// los dos tira justo lo que hacía falta la mitad de las veces. Mitad y mitad
-/// porque no hay forma de saber de antemano cuál de los dos lado importa: el
+/// porque no hay forma de saber de antemano cuál de los dos lados importa: el
 /// reparto desigual sería una apuesta disfrazada de criterio.
+///
+/// Corta por CARACTERES, no por grafemas. Nunca parte un carácter por la mitad
+/// —todo va por `chars()`, así que el resultado es siempre texto válido—, pero
+/// sí puede separar una letra de un acento COMBINANTE que venga detrás: una
+/// «ñ» escrita como `n` + `U+0303` puede quedarse en `n` justo antes del
+/// marcador. Cosmético, y raro: lo que teclea Windows va en forma compuesta,
+/// donde la «ñ» es un solo carácter. Contar grafemas pediría otra dependencia.
 fn recorta_por_el_centro(texto: &str, max: usize) -> String {
     let total = texto.chars().count();
     if total <= max {
@@ -128,15 +135,39 @@ fn recorta_por_el_centro(texto: &str, max: usize) -> String {
 ///
 /// Solo un turno SUELTO y del OPERADOR. Rescatar medio turno del asistente
 /// dejaría una respuesta huérfana al principio, que es justo lo que `fit`
-/// promete no hacer; y medio par deja una pregunta sin su respuesta. Con
-/// imágenes tampoco: ahí el peso son las imágenes y recortar el texto no libera
-/// nada.
+/// promete no hacer; y medio par deja una pregunta sin su respuesta.
+///
+/// CON IMÁGENES TAMBIÉN, si recortando el texto cabe. Aquí decía que con
+/// imágenes «el peso son las imágenes y recortar el texto no libera nada», y
+/// es verdad solo cuando el texto es corto. Un log de 50.000 caracteres con una
+/// captura pesa 56.000: el peso es el log, y recortándolo a 33.000 entran los
+/// dos. Tirarlo entero dejaba el turno siguiente —«¿y esto?»— apuntando a la
+/// nada, que es el fallo que este rescate existe para cerrar. Las imágenes no
+/// se tocan: o caben enteras o el turno no se rescata.
 fn rescate(bloque: &[Turn], hueco: usize) -> Option<Turn> {
     let [t] = bloque else { return None };
-    if t.who != Who::User || !t.images.is_empty() || hueco < MIN_RESCATE {
+    if t.who != Who::User {
         return None;
     }
-    Some(Turn { text: recorta_por_el_centro(&t.text, hueco), ..t.clone() })
+    let para_texto = hueco.checked_sub(t.images.len() * IMAGE_COST_CHARS)?;
+    if para_texto < MIN_RESCATE {
+        return None;
+    }
+    Some(Turn { text: recorta_por_el_centro(&t.text, para_texto), ..t.clone() })
+}
+
+/// Dónde empieza el bloque que acaba justo antes de `i`: un par pregunta y
+/// respuesta si lo hay, o un turno suelto.
+///
+/// Sacado de `fit` porque ahora lo usan dos sitios —el bucle y el rescate, que
+/// mira el bloque anterior al que recorta— y dos copias de la misma regla son
+/// dos sitios donde puede cambiar solo una.
+fn inicio_del_bloque(history: &[Turn], i: usize) -> usize {
+    if i >= 2 && history[i - 2].who == Who::User && history[i - 1].who != Who::User {
+        i - 2
+    } else {
+        i - 1
+    }
 }
 
 /// Recorta la conversación para que quepa, conservando lo ÚLTIMO.
@@ -155,12 +186,7 @@ pub fn fit(system: &str, history: &[Turn], max_chars: usize) -> Vec<Turn> {
     // De atrás hacia delante, en pares.
     let mut i = history.len();
     while i > 0 {
-        let start = if i >= 2 && history[i - 2].who == Who::User && history[i - 1].who != Who::User
-        {
-            i - 2
-        } else {
-            i - 1
-        };
+        let start = inicio_del_bloque(history, i);
         let bloque: usize = history[start..i].iter().map(weight).sum();
         if used + bloque > max_chars && !out.is_empty() {
             // ── UN TURNO QUE NO CABE SE RECORTA; TIRARLO ENTERO MIENTE ──────
@@ -183,8 +209,35 @@ pub fn fit(system: &str, history: &[Turn], max_chars: usize) -> Vec<Turn> {
             // presupuesto entero la resta se iba por debajo de cero. En release
             // eso es un hueco gigantesco y en depuración un pánico, y el pánico
             // sale en mitad de una conversación.
-            if let Some(t) = rescate(&history[start..i], max_chars.saturating_sub(used)) {
+            let hueco = max_chars.saturating_sub(used);
+            // ── Y LA PREGUNTA QUE LO PROVOCÓ, SI CABE ─────────────────────────
+            //
+            // El rescate llenaba TODO el hueco y cortaba, así que del fallo de
+            // arriba —«ni la salida, ni siquiera la pregunta que la provocó»—
+            // arreglaba solo la mitad: viajaba el volcado recortado y el puntero,
+            // y la pregunta que había pedido el comando se quedaba fuera. Lucy
+            // resumía la salida sin saber para qué se había pedido.
+            //
+            // Así que antes de recortar se le guarda sitio al bloque ANTERIOR
+            // —la pregunta y la respuesta con el `<EXECUTE>`—, siempre que sea
+            // un par que empiece por el operador (uno suelto del asistente sería
+            // la respuesta huérfana que `fit` promete no dejar) y que después de
+            // guardárselo quede sitio para un rescate que valga la pena.
+            let previo = (start > 0).then(|| (inicio_del_bloque(history, start), start));
+            let reserva = match previo {
+                Some((a, b)) if history[a].who == Who::User => {
+                    let peso: usize = history[a..b].iter().map(weight).sum();
+                    if hueco >= peso + MIN_RESCATE { peso } else { 0 }
+                }
+                _ => 0,
+            };
+            if let Some(t) = rescate(&history[start..i], hueco - reserva) {
                 out.push(t);
+                if let (Some((a, b)), true) = (previo, reserva > 0) {
+                    for t in history[a..b].iter().rev() {
+                        out.push(t.clone());
+                    }
+                }
             }
             break;
         }
@@ -319,6 +372,57 @@ mod lo_que_no_cabe_se_recorta {
             salida.text.contains("recortado para que quepa"),
             "recortar en silencio hace que el modelo resuma un volcado que cree entero"
         );
+        // Y LA PREGUNTA, que es la otra mitad del fallo. Esta prueba comprobaba
+        // solo la salida, y por eso no cazo que el rescate llenara todo el hueco:
+        // viajaban el volcado y el puntero, y la pregunta que habia pedido el
+        // comando se quedaba fuera. Lucy resumia sin saber para que.
+        assert!(
+            v.iter().any(|t| t.text.contains("no arranca el servicio")),
+            "la pregunta que provoco el comando no viaja"
+        );
+        assert!(
+            v.iter().any(|t| t.text.contains("<EXECUTE>")),
+            "la respuesta con el comando no viaja: la pregunta quedaria huerfana de su par"
+        );
+        // En su sitio: pregunta, comando, salida, puntero.
+        let pos = |aguja: &str| v.iter().position(|t| t.text.contains(aguja)).unwrap();
+        assert!(pos("no arranca") < pos("<EXECUTE>"));
+        assert!(pos("<EXECUTE>") < pos("salida del comando"));
+        assert!(pos("salida del comando") < pos("He ejecutado"));
+        let gastado: usize = v.iter().filter(|t| t.who != Who::System).map(weight).sum();
+        assert!(gastado <= MAX_HISTORY_CHARS, "guardarle sitio a la pregunta se paso del tope");
+    }
+
+    #[test]
+    fn si_la_pregunta_no_cabe_se_rescata_solo_la_salida() {
+        // Guardar sitio al bloque anterior es un extra, no una condicion: si la
+        // pregunta es tan larga que despues no queda sitio para un rescate que
+        // valga la pena, se hace el rescate de siempre. Peor que perder la
+        // pregunta seria perder la salida por guardarle sitio.
+        let h = vec![
+            Turn::user(format!("PREGUNTA {}", "p".repeat(39_500))),
+            Turn::assistant("<EXECUTE>dir</EXECUTE>"),
+            Turn::user(format!("[salida del comando `dir`]\n{}", "L".repeat(45_000))),
+            Turn::user("He ejecutado el comando."),
+        ];
+        let v = fit("s", &h, 40_000);
+        assert!(v.iter().any(|t| t.text.contains("salida del comando")), "se perdio la salida");
+        assert!(!v.iter().any(|t| t.text.starts_with("PREGUNTA")), "cabia y no deberia");
+    }
+
+    #[test]
+    fn una_respuesta_suelta_del_asistente_no_se_cuela_con_el_rescate() {
+        // El bloque anterior puede ser un turno suelto del ASISTENTE —dos
+        // respuestas seguidas, sin pregunta en medio—. Guardarle sitio lo dejaria
+        // al principio de la conversacion sin la pregunta a la que contestaba:
+        // la respuesta huerfana que `fit` promete no dejar.
+        let h = vec![
+            Turn::assistant("una respuesta suelta"),
+            Turn::user(format!("[salida]\n{}", "L".repeat(45_000))),
+            Turn::user("He ejecutado el comando."),
+        ];
+        let v = fit("", &h, 40_000);
+        assert_eq!(v[0].who, Who::User, "empieza por una respuesta huerfana: {:?}", v[0].text);
     }
 
     #[test]
@@ -390,7 +494,13 @@ mod lo_que_no_cabe_se_recorta {
         // que son medio corpus de esta aplicacion.
         //
         // Cinco anchos distintos: acento latino, simbolo, emoji, kanji y una
-        // tilde combinante, que ademas ocupa dos `char` para un solo grafema.
+        // tilde combinante, que ocupa dos `char` para un solo grafema.
+        //
+        // LO QUE ESTO NO COMPRUEBA, y lo decia como si lo hiciera: que el
+        // grafema salga entero. No sale siempre — con `cabeza` impar la «ñ»
+        // combinante se queda en «n» antes del marcador. Lo que fija es que
+        // nada entre en panico y que el presupuesto se cumpla. Ver el
+        // comentario de `recorta_por_el_centro`.
         for relleno in ["\u{e1}", "\u{20ac}", "\u{1f525}", "\u{6f22}", "n\u{303}"] {
             let gordo: String = relleno.repeat(30_000);
             for max in [1_000usize, 1_100, 2_048, 4_096, 40_000] {
@@ -417,6 +527,23 @@ mod lo_que_no_cabe_se_recorta {
             // RESCATE no anada nada por encima del hueco que le queda.
             assert!(gastado <= max.max(1), "con max={max} se mandan {gastado} caracteres");
         }
+    }
+
+    #[test]
+    fn un_log_con_una_captura_se_rescata_recortando_el_texto() {
+        // Un log de 50.000 caracteres con una captura pesa 56.000: el peso es el
+        // log. Se tiraba entero porque el rescate daba por hecho que en un turno
+        // con imagenes el peso son siempre las imagenes.
+        let img = Image { media_type: "image/png".into(), b64: "AAAA".into() };
+        let h = vec![
+            Turn::user(format!("LOG {}", "z".repeat(50_000))).with_images(vec![img]),
+            Turn::user("¿y esto?"),
+        ];
+        let v = fit("", &h, 40_000);
+        let t = v.iter().find(|t| t.text.starts_with("LOG")).expect("el log se tiro entero");
+        assert_eq!(t.images.len(), 1, "la captura no viaja con su texto");
+        let gastado: usize = v.iter().map(weight).sum();
+        assert!(gastado <= 40_000, "la imagen no se desconto del hueco: {gastado}");
     }
 
     #[test]
