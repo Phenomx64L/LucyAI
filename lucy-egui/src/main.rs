@@ -17772,20 +17772,41 @@ mod salida_de_comando {
         // Se mira el fuente porque lo que hay que fijar es que el texto NO lleve
         // el cuerpo, y eso no se observa ejecutando: las dos copias son validas
         // por separado.
-        // Se lee `bombas.rs` desde aqui, asi que la aguja puede ir literal: el
-        // fichero que se examina no es el que contiene esta prueba.
-        let fuente = include_str!("bombas.rs");
-        let i = fuente
-            .find("He ejecutado el comando que propusiste")
-            .expect("desaparecio el envio de la salida");
-        let envio = &fuente[i..(i + 300).min(fuente.len())];
+        //
+        // REESCRITA CON LAS SALIDAS GRANDES. Exigía que el texto dijera «turno
+        // anterior» a secas, y con un volcado que no cabía esa frase era
+        // mentira: el turno anterior no viajaba. Ahora la salida grande va
+        // recortada con un puntero, y el texto tiene dos formas —literal y
+        // recortada— que tienen que decir las dos DÓNDE está y, la segunda,
+        // cómo pedir el resto.
+        //
+        // Sobre el cuerpo de `pump_exec` en producción: `bombas.rs` no tiene
+        // pruebas, pero sus comentarios nombran lo que aquí se prohíbe.
+        let fuente = crate::fuente_sin_pruebas::produccion(include_str!("bombas.rs"));
+        let i = fuente.find("fn pump_exec(&mut self)").expect("desaparecio pump_exec");
+        let c = &fuente[i..];
+        let c = &c[..c.find("\n    pub(crate) fn ").unwrap_or(c.len())];
+        let e = c.find("He ejecutado el comando que propusiste").expect("desaparecio el envio");
+        let envio = &c[e..(e + 200).min(c.len())];
+        assert!(!envio.contains("{body}"), "la salida vuelve a viajar pegada al prompt: {envio}");
         assert!(
-            !envio.contains("{body}"),
-            "la salida vuelve a viajar pegada al prompt: {envio}"
+            c.contains("Su salida literal está en el turno anterior"),
+            "no se le dice al modelo donde esta una salida que cabe"
         );
         assert!(
-            envio.contains("turno anterior"),
-            "no se le dice al modelo donde esta la salida: {envio}"
+            c.contains("Es larga y va RECORTADA") && c.contains("readlines"),
+            "a una salida recortada se le promete el volcado entero, o no se dice como pedir el resto"
+        );
+        // Que las dos frases EXISTAN no basta: tiene que elegirse la buena. Sin
+        // esto, un `if false` dejaba la recortada escrita y sin usar.
+        assert!(c.contains("(s.texto, s.recortada)"), "no se sabe si la salida se recorto");
+        assert!(c.contains("let donde = if recortada {"), "la frase no depende de si se recorto");
+        // Y lo que entra en el hilo pasa por `salidas::al_hilo`, que depura por
+        // dentro: meter `body` directamente devolveria la salida CRUDA al prompt.
+        assert!(c.contains("lucy_core::salidas::al_hilo("), "la salida no pasa por el modulo");
+        assert!(
+            !c.contains("ChatMsg::exec(cmd.clone(), ok, body"),
+            "la salida entra cruda en el hilo"
         );
     }
 

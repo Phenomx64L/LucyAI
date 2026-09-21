@@ -577,15 +577,28 @@ impl App {
         //
         // Lucy no pierde nada para diagnosticar: le basta saber que ahí HAY una
         // credencial. El operador tampoco: la tiene entera en su panel.
-        self.tabs[ti].log.push(ChatMsg::exec(
-            cmd.clone(),
-            ok,
-            if retenido {
-                i18n::trf("[salida retenida por el guardrail: {motivo}]", &[("motivo", &g.reason)])
-            } else {
-                lucy_core::memories::scrub(&body)
-            },
-        ));
+        //
+        // ── Y SI NO CABE, CABEZA, COLA Y UN PUNTERO AL RESTO ─────────────────
+        //
+        // Una salida de 45.000 caracteres no cabía en la historia: `fit` la
+        // tiraba entera, o —desde que aprendió a rescatarla— la recortaba por el
+        // centro sin forma de pedir lo que quitaba. `salidas::al_hilo` guarda el
+        // texto completo en disco YA DEPURADO —depura por dentro, así que aquí
+        // ya no se llama a `scrub`— y al hilo manda cabeza, cola, una ficha con
+        // las líneas de error y un `readlines` al fichero.
+        //
+        // La rama retenida NO pasa por ahí: lo que el guardrail retiene no se
+        // escribe en ninguna parte, ni depurado.
+        let (al_hilo, recortada) = if retenido {
+            (
+                i18n::trf("[salida retenida por el guardrail: {motivo}]", &[("motivo", &g.reason)]),
+                false,
+            )
+        } else {
+            let s = lucy_core::salidas::al_hilo(&format!("t{}-{id}", self.tabs[ti].uid), &body);
+            (s.texto, s.recortada)
+        };
+        self.tabs[ti].log.push(ChatMsg::exec(cmd.clone(), ok, al_hilo));
 
         if retenido {
             self.tabs[ti].auto = false;
@@ -680,9 +693,21 @@ impl App {
         // Quitarla arregla las dos cosas de una vez: la mitad de los tokens de
         // una cadena automática son salidas de comando, y ahora la única copia
         // que sale de la máquina es la depurada.
+        //
+        // «LITERAL» SOLO CUANDO LO ES. Recortada, la frase le prometía al modelo
+        // el volcado entero; se le dice que va recortada y dónde está el resto,
+        // que es lo que hace que siga el puntero en vez de resumir la cabeza
+        // como si fuera todo.
+        let donde = if recortada {
+            "Su salida está en el turno anterior, marcada como salida de `{cmd}`. \
+             Es larga y va RECORTADA: la ficha del centro dice cuántas líneas tiene, \
+             en cuáles hay errores y cómo pedir el resto con readlines."
+        } else {
+            "Su salida literal está en el turno anterior, marcada como salida de `{cmd}`."
+        }
+        .replace("{cmd}", &cmd);
         self.send_raw(ti, format!(
-            "He ejecutado el comando que propusiste. Su salida literal está en el \
-             turno anterior, marcada como salida de `{cmd}`. {cola}{historial}"
+            "He ejecutado el comando que propusiste. {donde} {cola}{historial}"
         ));
         // Y el carril queda libre para quien lo esperaba. Esta pestaña no —
         // acaba de abrir turno y su propio cierre la reintenta—; las otras
