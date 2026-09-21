@@ -154,6 +154,9 @@ pub mod profile;
 /// Los skills: instrucciones que Lucy carga cuando vienen al caso. Ficheros en
 /// disco, no objetos compilados — se añade uno dejando un `SKILL.md`.
 pub mod skills;
+/// Las salidas de comando que no caben en el hilo: cabeza, cola, ficha y un
+/// puntero al texto completo, guardado ya depurado.
+pub mod salidas;
 /// PowerShell y decodificación de consola. Base de Inventario, Compliance y
 /// NexShell — ninguna migra sin esto.
 pub mod shell;
