@@ -9,9 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Sin publicar]
 
-**Ocho fallos que no dan error.** Ninguno escribe una línea en el log, ninguno
+**Diez fallos que no dan error.** Ninguno escribe una línea en el log, ninguno
 rompía una prueba y ninguno se ve en pantalla. Tres afectan al gasto —cuánto se
-apunta y si el tope que apaga el automático se entera—, y los otros cinco le
+apunta y si el tope que apaga el automático se entera—, y los otros siete le
 daban al modelo algo distinto de lo que su propio prompt le promete.
 
 Los cuatro primeros se buscaron a propósito. Los demás los encontraron tres
@@ -69,9 +69,13 @@ modelo le llegaba la frase y no la salida — ni la pregunta que la había pedid
 Y Lucy no puede notarlo, porque lo que recibe es coherente: contesta igual,
 sobre nada.
 
-Ahora el volcado se recorta por el centro, con la cabecera que dice de qué
-comando es y el final donde está el error, y se le guarda sitio a la pregunta
-que lo pidió. Lo mismo con un turno que lleva capturas.
+Ahora, por encima de 12.000 caracteres, el texto completo se guarda en disco
+—ya depurado de contraseñas: no hay forma de guardarlo sin depurar— y al hilo
+van la cabeza y la cola en líneas enteras, una ficha con los números de línea
+donde aparece un error, un acceso denegado o una excepción, y un
+`readlines` que lleva exactamente a la primera línea que no se enseñó. El modelo
+puede ir a buscar lo cortado en vez de resumir la cabeza como si fuera todo. Lo
+guardado se borra solo a los siete días.
 
 ### Fix — `readlines` decía que un log de 3.000 líneas tenía 770
 
@@ -102,6 +106,27 @@ error, da un sistema recortado. El techo es el de la aplicación de escritorio,
 para no pedir nunca menos de lo que ésta ya daba, y lo que se le pide a cada
 modelo no baja en toda la sesión: cambiar de `num_ctx` obliga a Ollama a
 recargar el modelo, y el chat y los trabajos de fondo se turnan sobre él.
+
+### Fix — en una cadena larga, Lucy olvidaba qué se le había pedido
+
+Para el recorte de la historia, lo que tecleó el operador y la salida de un
+comando eran lo mismo: turnos de usuario. En una cadena automática la orden era
+el más viejo de veinte, y el primero en caerse — con salidas normales, en la
+**vuelta 8**, cuando el automático permite 24 pasos. A partir de ahí Lucy seguía
+encadenando comandos sin saber para qué.
+
+Ahora las tres últimas órdenes del operador no se sueltan nunca —tres porque la
+última suele ser «sí, adelante»—, y cuando se omite algo para caber, una marca
+lo dice, y dice si entre lo omitido había alguna orden.
+
+### Fix — lo leído con una herramienta se olvidaba en la vuelta siguiente
+
+Lo que devolvía un `readfile` viajaba en la petición de esa vuelta y en ninguna
+otra: no quedaba en el hilo. En cuanto Lucy contestaba, lo que acababa de leer
+había dejado de existir para ella. Ahora cada resultado entra en el hilo —se ve
+plegado, como un comando— y viaja en las peticiones siguientes, recortado si no
+cabe. Lo mismo con un fichero adjunto, que se veía una sola vez: la orden lleva
+ahora su ruta para releerlo.
 
 ### Fix — una pestaña de fondo hablaba con el modo de la que se estaba mirando
 
