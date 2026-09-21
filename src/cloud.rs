@@ -603,11 +603,6 @@ fn stream(
     let mut uso = UsoDelTurno::nuevo(tx);
 
     for line in reader.lines() {
-        // El operador pidió parar. No se cierra el socket a mano: basta con
-        // dejar de leer, y lo que quería era dejar de VER la respuesta.
-        if stop.load(Ordering::Relaxed) {
-            return Ok(());
-        }
         let line = line.map_err(|e| format!("Se cortó el flujo de {}: {e}", p.label()))?;
         let Some(data) = line.strip_prefix("data:") else {
             continue;
@@ -627,6 +622,23 @@ fn stream(
         // solo se anota. Quien decide qué sale es `UsoDelTurno`.
         if let Some(u) = usage(p, &v) {
             uso.anota(u);
+        }
+        // ── LA PARADA SE MIRA AQUI, DESPUES DE ANOTAR EL USO ─────────────────
+        //
+        // El operador pidio parar. No se cierra el socket a mano: basta con
+        // dejar de leer, y lo que queria era dejar de VER la respuesta.
+        //
+        // Pero no en la cabeza del bucle, que es donde estaba. El hilo pasa la
+        // espera bloqueado en `reader.lines()`, y la trama que lo despierta es
+        // la que lee la bandera. Mirandola ANTES de leer esa trama, una parada
+        // durante la espera del primer byte tiraba el `message_start` de
+        // Anthropic —que es el que trae la entrada entera— sin anotarlo: el
+        // canal ya se conservaba para cobrar, pero no llegaba nada que cobrar.
+        //
+        // Despues de anotar y antes de mandar texto: el uso de esa trama se
+        // queda, y lo que el operador no queria ver no se manda.
+        if stop.load(Ordering::Relaxed) {
+            return Ok(());
         }
         if let Some(t) = extract_delta(p, &v) {
             if !t.is_empty() {
@@ -711,9 +723,21 @@ pub fn usage(p: Provider, v: &serde_json::Value) -> Option<(u32, u32)> {
         }
         Provider::Gemini => {
             let u = v.get("usageMetadata")?;
+            // ── EL PENSAMIENTO SE COBRA COMO SALIDA, Y AQUI NO SE SUMABA ────
+            //
+            // `candidatesTokenCount` es solo lo que el modelo ESCRIBE. Lo que
+            // piensa antes viaja aparte, en `thoughtsTokenCount`, y Google lo
+            // factura como salida: `totalTokenCount` es la suma de los tres. En
+            // un modelo que piensa siempre —`gemini-3.1-pro-preview`— eso puede
+            // ser la mayor parte de la salida, y se apuntaba cero.
+            //
+            // Los otros tres ya lo cuentan dentro: el `output_tokens` de
+            // Anthropic incluye el razonamiento, y el `completion_tokens` de
+            // OpenAI tambien — sus `reasoning_tokens` son un desglose, no un
+            // extra. Solo Gemini lo separa.
             Some((
                 n(u.get("promptTokenCount")),
-                n(u.get("candidatesTokenCount")),
+                n(u.get("candidatesTokenCount")) + n(u.get("thoughtsTokenCount")),
             ))
         }
         _ => {
@@ -730,8 +754,15 @@ pub fn usage(p: Provider, v: &serde_json::Value) -> Option<(u32, u32)> {
 /// - **Gemini manda `usageMetadata` ACUMULADO en TODAS las tramas**, no en la
 ///   última. Un turno de sesenta tramas emitía sesenta recuentos, cada uno con
 ///   el total hasta ese punto, y quien los suma acaba con la suma de una serie
-///   creciente. Medido sobre la base real: 174 llamadas guardadas como 1.098
-///   filas, con la entrada 5,1× y la salida 8,8× por encima de lo cobrado.
+///   creciente. Medido sobre la base real, agrupando por LLAMADA —filas de la
+///   misma tarea con la misma entrada y la salida creciendo—: 76 llamadas del
+///   shell nativo guardadas como 1.102 filas, o sea 14,5 por llamada, con la
+///   entrada 9,4× y la salida 44,7× por encima de lo cobrado. La llamada mas
+///   larga, 288 filas.
+///
+///   (Primero se midio agrupando por SEGUNDO y salieron 174 / 6,3 / 5,1× /
+///   8,8×. Un flujo largo dura muchos segundos, asi que eso partia cada
+///   llamada en veinte y se quedaba muy corto. Lo encontro una revision.)
 /// - **Anthropic reparte los campos**: `message_start` trae la entrada y un
 ///   `output_tokens: 1` de relleno, `message_delta` trae la salida de verdad.
 ///   El máximo por campo coge cada uno de donde viene, y de paso se lleva ese
@@ -773,7 +804,9 @@ fn funde_uso(antes: (u32, u32), nuevo: (u32, u32)) -> (u32, u32) {
 ///   cobros pendientes en vez de soltarlo. Antes lo soltaba, y un turno
 ///   detenido se apuntaba a cero con el proveedor cobrando la entrada entera.
 /// - `titles` y `suggest` usan `recv_timeout` y ABANDONAN el canal cuando vence
-///   el plazo. Si vence, ese turno no deja recuento.
+///   el plazo. Si vence, ese turno no deja recuento. Y lo mismo si el flujo
+///   acaba en ERROR: los dos devuelven `Err` sin las cifras, aunque el uso ya
+///   hubiera llegado, porque su tipo de vuelta no tiene donde ponerlas.
 ///
 ///   Asumido, y el plazo dice por qué: `recv_timeout` se reinicia con CADA
 ///   evento, así que sus 20 y 45 segundos no son «lo que puede tardar el turno»
@@ -781,6 +814,16 @@ fn funde_uso(antes: (u32, u32), nuevo: (u32, u32)) -> (u32, u32) {
 ///   eso salta, el turno está roto de todas formas. Montarles la maquinaria de
 ///   cobros pendientes del shell por un flujo atascado sería más código del que
 ///   arregla. Lo que no se puede es creer que está cubierto.
+///
+/// ── Y UN TERCIO DEL CATALOGO NO SE PUEDE COBRAR AL DETENER ──────────────────
+///
+/// Los compatibles con OpenAI —OpenAI, xAI, DeepSeek, NVIDIA— mandan el uso UNA
+/// vez, en la ULTIMA trama. Detener a mitad es precisamente no llegar a ella,
+/// asi que un turno detenido de esos no deja recuento aunque el canal se
+/// conserve. Seguir leyendo hasta el final para cobrarlo seria pagar la
+/// respuesta entera que el operador acaba de pedir que se pare. Con Anthropic y
+/// Gemini si se cobra: el primero trae la entrada en la primera trama, el
+/// segundo el acumulado en todas.
 struct UsoDelTurno<'a> {
     tx: &'a std::sync::mpsc::Sender<ChatEvent>,
     uso: Option<(u32, u32)>,
@@ -1442,10 +1485,11 @@ mod un_recuento_por_llamada {
         // vez por trozo de texto y la salida salía como la suma de una serie
         // creciente.
         //
-        // Sobre la base real del operador: 174 llamadas a Gemini guardadas como
-        // 1.098 filas —6,3 por llamada—, la entrada 5,1× y la salida 8,8× por
-        // encima de lo cobrado. Con el tope de gasto colgando de esa cifra, el
-        // automático se apagaba antes de tiempo por un número inventado.
+        // Sobre la base real del operador, agrupando por llamada: 76 llamadas del
+        // shell guardadas como 1.102 filas —14,5 por llamada, la más larga 288—,
+        // la entrada 9,4× y la salida 44,7× por encima de lo cobrado. Con el tope
+        // de gasto colgando de esa cifra, el automático se apagaba antes de
+        // tiempo por un número inventado.
         let tramas: Vec<_> = [(3, "Voy"), (17, " a"), (64, " mirar"), (128, " el registro.")]
             .iter()
             .map(|(salida, texto)| {
@@ -1541,6 +1585,48 @@ mod un_recuento_por_llamada {
         // se sabe».
         assert!(recuentos(Provider::Anthropic, &[json!({"type": "ping"})]).is_empty());
         assert!(recuentos(Provider::OpenAi, &[json!({"usage": null})]).is_empty());
+    }
+
+    #[test]
+    fn el_pensamiento_de_gemini_se_cobra_como_salida() {
+        // `candidatesTokenCount` es solo lo que el modelo ESCRIBE. Lo que piensa
+        // viaja en `thoughtsTokenCount` y Google lo factura como salida. En un
+        // modelo que piensa siempre, apuntar solo lo primero dejaba la salida en
+        // una fraccion de la factura — 128 de 1.028 en esta trama.
+        let trama = json!({"usageMetadata": {
+            "promptTokenCount": 1042,
+            "candidatesTokenCount": 128,
+            "thoughtsTokenCount": 900,
+            "totalTokenCount": 2070
+        }});
+        assert_eq!(usage(Provider::Gemini, &trama), Some((1042, 1028)));
+        // Y un modelo que no piensa no manda el campo: cuenta como cero, no como
+        // un fallo.
+        let sin = json!({"usageMetadata": {"promptTokenCount": 7, "candidatesTokenCount": 2}});
+        assert_eq!(usage(Provider::Gemini, &sin), Some((7, 2)));
+    }
+
+    #[test]
+    fn la_parada_se_mira_despues_de_anotar_el_uso() {
+        // Mirada en la cabeza del bucle, una parada durante la espera del primer
+        // byte tiraba la trama que despierta al hilo sin leerla — y en Anthropic
+        // esa es el `message_start`, la que trae la entrada entera. El canal ya
+        // se conservaba para cobrar, pero no llegaba nada que cobrar.
+        //
+        // Se mira el orden en el fuente porque reproducirlo pide un proveedor de
+        // verdad y un clic a mitad de la espera.
+        let fuente = include_str!("cloud.rs");
+        let firma = "\nfn stream(";
+        assert_eq!(fuente.matches(firma).count(), 1, "stream ya no esta donde se busca");
+        let c = fuente.split(firma).nth(1).unwrap();
+        let c = &c[..c.find("\nfn ").unwrap_or(c.len())];
+        let bucle = c.find("for line in reader.lines() {").expect("ya no hay bucle de tramas");
+        let c = &c[bucle..];
+        let anota = c.find("uso.anota(u);").expect("ya no se anota el uso");
+        let para = c.find("if stop.load(Ordering::Relaxed) {").expect("ya no se mira la parada");
+        let texto = c.find("tx.send(ChatEvent::Token(t))").expect("ya no se manda texto");
+        assert!(anota < para, "la parada se mira ANTES de anotar el uso de la trama");
+        assert!(para < texto, "se manda texto antes de mirar si el operador paro");
     }
 
     #[test]
