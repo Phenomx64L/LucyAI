@@ -107,6 +107,14 @@ pub struct ForkResult {
     /// factura que nadie ve pasar.
     pub tokens_in: u32,
     pub tokens_out: u32,
+    /// El modelo que corrio la tarea, por lo mismo que los tokens.
+    ///
+    /// Sin el, quien recibe el resultado tiene los tokens pero no el precio, y
+    /// lo unico a mano para ponerselo es el selector — que es lo que hacia el
+    /// shell. Un sub-agente vive por encima de los turnos, asi que esa es la
+    /// ventana mas larga de todo el programa para que el operador cambie de
+    /// modelo entre el lanzamiento y el cobro.
+    pub modelo: String,
 }
 
 /// Separa un `fork_task:id|instrucción`.
@@ -192,6 +200,7 @@ pub fn spawn(
             ms,
             tokens_in: gasto.tin,
             tokens_out: gasto.tout,
+            modelo,
         });
     });
     rx
