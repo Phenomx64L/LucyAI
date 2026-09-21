@@ -46,11 +46,15 @@ use std::path::{Path, PathBuf};
 /// pregunta quepan en el presupuesto de la historia.
 pub const LIMITE_SALIDA: usize = 12_000;
 
-/// Lo que se enseña de cabeza y de cola. Suman menos que el límite para que la
-/// ficha y el puntero quepan sin pasarse: lo que llega al hilo NUNCA pasa de
-/// `LIMITE_SALIDA`, y hay una prueba que lo fija.
-const CABEZA: usize = 7_500;
-const COLA: usize = 3_500;
+/// Lo que se le guarda a la ficha y al puntero dentro del límite. Lo demás se
+/// reparte 15 a 7 entre cabeza y cola: los 7.500 y 3.500 de siempre con el
+/// límite de las salidas. Lo que llega NUNCA pasa del límite, y hay pruebas que
+/// lo fijan.
+const FICHA_MAX: usize = 1_000;
+
+/// Por debajo de esto no se recorta a menos: la ficha se comería lo que se
+/// enseña.
+pub const LIMITE_MINIMO: usize = 2_000;
 
 /// Cuántos números de línea se citan en la ficha. Más serían una lista que el
 /// modelo no va a recorrer; el resto se cuenta.
@@ -91,34 +95,39 @@ pub fn carpeta() -> Option<PathBuf> {
 /// `nombre` identifica la salida en el nombre del fichero —la pestaña y el
 /// paso—; se le quita todo lo que no sea letra, número, guion o subrayado.
 pub fn al_hilo(nombre: &str, cruda: &str) -> EnElHilo {
-    match carpeta() {
-        Some(dir) => al_hilo_en(&dir, nombre, cruda),
-        // Sin carpeta —un entorno sin LOCALAPPDATA— se recorta igual, y la ficha
-        // dice que lo omitido no se puede pedir en vez de dar un puntero falso.
-        None => {
-            let depurada = crate::memories::scrub(cruda);
-            let recortada = depurada.chars().count() > LIMITE_SALIDA;
-            let texto = if recortada { para_el_hilo(&depurada, None) } else { depurada };
-            EnElHilo { texto, recortada, ruta: None }
-        }
-    }
+    recorta_a(nombre, cruda, LIMITE_SALIDA)
 }
 
 /// Igual, guardando en `dir`. Aparte para poder probarlo sin tocar la carpeta
 /// del operador.
 pub fn al_hilo_en(dir: &Path, nombre: &str, cruda: &str) -> EnElHilo {
+    recorta_a_en(Some(dir), nombre, cruda, LIMITE_SALIDA)
+}
+
+/// Lo mismo con otro límite: el último turno, cuando no cabe en la ventana de
+/// un modelo pequeño.
+pub fn recorta_a(nombre: &str, cruda: &str, limite: usize) -> EnElHilo {
+    recorta_a_en(carpeta().as_deref(), nombre, cruda, limite)
+}
+
+/// Igual, guardando en `dir`. Sin carpeta —un entorno sin LOCALAPPDATA— se
+/// recorta igual, y la ficha dice que lo omitido no se puede pedir en vez de dar
+/// un puntero falso.
+pub fn recorta_a_en(dir: Option<&Path>, nombre: &str, cruda: &str, limite: usize) -> EnElHilo {
     // PRIMERO SE DEPURA. Todo lo de abajo —el disco incluido— trabaja sobre la
     // versión limpia.
     let depurada = crate::memories::scrub(cruda);
-    if depurada.chars().count() <= LIMITE_SALIDA {
+    if depurada.chars().count() <= limite {
         return EnElHilo { texto: depurada, recortada: false, ruta: None };
     }
-    let ruta = guarda(dir, nombre, &depurada).ok();
+    let ruta = dir.and_then(|d| guarda(d, nombre, &depurada).ok());
     // La poda va aquí y no en el mantenimiento programado: solo hay ficheros
     // cuando se guarda uno, así que barrer al guardar basta, y la carpeta es
     // entera de este módulo.
-    let _ = poda(dir, DIAS);
-    EnElHilo { texto: para_el_hilo(&depurada, ruta.as_deref()), recortada: true, ruta }
+    if let Some(d) = dir {
+        let _ = poda(d, DIAS);
+    }
+    EnElHilo { texto: para_el_hilo_con(&depurada, ruta.as_deref(), limite), recortada: true, ruta }
 }
 
 /// Escribe el texto completo y devuelve su ruta.
@@ -168,25 +177,35 @@ pub fn poda(dir: &Path, dias: u64) -> usize {
 /// de líneas cortas, y un `Vec<&str>` con todas son megas de punteros para
 /// enseñar ciento cincuenta.
 pub fn para_el_hilo(texto: &str, ruta: Option<&Path>) -> String {
+    para_el_hilo_con(texto, ruta, LIMITE_SALIDA)
+}
+
+/// Lo mismo, recortado a `limite`.
+pub fn para_el_hilo_con(texto: &str, ruta: Option<&Path>, limite: usize) -> String {
+    let cuerpo = limite.saturating_sub(FICHA_MAX);
+    let cabeza_max = cuerpo * 15 / 22;
+    let cola_max = cuerpo - cabeza_max;
     let total_lineas = texto.lines().count();
     let total_chars = texto.chars().count();
 
     // ── la cabeza, en líneas enteras ────────────────────────────────────────
     let mut cabeza = String::new();
     let mut hasta = 0usize; // líneas enseñadas arriba
+    let mut en_cabeza = 0usize; // sin volver a contar la cabeza en cada línea
     for l in texto.lines() {
         let c = l.chars().count() + 1;
-        if cabeza.chars().count() + c > CABEZA {
+        if en_cabeza + c > cabeza_max {
             break;
         }
         cabeza.push_str(l);
         cabeza.push('\n');
+        en_cabeza += c;
         hasta += 1;
     }
     // Una primera línea más larga que la cabeza entera —un JSON minificado— se
     // corta por caracteres: sin esto la cabeza saldría vacía.
     if hasta == 0 {
-        cabeza = texto.chars().take(CABEZA).collect();
+        cabeza = texto.chars().take(cabeza_max).collect();
         cabeza.push('\n');
         hasta = 1;
     }
@@ -200,7 +219,7 @@ pub fn para_el_hilo(texto: &str, ruta: Option<&Path>) -> String {
             break;
         }
         let c = l.chars().count() + 1;
-        if usados + c > COLA {
+        if usados + c > cola_max {
             break;
         }
         cola.push(l);
@@ -410,6 +429,51 @@ mod tests {
         assert!(todo.contains("SRV-04"), "la orden no llega");
         assert!(todo.contains("readlines:"), "el puntero no llega");
         assert!(!todo.contains("recortado para que quepa"), "tuvo que actuar el rescate de fit");
+    }
+
+    #[test]
+    fn un_ultimo_turno_mayor_que_la_ventana_se_recorta_con_puntero() {
+        // Un adjunto de unos 200.000 caracteres para un modelo de 16K. `fit`
+        // manda el último turno entero, así que si no se recorta ANTES no cabe:
+        // en la nube, un 400.
+        let d = tmp("ultimo");
+        let m = crate::turns::Medidas::para(Some(16_384), 8_610);
+        let r = recorta_a_en(Some(&d), "ultimo", &volcado(4_900), m.ultimo);
+        // Y uno que cabría como salida —8.200 caracteres, menos de
+        // `LIMITE_SALIDA`— pero no en esta ventana. Es el que se colaba si el
+        // límite de las salidas se usaba para decidir si recortar.
+        let medio = recorta_a_en(Some(&d), "ultimo", &volcado(200), m.ultimo);
+        let _ = std::fs::remove_dir_all(&d);
+        assert!(r.recortada);
+        assert!(r.texto.chars().count() <= m.ultimo, "{} > {}", r.texto.chars().count(), m.ultimo);
+        assert!(r.texto.contains("readlines:"), "no deja como pedir el resto");
+        assert!(r.texto.contains("linea 00001"), "se pierde el principio, que es lo que se tecleo");
+        assert!(medio.recortada, "8.200 caracteres pasan enteros a una ventana de {}", m.ultimo);
+        assert!(medio.texto.chars().count() <= m.ultimo);
+    }
+
+    #[test]
+    fn a_cualquier_limite_lo_que_sale_cabe() {
+        // Con la ruta de verdad —la de la carpeta temporal es más larga que la
+        // de LOCALAPPDATA— y con una marca por línea, que es la ficha más larga.
+        let d = tmp("limites_con_un_nombre_largo_para_que_la_ruta_pese");
+        let t: String = (1..=20_000).map(|i| format!("error {i:05} en el paso\n")).collect();
+        for limite in [LIMITE_MINIMO, 2_500, 3_000, 8_000, LIMITE_SALIDA, 40_000] {
+            let r = recorta_a_en(Some(&d), &"n".repeat(60), &t, limite);
+            assert!(r.ruta.is_some());
+            assert!(r.texto.chars().count() <= limite, "{limite}: {}", r.texto.chars().count());
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn con_el_limite_de_las_salidas_se_reparte_como_siempre() {
+        // Generalizar el límite no puede mover lo que ya llegaba: 7.500 de
+        // cabeza y 3.500 de cola. Con líneas de 41 caracteres son las 182
+        // primeras y las 85 últimas — mirado en lo que sale, no recalculando la
+        // fórmula aquí, que cambiaría junto con la de producción.
+        let t = para_el_hilo(&volcado(3_000), None);
+        assert!(t.contains("aquí van las líneas 1–182 y 2916–3000"), "{}", &t[7_300..7_700]);
     }
 
     #[test]

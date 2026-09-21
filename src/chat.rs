@@ -125,6 +125,49 @@ pub fn num_ctx(chars: usize) -> u32 {
     ctx.min(CTX_MAXIMO)
 }
 
+/// La ventana de un modelo de Ollama, en tokens, leída del propio modelo.
+///
+/// De `/api/show`, que la trae en `model_info` con el prefijo de la
+/// ARQUITECTURA y no del nombre: `qwen3.context_length` para qwen3, pero
+/// `llama.context_length` para mistral y `qwen2.context_length` para
+/// deepseek-r1:1.5b — medido contra el Ollama 0.34.2 de esta máquina. Una clave
+/// fija fallaría con la mitad de los modelos.
+///
+/// Se guarda por modelo, y SOLO si se supo: un Ollama que no contestó una vez
+/// no puede dejar el modelo en «no se sabe» el resto de la sesión.
+pub fn ventana_ollama(modelo: &str) -> Option<u32> {
+    static SABIDAS: std::sync::Mutex<Option<std::collections::HashMap<String, u32>>> =
+        std::sync::Mutex::new(None);
+    if let Some(v) = SABIDAS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(modelo)) {
+        return Some(*v);
+    }
+    let v = ureq::post(&format!("{OLLAMA}/api/show"))
+        .set("content-type", "application/json")
+        .timeout(std::time::Duration::from_secs(5))
+        .send_string(&serde_json::json!({ "model": modelo }).to_string())
+        .ok()
+        .and_then(|r| r.into_string().ok())
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|j| ventana_de_show(&j))?;
+    SABIDAS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(std::collections::HashMap::new)
+        .insert(modelo.to_string(), v);
+    Some(v)
+}
+
+/// La ventana, sacada de lo que devuelve `/api/show`. Aparte para probarla con
+/// las respuestas de verdad.
+pub fn ventana_de_show(j: &serde_json::Value) -> Option<u32> {
+    j.get("model_info")?
+        .as_object()?
+        .iter()
+        .find(|(k, _)| k.ends_with(".context_length"))
+        .and_then(|(_, v)| v.as_u64())
+        .map(|n| n.min(u64::from(u32::MAX)) as u32)
+}
+
 /// Lo que ya se le ha pedido a cada modelo en este proceso.
 static CTX_PEDIDO: std::sync::Mutex<Option<std::collections::HashMap<String, u32>>> =
     std::sync::Mutex::new(None);
@@ -179,7 +222,7 @@ pub(crate) fn tokens_ollama(json: &serde_json::Value) -> (u32, u32) {
     (n("prompt_eval_count"), n("eval_count"))
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub enum ChatEvent {
     Token(String),
     /// Tokens de entrada y salida que el proveedor dice haber cobrado.
@@ -525,6 +568,30 @@ mod el_contexto_que_se_le_pide_a_ollama {
         // Seis hoy: chat, crystals, insights, redacta, suggest y titles. Si salen
         // menos, el recorrido esta mirando mal y la prueba no vigila nada.
         assert!(vistos.len() >= 6, "solo se encuentran {vistos:?}");
+    }
+
+    #[test]
+    fn la_ventana_se_lee_con_el_prefijo_de_la_arquitectura() {
+        // Recortes de las respuestas reales de `/api/show` de esta máquina. La
+        // clave lleva la ARQUITECTURA: mistral es `llama.`, y deepseek-r1:1.5b
+        // es `qwen2.`. Buscar `{nombre}.context_length` fallaba en los dos.
+        let qwen3 = serde_json::json!({"model_info": {
+            "general.architecture": "qwen3", "general.parameter_count": 751632384u64,
+            "qwen3.block_count": 28, "qwen3.context_length": 40960, "qwen3.embedding_length": 1024
+        }});
+        let mistral = serde_json::json!({"model_info": {
+            "general.architecture": "llama", "llama.block_count": 32,
+            "llama.context_length": 32768, "llama.embedding_length": 4096
+        }});
+        let deepseek = serde_json::json!({"model_info": {
+            "general.architecture": "qwen2", "qwen2.context_length": 131072
+        }});
+        assert_eq!(ventana_de_show(&qwen3), Some(40_960));
+        assert_eq!(ventana_de_show(&mistral), Some(32_768));
+        assert_eq!(ventana_de_show(&deepseek), Some(131_072));
+        // Sin el dato —un Ollama viejo, un error— no se inventa.
+        assert_eq!(ventana_de_show(&serde_json::json!({"model_info": {"general.architecture": "x"}})), None);
+        assert_eq!(ventana_de_show(&serde_json::json!({"error": "model not found"})), None);
     }
 
     #[test]

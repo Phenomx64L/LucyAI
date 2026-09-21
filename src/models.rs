@@ -1,16 +1,9 @@
 //! El catálogo de modelos LLM seleccionables.
 //!
-//! Es un DUPLICADO de `src/lib/models.js`, y eso normalmente sería un error. Se
-//! hace así porque el frontend nativo no puede importar JavaScript, y las dos
-//! alternativas son peores: leer y parsear el `.js` en tiempo de ejecución
-//! (frágil, y deja de funcionar en cuanto alguien reformatea el fichero) o mover
-//! el catálogo a un JSON compartido (toca la app que está en producción).
-//!
-//! Lo que hace que el duplicado sea seguro es el test del final: lee
-//! `src/lib/models.js` y compara entrada por entrada. Si alguien añade un modelo
-//! allí y no aquí, o cambia un icono, o reordena un grupo, el test falla con el
-//! nombre exacto de lo que no cuadra. Sin ese test esto sería justo la clase de
-//! deriva silenciosa que ya costó una paleta entera.
+//! ANTES ERA UN DUPLICADO de `src/lib/models.js`, con un test que leía ese
+//! fichero y comparaba entrada por entrada. El fichero se fue con la V1 y el
+//! test con él (d86b606); este comentario siguió prometiéndolo. Hoy esto es LA
+//! fuente: no hay otra copia con la que pueda derivar.
 //!
 //! Solo se guarda el nombre en español: el shell nativo no tiene todavía el
 //! conmutador de idioma, y guardar una columna que nadie lee es cómo esa columna
@@ -137,6 +130,91 @@ pub const GROUPS: &[ModelGroup] = &[
     ModelGroup { provider: "ollama", label: "Local (Ollama)", options: OLLAMA },
 ];
 
+/// La ventana de contexto de cada modelo del catálogo, en tokens de entrada.
+///
+/// ── POR QUÉ HACE FALTA ──────────────────────────────────────────────────────
+///
+/// El tope de historia era el mismo para todos —40.000 caracteres— y el prompt
+/// de sistema completo mide 8.610 con solo el equipo (medido; las memorias y
+/// los skills lo alargan). Con material denso —1,5 caracteres por token, lo
+/// medido en `netstat`— son unos 32.400 tokens antes de contestar: lo que le
+/// cabe entero al Mistral 7B de NVIDIA (32.768) y ocho veces lo de Nemotron 4
+/// 340B (4.096). Esas peticiones volvían con un 400. Con la ventana,
+/// `turns::Medidas` ajusta la historia y el último turno a cada modelo.
+///
+/// ── DE DÓNDE SALE CADA CIFRA ────────────────────────────────────────────────
+///
+/// De la documentación de cada proveedor, consultada el 21 de septiembre de
+/// 2026, salvo donde se dice otra cosa. Donde no se encontró, el modelo NO está
+/// en la tabla y cuenta como `turns::VENTANA_DESCONOCIDA`, que es pequeña a
+/// propósito: quedarse corto recorta historia, pasarse da un error.
+///
+/// La precisión solo importa por abajo. Manda el tope de bolsillo para
+/// cualquier ventana de más de unos 45.000 tokens, así que entre 128K y un
+/// millón la cifra exacta no cambia nada de lo que se manda.
+const VENTANAS: &[(&str, u32)] = &[
+    // Anthropic — la referencia de modelos de la API. Sonnet 4.5 son 200K de
+    // fábrica; el millón solo se abre con una cabecera beta que Lucy no manda.
+    ("claude-opus-5", 1_000_000),
+    ("claude-sonnet-5", 1_000_000),
+    ("claude-fable-5", 1_000_000),
+    ("claude-opus-4-8", 1_000_000),
+    ("claude-sonnet-4-6", 1_000_000),
+    ("claude-haiku-4-5", 200_000),
+    ("claude-opus-4-7", 1_000_000),
+    ("claude-sonnet-4-5", 200_000),
+    // Google — las fichas de modelo de Gemini.
+    ("gemini-3.6-flash", 1_048_576),
+    ("gemini-3.5-flash", 1_048_576),
+    ("gemini-3.1-pro-preview", 1_048_576),
+    ("gemini-3.5-flash-lite", 1_048_576),
+    ("gemini-3.1-flash-lite", 1_048_576),
+    ("gemini-3.1-flash-lite-preview", 1_048_576),
+    // OpenAI — las páginas de modelo de la API. GPT-5.5 Instant no tiene ficha
+    // propia en la API (su página da 404): queda fuera y cuenta como
+    // desconocida. Las de GPT-4o no se volvieron a consultar: son los 128K que
+    // publica desde su lanzamiento.
+    ("gpt-5.6-sol", 1_050_000),
+    ("gpt-5.6-terra", 1_050_000),
+    ("gpt-5.6-luna", 1_050_000),
+    ("gpt-5.5", 1_050_000),
+    ("gpt-5.4-mini", 400_000),
+    ("gpt-5.4-nano", 400_000),
+    ("gpt-5.3-codex", 400_000),
+    ("gpt-4o", 128_000),
+    ("gpt-4o-mini", 128_000),
+    // xAI.
+    ("grok-4.5", 500_000),
+    ("grok-4.3", 1_000_000),
+    // DeepSeek — el anuncio de la V4 en su documentación.
+    ("deepseek-v4-flash", 1_000_000),
+    ("deepseek-v4-pro", 1_000_000),
+    // NVIDIA NIM. Las dos que importan de verdad son las pequeñas: Nemotron 4
+    // 340B, entrenado a 4.096 según su ficha, y Mistral 7B v0.3, cuyo
+    // `max_position_embeddings` es 32.768 en su `config.json`. La referencia de
+    // NIM no dice cuánto aguanta cada alojamiento; las de Llama, Mistral Large
+    // y Phi son las 128K de la ficha del modelo, sin confirmar en NVIDIA. Si un
+    // alojamiento aguanta menos, lo recoge `cloud::es_desbordamiento`.
+    ("meta/llama-3.1-70b-instruct", 131_072),
+    ("meta/llama-3.3-70b-instruct", 131_072),
+    ("meta/llama-3.1-405b-instruct", 131_072),
+    ("nvidia/nemotron-3-super-120b-a12b", 1_000_000),
+    ("nvidia/nemotron-4-340b-instruct", 4_096),
+    ("mistralai/mistral-large-2-instruct", 131_072),
+    ("mistralai/mistral-7b-instruct-v0.3", 32_768),
+    ("google/gemma-4-31b-it", 262_144),
+    ("microsoft/phi-3.5-mini-instruct", 131_072),
+];
+
+/// La ventana de un modelo del catálogo, en tokens. `None` = no se sabe.
+///
+/// El sufijo `::nivel` no cambia la ventana: es el mismo modelo pensando más o
+/// menos.
+pub fn ventana(id: &str) -> Option<u32> {
+    let base = id.split_once("::").map_or(id, |(b, _)| b);
+    VENTANAS.iter().find(|(m, _)| *m == base).map(|(_, v)| *v)
+}
+
 /// Busca un modelo por su id.
 pub fn find(id: &str) -> Option<&'static ModelOption> {
     GROUPS
@@ -218,6 +296,44 @@ mod tests {
         assert_eq!(filter("").len(), GROUPS.len());
         // Y los grupos vacíos no se enseñan.
         assert!(filter("no-existe-este-modelo").is_empty());
+    }
+
+    #[test]
+    fn todo_el_catalogo_tiene_su_ventana_y_la_tabla_no_tiene_fantasmas() {
+        // Un modelo que se añade al catálogo sin su ventana cuenta como
+        // desconocido y se le da una historia pequeña sin que nadie lo decida;
+        // una fila de la tabla que no está en el catálogo es una cifra que ya
+        // nadie revisa. Las dos cosas fallan aquí, con el nombre.
+        const SIN_FICHA: &[&str] = &["gpt-5.5-instant", "nvidia-custom", "local-custom"];
+        for g in GROUPS {
+            for o in g.options {
+                let base = o.id.split_once("::").map_or(o.id, |(b, _)| b);
+                if SIN_FICHA.contains(&base) {
+                    assert!(ventana(base).is_none(), "{base} tiene ventana y figura como sin ficha");
+                    continue;
+                }
+                assert!(ventana(o.id).is_some(), "{} no tiene ventana en la tabla", o.id);
+            }
+        }
+        for (m, _) in VENTANAS {
+            assert!(
+                GROUPS.iter().flat_map(|g| g.options).any(|o| o.id.split_once("::").map_or(o.id, |(b, _)| b) == *m),
+                "{m} esta en la tabla de ventanas y no en el catalogo"
+            );
+        }
+    }
+
+    #[test]
+    fn las_ventanas_que_importan_son_las_de_la_ficha() {
+        // Solo las pequeñas cambian lo que se manda. Estas dos son las que
+        // fallaban con el tope fijo: Nemotron 4 340B entrenado a 4.096, y el
+        // `max_position_embeddings` de Mistral 7B v0.3.
+        assert_eq!(ventana("nvidia/nemotron-4-340b-instruct"), Some(4_096));
+        assert_eq!(ventana("mistralai/mistral-7b-instruct-v0.3"), Some(32_768));
+        assert_eq!(ventana("claude-haiku-4-5"), Some(200_000));
+        // Y el nivel de esfuerzo no la cambia.
+        assert_eq!(ventana("claude-opus-5::xhigh"), ventana("claude-opus-5"));
+        assert_eq!(ventana("un-modelo-que-no-existe"), None);
     }
 
     #[test]

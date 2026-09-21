@@ -234,6 +234,94 @@ pub fn start_cancellable(
     rx
 }
 
+/// La ventana del modelo que va a contestar, en tokens. `None` = no se sabe.
+///
+/// La de la nube sale del catálogo; la de Ollama, del propio modelo, porque lo
+/// que hay instalado depende de la máquina.
+pub fn ventana_de(model: &str) -> Option<u32> {
+    match provider_of(model) {
+        Provider::Ollama => crate::chat::ventana_ollama(model),
+        _ => crate::models::ventana(model),
+    }
+}
+
+/// Si un error del proveedor dice que la petición no cabía en la ventana.
+///
+/// Es la red de la tabla de ventanas: una cifra equivocada, o un alojamiento
+/// que aguanta menos que la ficha del modelo, se nota aquí y se reintenta con
+/// la mitad. Cada casa lo dice a su manera. Si una cambia la frase, lo que se
+/// pierde es el reintento y no la respuesta: el error llega igual al operador.
+pub fn es_desbordamiento(error: &str) -> bool {
+    let e = error.to_lowercase();
+    [
+        "prompt is too long",                   // Anthropic
+        "exceed context limit",                 // Anthropic, entrada más `max_tokens`
+        "context_length_exceeded",              // OpenAI, el código
+        "maximum context length",               // OpenAI, DeepSeek, NIM (vLLM)
+        "maximum prompt length",                // xAI
+        "exceeds the maximum number of tokens", // Gemini
+    ]
+    .iter()
+    .any(|m| e.contains(m))
+}
+
+/// Manda la conversación ajustada a la ventana del modelo, y reenvía lo que
+/// llegue a `manda` hasta que devuelva `false`. BLOQUEANTE: es para el hilo de
+/// fondo de un turno.
+///
+/// Mide aquí, y no quien llama, porque la ventana de Ollama es una llamada de
+/// red —`/api/show`, una vez por modelo— que no puede ir en el hilo que pinta.
+pub fn manda_ajustado(
+    model: String,
+    sistema: &str,
+    conv: &[Turn],
+    stop: Arc<AtomicBool>,
+    manda: impl FnMut(ChatEvent) -> bool,
+) {
+    let m = crate::turns::Medidas::para(ventana_de(&model), sistema.chars().count());
+    con_reintento(
+        m,
+        |m| start_cancellable(model.clone(), crate::turns::prepara(sistema, conv, m), stop.clone()),
+        manda,
+    );
+}
+
+/// El reintento por desbordamiento, aparte y sin red para poder probarlo.
+///
+/// UNA vez, con la mitad de cada medida, y solo si el error llega antes de que
+/// el modelo haya dicho nada. El `Error` y el `Done` del intento fallido no se
+/// reenvían: el operador vería un error y, detrás, la respuesta buena. Si el
+/// segundo intento también desborda, ese error sí llega — con la frase del
+/// proveedor, que dice cuánto le cabe.
+pub fn con_reintento<I: IntoIterator<Item = ChatEvent>>(
+    mut m: crate::turns::Medidas,
+    mut lanza: impl FnMut(crate::turns::Medidas) -> I,
+    mut manda: impl FnMut(ChatEvent) -> bool,
+) {
+    for intento in 0..2 {
+        let mut hablo = false;
+        let mut desbordo = false;
+        for ev in lanza(m) {
+            match &ev {
+                ChatEvent::Error(e) if intento == 0 && !hablo && es_desbordamiento(e) => {
+                    desbordo = true;
+                    continue;
+                }
+                ChatEvent::Done if desbordo => continue,
+                ChatEvent::Token(_) => hablo = true,
+                _ => {}
+            }
+            if !manda(ev) {
+                return;
+            }
+        }
+        if !desbordo {
+            return;
+        }
+        m = m.a_la_mitad();
+    }
+}
+
 /// Separa el mensaje de sistema del resto.
 ///
 /// Las tres APIs lo tratan aparte y ninguna lo acepta como un mensaje más:
@@ -1640,3 +1728,102 @@ mod un_recuento_por_llamada {
     }
 }
 
+#[cfg(test)]
+mod desbordamiento {
+    use super::*;
+
+    #[test]
+    fn se_reconoce_en_cada_casa() {
+        // Con la forma en que llega: `con_reintentos` antepone la etiqueta y el
+        // código, y deja hasta 400 caracteres del cuerpo.
+        for e in [
+            r#"Anthropic respondió HTTP 400: {"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 214512 tokens > 200000 maximum"}}"#,
+            r#"OpenAI respondió HTTP 400: {"error":{"message":"This model's maximum context length is 128000 tokens. However, your messages resulted in 131590 tokens.","code":"context_length_exceeded"}}"#,
+            r#"NVIDIA respondió HTTP 400: {"detail":"This model's maximum context length is 4096 tokens. However, you requested 9211 tokens"}"#,
+            r#"xAI respondió HTTP 400: {"error":"This model's maximum prompt length is 131072 but the request contains 140211 tokens."}"#,
+            r#"Gemini respondió HTTP 400: {"error":{"code":400,"message":"The input token count (1100000) exceeds the maximum number of tokens allowed (1048576)."}}"#,
+        ] {
+            assert!(es_desbordamiento(e), "no se reconoce: {e}");
+        }
+    }
+
+    #[test]
+    fn otro_error_no_es_un_desbordamiento() {
+        // Reintentar con menos historia un error que no es de tamaño esconde el
+        // error de verdad detrás de un segundo intento igual de inútil.
+        for e in [
+            r#"Anthropic respondió HTTP 401: {"error":{"type":"authentication_error","message":"invalid x-api-key"}}"#,
+            r#"OpenAI respondió HTTP 429 (tras 3 intentos): {"error":{"message":"Rate limit reached for gpt-5.6-sol"}}"#,
+            r#"Gemini respondió HTTP 400: {"error":{"message":"Invalid value at 'contents[0].parts'"}}"#,
+            "No se pudo llamar a DeepSeek: connection refused",
+        ] {
+            assert!(!es_desbordamiento(e), "se confunde con un desbordamiento: {e}");
+        }
+    }
+
+    use crate::turns::Medidas;
+
+    const NO_CABE: &str = r#"NVIDIA respondió HTTP 400: {"detail":"This model's maximum context length is 4096 tokens"}"#;
+
+    /// Corre `con_reintento` con un proveedor de mentira que contesta, en cada
+    /// intento, lo que diga `guion`. Devuelve lo que llegó y con qué medidas se
+    /// lanzó cada intento.
+    fn corre(guion: Vec<Vec<ChatEvent>>) -> (Vec<ChatEvent>, Vec<Medidas>) {
+        let mut guion = guion.into_iter();
+        let mut lanzados = Vec::new();
+        let mut llegado = Vec::new();
+        con_reintento(
+            Medidas { historia: 20_000, ultimo: 10_000 },
+            |m| {
+                lanzados.push(m);
+                guion.next().expect("se lanzo un intento de mas")
+            },
+            |ev| {
+                llegado.push(ev);
+                true
+            },
+        );
+        (llegado, lanzados)
+    }
+
+    #[test]
+    fn si_no_cabe_se_reintenta_una_vez_con_la_mitad_y_sin_ensenar_el_error() {
+        let (llegado, lanzados) = corre(vec![
+            vec![ChatEvent::Error(NO_CABE.into()), ChatEvent::Done],
+            vec![ChatEvent::Token("hola".into()), ChatEvent::Done],
+        ]);
+        assert_eq!(lanzados, [Medidas { historia: 20_000, ultimo: 10_000 }, Medidas { historia: 10_000, ultimo: 5_000 }]);
+        // Ni el error ni el `Done` del intento fallido: el operador vería un
+        // error y detrás la respuesta, y el shell cerraría el turno en el
+        // primer `Done`.
+        assert_eq!(llegado, [ChatEvent::Token("hola".into()), ChatEvent::Done]);
+    }
+
+    #[test]
+    fn el_reintento_es_uno_y_su_error_si_llega() {
+        let (llegado, lanzados) = corre(vec![
+            vec![ChatEvent::Error(NO_CABE.into()), ChatEvent::Done],
+            vec![ChatEvent::Error(NO_CABE.into()), ChatEvent::Done],
+        ]);
+        assert_eq!(lanzados.len(), 2);
+        assert_eq!(llegado, [ChatEvent::Error(NO_CABE.into()), ChatEvent::Done]);
+    }
+
+    #[test]
+    fn otro_error_llega_sin_reintentar() {
+        let e = "OpenAI respondió HTTP 401: invalid api key".to_string();
+        let (llegado, lanzados) = corre(vec![vec![ChatEvent::Error(e.clone()), ChatEvent::Done]]);
+        assert_eq!(lanzados.len(), 1);
+        assert_eq!(llegado, [ChatEvent::Error(e), ChatEvent::Done]);
+    }
+
+    #[test]
+    fn despues_de_hablar_no_se_reintenta() {
+        // Un error a media respuesta no es de tamaño —el tamaño se decide antes
+        // de la primera palabra— y reintentar duplicaría lo ya escrito.
+        let (llegado, lanzados) =
+            corre(vec![vec![ChatEvent::Token("a".into()), ChatEvent::Error(NO_CABE.into()), ChatEvent::Done]]);
+        assert_eq!(lanzados.len(), 1);
+        assert_eq!(llegado.len(), 3);
+    }
+}

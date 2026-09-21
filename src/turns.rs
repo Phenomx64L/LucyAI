@@ -117,6 +117,112 @@ impl Turn {
 /// "¿y eso por qué?".
 pub const MAX_HISTORY_CHARS: usize = 40_000;
 
+/// Lo que se supone de un modelo cuya ventana no se sabe, en tokens.
+///
+/// PEQUEÑA A PROPÓSITO. Suponer de menos recorta historia; suponer de más da un
+/// error en la nube y, en Ollama, un recorte que Lucy no controla.
+pub const VENTANA_DESCONOCIDA: u32 = 32_768;
+
+/// Caracteres por token A LA BAJA, para pasar una ventana a caracteres: 5/4.
+///
+/// Medido contra tres tokenizadores sobre lo más denso que pega un SysAdmin
+/// —`Get-FileHash`, `netstat`—: 1,50 caracteres por token. Se cuenta con 1,25
+/// para que el redondeo caiga del lado de caber. En prosa —4 por token— es
+/// pedir de menos, y eso cuesta historia y no errores.
+const CPT_NUM: usize = 5;
+const CPT_DEN: usize = 4;
+
+/// Lo que se le deja al modelo para contestar: 4.096 tokens, que es lo que pide
+/// Lucy a Anthropic, o una cuarta parte de la ventana si es más pequeña.
+fn reserva_de_salida(ventana: usize) -> usize {
+    (ventana / 4).min(4_096)
+}
+
+/// Cuántos caracteres de TEXTO caben en la ventana, sistema incluido.
+///
+/// Con un 5 % de margen por lo que la cuenta no ve: los roles, el formato de
+/// cada protocolo, las imágenes de otros turnos.
+fn caben(ventana: Option<u32>) -> usize {
+    let v = ventana.unwrap_or(VENTANA_DESCONOCIDA) as usize;
+    v.saturating_sub(reserva_de_salida(v) + v / 20) * CPT_NUM / CPT_DEN
+}
+
+/// El presupuesto de HISTORIA para un modelo, en caracteres.
+///
+/// Lo que cabe en su ventana después del sistema, y nunca más que el tope de
+/// bolsillo: esto ajusta la historia a los modelos pequeños y NO sube el gasto
+/// de los grandes. Con una ventana de un millón sale el mismo
+/// `MAX_HISTORY_CHARS` de siempre.
+///
+/// Cero si ni el sistema cabe. Eso no lo arregla recortar historia.
+pub fn presupuesto(ventana: Option<u32>, chars_sistema: usize) -> usize {
+    limite_del_ultimo(ventana, chars_sistema).min(MAX_HISTORY_CHARS)
+}
+
+/// Lo que cabe en la ventana después del sistema, SIN el tope de bolsillo.
+pub fn limite_del_ultimo(ventana: Option<u32>, chars_sistema: usize) -> usize {
+    caben(ventana).saturating_sub(chars_sistema)
+}
+
+/// Cuánto se le puede mandar a un modelo, en caracteres.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Medidas {
+    /// El presupuesto de la historia, para `fit`.
+    pub historia: usize,
+    /// Lo más que puede medir el texto del último turno.
+    pub ultimo: usize,
+}
+
+impl Medidas {
+    /// Las de un modelo con esta ventana y un sistema de este tamaño.
+    ///
+    /// ── EL ÚLTIMO NO ENTRA EN EL PRESUPUESTO ────────────────────────────────
+    ///
+    /// `fit` manda el último turno entero aunque no quepa —es la pregunta de
+    /// ahora—, y cuando no cabe le añade las órdenes ancladas, hasta la mitad
+    /// del presupuesto. Así que el último se recorta ANTES a lo que queda de la
+    /// ventana menos esas órdenes; recortarlo a la ventana entera dejaba pasar
+    /// las órdenes por encima.
+    pub fn para(ventana: Option<u32>, chars_sistema: usize) -> Medidas {
+        let cabe = limite_del_ultimo(ventana, chars_sistema);
+        let historia = cabe.min(MAX_HISTORY_CHARS);
+        let anclas = (historia / 2).min(ORDENES_ANCLADAS * TOPE_ORDEN);
+        Medidas {
+            historia,
+            ultimo: cabe.saturating_sub(anclas).max(crate::salidas::LIMITE_MINIMO),
+        }
+    }
+
+    /// La mitad de cada cosa, para el reintento cuando el proveedor dice que
+    /// no cabía: si se equivocó la ventana, se equivocó en las dos.
+    pub fn a_la_mitad(self) -> Medidas {
+        Medidas {
+            historia: self.historia / 2,
+            ultimo: (self.ultimo / 2).max(crate::salidas::LIMITE_MINIMO),
+        }
+    }
+}
+
+/// La conversación lista para un modelo: el último turno recortado si no cabe
+/// —con el texto completo en disco y un `readlines` para pedir el resto—, y la
+/// historia ajustada con `fit`.
+pub fn prepara(sistema: &str, conv: &[Turn], m: Medidas) -> Vec<Turn> {
+    prepara_en(crate::salidas::carpeta().as_deref(), sistema, conv, m)
+}
+
+/// Igual, guardando en `dir`, o sin guardar si es `None`.
+pub fn prepara_en(dir: Option<&std::path::Path>, sistema: &str, conv: &[Turn], m: Medidas) -> Vec<Turn> {
+    let mut conv = conv.to_vec();
+    if let Some(u) = conv.last_mut() {
+        // Las imágenes del último también ocupan, y no se recortan.
+        let cabe = m.ultimo.saturating_sub(u.images.len() * IMAGE_COST_CHARS).max(crate::salidas::LIMITE_MINIMO);
+        if u.text.chars().count() > cabe {
+            u.text = crate::salidas::recorta_a_en(dir, "ultimo-turno", &u.text, cabe).texto;
+        }
+    }
+    fit(sistema, &conv, m.historia)
+}
+
 /// Lo que "ocupa" una imagen en el presupuesto de la historia.
 ///
 /// Una imagen no tiene caracteres, así que sin esto no pesaría nada y una
@@ -915,5 +1021,134 @@ mod la_orden_no_se_pierde {
         h.push(Turn::user("He ejecutado."));
         let v = fit("s", &h, MAX_HISTORY_CHARS);
         assert_eq!(v.iter().filter(|t| t.text == "ORDEN-RECIENTE").count(), 1);
+    }
+}
+
+#[cfg(test)]
+mod cada_modelo_con_su_ventana {
+    use super::*;
+    use crate::models::{ventana, GROUPS};
+
+    /// El prompt de sistema completo con el equipo y nada más: 8.610 caracteres,
+    /// medido. Las memorias y los skills lo alargan; la cuenta resta el de
+    /// verdad, así que aquí vale cualquiera realista.
+    const SISTEMA: usize = 8_610;
+
+    /// Pasa caracteres a tokens A LA BAJA, como `caben` pero ESCRITO AQUÍ: si
+    /// alguien subiera `CPT_NUM` —«en la nube se estima con 3»—, la función y
+    /// una prueba que leyera la constante cambiarían juntas y esto no lo notaría.
+    fn tokens(chars: usize) -> usize {
+        chars * 4 / 5
+    }
+
+    /// La peor conversación para una ventana pequeña: órdenes largas, que se
+    /// anclan; salidas del tamaño máximo, que llenan la cola; y un último turno
+    /// enorme, que `fit` manda entero.
+    ///
+    /// EL ÚLTIMO ES UNA SALIDA Y VA EN LÍNEAS, y las dos cosas hacen falta. Una
+    /// orden como último deja dos anclas y no tres —la última orden no se ancla,
+    /// va por la regla del último—; y una sola línea de 300.000 caracteres se
+    /// recorta sin cola, un tercio por debajo del límite. Con las dos, la
+    /// batería de mutaciones vio pasar esta prueba sin el descuento de las
+    /// anclas y con 1,5 caracteres por token.
+    fn la_peor() -> Vec<Turn> {
+        let mut v = Vec::new();
+        for i in 0..6 {
+            v.push(Turn::orden(format!("orden {i} {}", "x".repeat(5_000))));
+            v.push(Turn::assistant("<EXECUTE>Get-Process</EXECUTE>"));
+            v.push(Turn::salida("s".repeat(crate::salidas::LIMITE_SALIDA)));
+            v.push(Turn::assistant("Visto."));
+        }
+        v.push(Turn::orden("sigue"));
+        v.push(Turn::assistant("<EXECUTE>Get-WinEvent -LogName System</EXECUTE>"));
+        v.push(Turn::salida(format!("mira esto\n{}", "linea del volcado que no cabe\n".repeat(10_000))));
+        v
+    }
+
+    #[test]
+    fn ningun_modelo_recibe_mas_de_lo_que_le_cabe() {
+        // Ejecutado, no calculado: la peor conversación pasa por `prepara` —el
+        // recorte del último y `fit`, con sus anclas y su rescate— y lo que sale
+        // se cuenta. Con el tope fijo de 40.000 esto fallaba en el Mistral 7B de
+        // NVIDIA; y recortando el último a la ventana entera, en todos los
+        // pequeños, porque `fit` le suma las órdenes ancladas.
+        let mut ventanas: Vec<(String, u32)> = GROUPS
+            .iter()
+            .flat_map(|g| g.options)
+            .filter_map(|o| ventana(o.id).map(|v| (o.id.to_string(), v)))
+            .collect();
+        for v in [16_384, 24_576, 32_768, 40_960, 65_536, 131_072, 262_144] {
+            ventanas.push((format!("ollama de {v}"), v));
+        }
+        let mut probadas = 0;
+        for (id, v) in ventanas {
+            // Por debajo de esto no caben el sistema y un último turno mínimo
+            // con su historia; lo mira la prueba de Nemotron.
+            if limite_del_ultimo(Some(v), SISTEMA) < 2 * crate::salidas::LIMITE_MINIMO {
+                continue;
+            }
+            let sale = prepara_en(None, &"s".repeat(SISTEMA), &la_peor(), Medidas::para(Some(v), SISTEMA));
+            let chars: usize = sale.iter().map(weight).sum();
+            let t = tokens(chars) + reserva_de_salida(v as usize);
+            assert!(t <= v as usize, "{id}: {t} tokens en una ventana de {v}");
+            // Y la pregunta de ahora sigue siendo lo último.
+            assert!(sale.last().unwrap().text.starts_with("mira esto"), "{id}");
+            probadas += 1;
+        }
+        assert!(probadas >= 30, "solo se probaron {probadas}");
+    }
+
+    #[test]
+    fn solo_nemotron_4_no_aguanta_ni_el_sistema() {
+        // Un hallazgo, no un arreglo: con 4.096 tokens, el prompt de sistema
+        // completo y la reserva para contestar se comen la ventana contados a la
+        // baja. Si esta lista crece, hay otro modelo en el catálogo que no puede
+        // trabajar con Lucy.
+        let mut sin_sitio: Vec<&str> = GROUPS
+            .iter()
+            .flat_map(|g| g.options)
+            .filter(|o| ventana(o.id).is_some_and(|v| presupuesto(Some(v), SISTEMA) == 0))
+            .map(|o| o.id)
+            .collect();
+        sin_sitio.dedup();
+        assert_eq!(sin_sitio, ["nvidia/nemotron-4-340b-instruct"]);
+    }
+
+    #[test]
+    fn en_un_modelo_grande_sigue_mandando_el_bolsillo() {
+        // Esto NO sube el gasto: con un millón de ventana, la historia es la de
+        // siempre.
+        assert_eq!(presupuesto(Some(1_000_000), SISTEMA), MAX_HISTORY_CHARS);
+        assert_eq!(presupuesto(Some(200_000), SISTEMA), MAX_HISTORY_CHARS);
+        // Y la conversación de siempre sale igual que antes de las ventanas.
+        let conv = vec![Turn::orden("mira el spooler"), Turn::assistant("Está parado.")];
+        let ver = |v: Vec<Turn>| v.into_iter().map(|t| (t.who, t.text, t.origen)).collect::<Vec<_>>();
+        assert_eq!(
+            ver(prepara_en(None, "sistema", &conv, Medidas::para(Some(1_000_000), SISTEMA))),
+            ver(fit("sistema", &conv, MAX_HISTORY_CHARS))
+        );
+    }
+
+    #[test]
+    fn sin_ventana_se_supone_una_pequena() {
+        // Suponer de más da un error; suponer de menos solo recorta historia.
+        let desconocida = presupuesto(None, SISTEMA);
+        assert_eq!(desconocida, presupuesto(Some(VENTANA_DESCONOCIDA), SISTEMA));
+        assert!(desconocida < MAX_HISTORY_CHARS, "{desconocida}");
+        assert!(desconocida > 10_000, "tan pequeña que no deja conversar: {desconocida}");
+    }
+
+    #[test]
+    fn el_ultimo_turno_recortado_deja_como_pedir_el_resto() {
+        // Recortado con disco: el texto completo queda guardado y el turno lleva
+        // el `readlines` para ir a buscarlo.
+        let d = std::env::temp_dir().join(format!("lucy_prepara_{}", std::process::id()));
+        let conv = vec![Turn::orden(format!("revisa este log\n{}", "linea del log\n".repeat(20_000)))];
+        let sale = prepara_en(Some(&d), "sistema", &conv, Medidas::para(Some(16_384), SISTEMA));
+        let _ = std::fs::remove_dir_all(&d);
+        let u = &sale.last().unwrap().text;
+        assert!(u.starts_with("revisa este log"), "se pierde lo que se tecleo");
+        assert!(u.contains("readlines:"), "no deja como pedir el resto: {u}");
+        assert_eq!(sale.last().unwrap().origen, Origen::Operador, "recortar no cambia quien lo escribio");
     }
 }
