@@ -683,14 +683,16 @@ fn start_turn(
     }
     std::thread::spawn(move || {
         let sys = pi.build(&query);
-        let turns = lucy_core::turns::fit(&sys, &conv, lucy_core::turns::MAX_HISTORY_CHARS);
-        for ev in lucy_core::cloud::start_cancellable(model, turns, stop) {
-            // Si nadie escucha, la pestaña se cerró. Se deja de reenviar; el
-            // flujo de abajo se acaba solo en cuanto su canal muere.
-            if tx.send(ev).is_err() {
-                break;
-            }
-        }
+        // AJUSTADO A LA VENTANA DEL MODELO QUE CONTESTA. Con el tope fijo de
+        // 40.000 caracteres, el Mistral 7B de NVIDIA —32.768 tokens— recibía un
+        // 400 con salidas densas. Aquí dentro y no antes: la ventana de un
+        // modelo de Ollama se le pregunta a Ollama, y eso no puede ir en el
+        // hilo que pinta.
+        //
+        // Si nadie escucha, la pestaña se cerró: `manda` devuelve `false`, se
+        // deja de reenviar, y el flujo de abajo se acaba solo en cuanto su
+        // canal muere.
+        lucy_core::cloud::manda_ajustado(model, &sys, &conv, stop, |ev| tx.send(ev).is_ok());
     });
     rx
 }
@@ -18610,5 +18612,37 @@ mod fuente_sin_pruebas {
         // Y NO se lleva por delante lo que hay despues de un modulo de prueba.
         assert!(p.contains("fn cargar_skills()"), "se ha comido codigo de produccion");
         assert!(p.contains("fn pump_chat(&mut self)"), "se ha comido codigo de produccion");
+    }
+}
+
+#[cfg(test)]
+mod el_turno_cabe_en_su_modelo {
+    /// El cuerpo de `start_turn` en produccion.
+    fn cuerpo() -> String {
+        let p = crate::fuente_sin_pruebas::produccion(include_str!("main.rs"));
+        let c = p.split("\nfn start_turn(").nth(1).expect("desaparecio start_turn").to_string();
+        c[..c.find("\nfn ").unwrap_or(c.len())].to_string()
+    }
+
+    #[test]
+    fn el_turno_se_manda_ajustado_a_la_ventana_del_modelo() {
+        // No se puede lanzar un turno sin proveedor; el ajuste y el reintento
+        // se prueban EJECUTADOS en el nucleo (`turns::cada_modelo_con_su_ventana`
+        // y `cloud::desbordamiento`). Lo que falta es que el shell los use: con
+        // el tope fijo de 40.000 el Mistral 7B de NVIDIA recibia un 400.
+        let c = cuerpo();
+        assert!(c.contains("lucy_core::cloud::manda_ajustado("), "el turno ya no se ajusta a la ventana");
+        assert!(!c.contains("MAX_HISTORY_CHARS"), "vuelve el tope fijo, igual para todos los modelos");
+        assert!(!c.contains("start_cancellable("), "se lanza sin ajustar y sin reintento");
+    }
+
+    #[test]
+    fn la_privacidad_se_mira_antes_de_montar_el_prompt() {
+        // Con la ventana de Ollama dentro del hilo, el orden sigue siendo el
+        // mismo: una peticion que no va a salir no consulta memorias ni a Ollama.
+        let c = cuerpo();
+        let mira = c.find("cloud::allowed(").expect("ya no se mira la privacidad");
+        let monta = c.find("pi.build(").expect("ya no se monta el prompt aqui");
+        assert!(mira < monta, "el prompt se monta antes de saber si puede salir");
     }
 }
