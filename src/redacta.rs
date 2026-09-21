@@ -288,7 +288,10 @@ fn pregunta(m: &Material, modelo: &str) -> Result<String, String> {
             // Aqui la entrada es corta y casi siempre saldran los 4096 de
             // siempre. Se pide igual porque el tamano lo trae un aviso del
             // sistema, y el detalle de un aviso no lo acota nadie.
-            "num_ctx": crate::chat::num_ctx(SISTEMA.chars().count() + usuario.chars().count()),
+            "num_ctx": crate::chat::num_ctx_para(
+                modelo,
+                SISTEMA.chars().count() + usuario.chars().count(),
+            ),
         },
     });
     let resp = ureq::post(&format!("{OLLAMA}/api/chat"))

@@ -344,7 +344,10 @@ pub fn destila(transcripcion: &str, modelo: &str) -> Result<Crudo, String> {
         "options": {
             "temperature": 0.3,
             "num_predict": 2000,
-            "num_ctx": crate::chat::num_ctx(SISTEMA.chars().count() + trozo.chars().count()),
+            "num_ctx": crate::chat::num_ctx_para(
+                modelo,
+                SISTEMA.chars().count() + trozo.chars().count(),
+            ),
         },
     });
     let resp = ureq::post(&format!("{OLLAMA}/api/chat"))

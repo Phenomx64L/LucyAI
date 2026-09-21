@@ -232,9 +232,11 @@ pub fn nombra(orden: &str, fuente: &Fuente) -> Result<(String, u32, u32), String
 /// prefiere— y ahí «los títulos no cuestan dinero» y «los títulos no se están
 /// midiendo» se leían exactamente igual.
 fn local(orden: &str, modelo: &str) -> Result<(String, u32, u32), String> {
+    let ts = turnos(orden);
+    let tamano: usize = ts.iter().map(|t| t.text.chars().count()).sum();
     let cuerpo = serde_json::json!({
         "model": modelo,
-        "messages": turnos(orden)
+        "messages": ts
             .iter()
             .map(|t| serde_json::json!({
                 "role": match t.who {
@@ -246,7 +248,15 @@ fn local(orden: &str, modelo: &str) -> Result<(String, u32, u32), String> {
             }))
             .collect::<Vec<_>>(),
         "stream": false,
-        "options": { "temperature": 0.2, "num_predict": NUM_PREDICT },
+        "options": {
+            "temperature": 0.2,
+            "num_predict": NUM_PREDICT,
+            // AQUI NO SE MANDABA, y con el chat mandandolo era lo peor de los
+            // dos mundos: el chat cargaba el modelo a su tamano, el titulo de
+            // despues lo pedia al del servidor, y cada turno lo recargaba. Ver
+            // `num_ctx_para`, que es quien impide que se turnen.
+            "num_ctx": crate::chat::num_ctx_para(modelo, tamano),
+        },
     });
     let resp = ureq::post(&format!("{OLLAMA}/api/chat"))
         .set("content-type", "application/json")

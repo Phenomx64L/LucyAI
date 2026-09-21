@@ -17,36 +17,40 @@ const OLLAMA: &str = "http://localhost:11434";
 /// mensaje de sistema.
 const CTX_MINIMO: u32 = 4_096;
 
-/// El techo.
+/// El techo: lo que da la aplicación de escritorio de Ollama.
 ///
-/// Está en 65536 y no en 32768, que es donde lo puse primero. Con 32768 el caso
-/// peor de Lucy NO cabía: el prompt de sistema bien cargado —skills, memorias,
-/// patrones, cola del log— llega a 27.230 caracteres, y con
-/// `turns::MAX_HISTORY_CHARS` detrás son 67.230, o sea unos 35.700 tokens. Pedir
-/// 32768 ahí es recortar, y encima recortar **por debajo de lo que el servidor
-/// daba** a quien tenga `OLLAMA_CONTEXT_LENGTH` más alto: el arreglo habría
-/// reintroducido el fallo que viene a cerrar, solo que para menos gente.
+/// ── NO PUEDE QUEDARSE POR DEBAJO DE LO QUE EL SERVIDOR YA DABA ──────────────
 ///
-/// Subirlo no le cuesta nada a quien no lo necesita, porque esto se pide POR
-/// PETICIÓN: un turno corto sigue pidiendo 4096. Y no puede pedir un imposible,
-/// porque **Ollama recorta al máximo del propio modelo** — medido con `/api/ps`
-/// sobre `qwen3:0.6b`, que tiene 40.960: pedirle 65536 lo carga con 40.960, y
-/// pedirle 131072 también. Nunca da error.
+/// Antes de mandar `num_ctx`, el contexto lo decidía el servidor: 4096 en un
+/// `ollama serve` pelado, 262144 en la aplicación de escritorio. Mandarlo es
+/// PISAR ese valor, así que un techo por debajo de 262144 recorta, en la
+/// aplicación de escritorio, peticiones que antes cabían enteras — la regresión
+/// pura que este arreglo no podía tener.
 ///
-/// Sigue habiendo techo porque el contexto se paga en memoria aunque no se use:
-/// ese mismo modelo ocupa 0,93 GB a 4096, 4,31 GB a 32768 y 5,40 GB en su
-/// máximo. Lo que se evita es pedir un número absurdo, no pedir lo que hace
-/// falta.
-const CTX_MAXIMO: u32 = 65_536;
+/// Estuvo en 32768 y luego en 65536, las dos veces razonando que «cubre el caso
+/// peor de Lucy: el prompt de sistema más `turns::MAX_HISTORY_CHARS`». No hay
+/// tal caso peor: `fit` deja entrar ENTERO el primer bloque —lo que el operador
+/// acaba de escribir— aunque pase del tope de historia, y el cuadro de entrada
+/// no tiene límite. Un log de 150.000 caracteres pegado en el chat cabía en la
+/// aplicación de escritorio y con el techo en 65536 perdía el sistema.
+///
+/// Pedir mucho no rompe nada: **Ollama recorta al máximo del propio modelo** —
+/// medido con `/api/ps` sobre `qwen3:0.6b`, que tiene 40.960: pedirle 65536 lo
+/// carga con 40.960, y pedirle 131072 también. Nunca da error. Y como se pide
+/// por petición, un turno corto sigue pidiendo 4096: el techo solo lo toca un
+/// turno que de verdad lo necesita.
+const CTX_MAXIMO: u32 = 262_144;
 
-/// Caracteres por token, a la baja **a propósito**.
+/// Lo que ocupa una imagen en el contexto de un modelo local, en tokens.
 ///
-/// Medido con el tokenizador de verdad sobre una petición con la forma de las de
-/// Lucy —sistema en español, salida de comando con marcas de tiempo—: 59.793
-/// caracteres dieron 27.402 tokens, o sea 2,18. Se divide por 2,0 y no por 2,18
-/// para que el redondeo caiga siempre del lado de pedir de más: quedarse corto
-/// no da error, da un sistema recortado.
-const CHARS_POR_TOKEN: usize = 2;
+/// NO SE MIDE POR SU BASE64, que no tiene nada que ver: una captura de 200 KB
+/// son 266.722 caracteres de base64 y llevaba el contexto al techo por una
+/// imagen. Tampoco por `turns::IMAGE_COST_CHARS`, que son 6.000 CARACTERES de
+/// presupuesto de historia y aquí, a un token por carácter, contaría 6.000
+/// tokens. Los modelos de visión de Ollama gastan de 256 (`gemma3`) a 576
+/// (`llava`) y algo más de mil en los que escalan con la resolución; dos mil es
+/// el techo holgado de una captura de pantalla.
+const TOKENS_POR_IMAGEN: usize = 2_000;
 
 /// Lo que se reserva para lo que el modelo va a ESCRIBIR. El contexto lo
 /// comparten el prompt y la respuesta, y llenarlo entero con la pregunta deja al
@@ -89,14 +93,67 @@ const RESERVA_DE_SALIDA: u32 = 2_048;
 ///
 /// El suelo son los 4096 de siempre, así que un turno corto pide exactamente lo
 /// que pedía antes y no cuesta ni un byte de más.
+///
+/// ── UN TOKEN POR CARÁCTER, Y NO DOS ─────────────────────────────────────────
+///
+/// Aquí se dividía por 2, justificado con UNA medición de 2,18 caracteres por
+/// token sobre un sistema en español. El material de Lucy no es ése. Medido
+/// después contra tres tokenizadores —`qwen3`, `mistral`, `deepseek-r1`— sobre
+/// lo que un SysAdmin pega de verdad:
+///
+/// ```text
+/// netstat -ano        1,54 c/t
+/// Get-FileHash        1,50 c/t
+/// eventos con hex     1,65–1,71 c/t
+/// prosa en español    4,0–4,1 c/t
+/// ```
+///
+/// Dividiendo por 2, un volcado numérico se quedaba un 25 % corto, y quedarse
+/// corto no da error: da un sistema recortado. Así que no se divide. Con el
+/// peor caso medido en 1,50, contar un token por carácter deja un 50 % de
+/// margen, y el redondeo a potencias de dos pone el resto. En prosa pide de
+/// más —cuatro veces—, y eso cuesta memoria y no respuestas.
 pub fn num_ctx(chars: usize) -> u32 {
-    let tokens = (chars / CHARS_POR_TOKEN) as u32;
+    // Saturado y no con `as`: un `usize` de 64 bits truncado a `u32` daría la
+    // vuelta y pediría un contexto ridículo justo con la entrada más grande.
+    let tokens = u32::try_from(chars).unwrap_or(u32::MAX);
     let necesario = tokens.saturating_add(RESERVA_DE_SALIDA);
     let mut ctx = CTX_MINIMO;
     while ctx < necesario && ctx < CTX_MAXIMO {
         ctx *= 2;
     }
     ctx.min(CTX_MAXIMO)
+}
+
+/// Lo que ya se le ha pedido a cada modelo en este proceso.
+static CTX_PEDIDO: std::sync::Mutex<Option<std::collections::HashMap<String, u32>>> =
+    std::sync::Mutex::new(None);
+
+/// El contexto para una petición a `modelo`, que **nunca baja** dentro del
+/// proceso. Es lo que llama todo el que habla con Ollama.
+///
+/// ── CAMBIAR DE `num_ctx` RECARGA EL MODELO ─────────────────────────────────
+///
+/// Medido con `/api/ps`. Y con un solo modelo local, el chat y los trabajos de
+/// fondo —títulos, atajos, destilación, avisos— se turnan sobre él: el chat
+/// pedía 32768 y el título de después 4096, así que cada turno recargaba el
+/// modelo dos veces. Antes de mandar `num_ctx` eso no pasaba —todos usaban el
+/// mismo valor del servidor—, así que era una regresión de este arreglo, y
+/// `titles` ni siquiera lo mandaba.
+///
+/// Quedándose con el mayor, cada modelo sube de escalón unas pocas veces en
+/// toda la sesión y después ya no se recarga por esto. Lo que cuesta es
+/// memoria: tras un turno grande, el modelo se queda cargado grande. Es el
+/// mismo trato que la aplicación de escritorio da siempre, y a cambio de una
+/// recarga menos por turno.
+pub fn num_ctx_para(modelo: &str, chars: usize) -> u32 {
+    let hace_falta = num_ctx(chars);
+    let mut g = CTX_PEDIDO.lock().unwrap_or_else(|e| e.into_inner());
+    let pedido = g.get_or_insert_with(std::collections::HashMap::new);
+    let ya = pedido.get(modelo).copied().unwrap_or(0);
+    let va = hace_falta.max(ya);
+    pedido.insert(modelo.to_string(), va);
+    va
 }
 
 /// Los tokens que Ollama dice haber gastado, sacados de una respuesta suya sin
@@ -197,13 +254,11 @@ pub fn start_ollama(
         // adjunta fijaba `num_ctx` en 32768** — recargando el modelo y pidiendo
         // 4,31 GB por una imagen que en tokens de visión vale unos mil.
         //
-        // Se cuenta como lo cuenta `turns::weight`, que es la misma pregunta ya
-        // resuelta en esta casa: el texto tal cual y una asignación fija por
-        // imagen. Con eso la misma captura da 6.014 caracteres y sube un solo
-        // escalón, a 8192.
+        // Se cuenta el texto tal cual y cada imagen por lo que gasta en tokens
+        // de visión. Ver `TOKENS_POR_IMAGEN`.
         let tamano: usize = turns
             .iter()
-            .map(|t| t.text.chars().count() + t.images.len() * crate::turns::IMAGE_COST_CHARS)
+            .map(|t| t.text.chars().count() + t.images.len() * TOKENS_POR_IMAGEN)
             .sum();
         let body = serde_json::json!({
             "model": model,
@@ -211,7 +266,7 @@ pub fn start_ollama(
             "stream": true,
             // SIN ESTO, Ollama sirve 4096 y tira el sistema por el principio.
             // Ver `num_ctx`: está medido contra un Ollama de verdad.
-            "options": { "num_ctx": num_ctx(tamano) },
+            "options": { "num_ctx": num_ctx_para(&model, tamano) },
         });
         let resp = match ureq::post(&format!("{OLLAMA}/api/chat"))
             .set("content-type", "application/json")
@@ -346,8 +401,9 @@ mod el_contexto_que_se_le_pide_a_ollama {
         // escribe una linea seria cambiar un fallo por otro.
         assert_eq!(num_ctx(0), 4_096);
         assert_eq!(num_ctx(200), 4_096);
-        // 4.096 caracteres son ~2.048 tokens; con la reserva de salida cabe justo.
-        assert_eq!(num_ctx(4_096), 4_096);
+        // Con la reserva de salida, caben 2.048 caracteres a un token cada uno.
+        assert_eq!(num_ctx(2_048), 4_096);
+        assert_eq!(num_ctx(2_049), 8_192);
     }
 
     #[test]
@@ -357,10 +413,7 @@ mod el_contexto_que_se_le_pide_a_ollama {
         // Ollama despues, en silencio y por el principio.
         let peor = crate::turns::MAX_HISTORY_CHARS + 14_000;
         let ctx = num_ctx(peor);
-        assert!(
-            ctx as usize >= peor / CHARS_POR_TOKEN,
-            "se pide {ctx} para {peor} caracteres — no caben"
-        );
+        assert!(ctx as usize >= peor, "se pide {ctx} para {peor} caracteres — no caben");
         assert!(ctx <= CTX_MAXIMO);
     }
 
@@ -372,13 +425,115 @@ mod el_contexto_que_se_le_pide_a_ollama {
         // conversacion sube de escalon dos o tres veces en toda su vida.
         let escalones: std::collections::BTreeSet<u32> =
             (0..60).map(|i| num_ctx(i * 1_000)).collect();
+        // Cinco: 4096, 8192, 16384, 32768 y 65536. Un valor por escalon, y no
+        // uno por turno, que es lo que se evita.
         assert!(
-            escalones.len() <= 4,
+            escalones.len() <= 5,
             "demasiados valores distintos en 60 KB de conversacion: {escalones:?}"
         );
         for e in &escalones {
             assert!(e.is_power_of_two(), "{e} no es potencia de dos");
         }
+    }
+
+    #[test]
+    fn nunca_pide_menos_de_un_token_por_caracter_hasta_el_techo() {
+        // El suelo medido son 1,50 caracteres por token —Get-FileHash, en tres
+        // tokenizadores—. Pedir al menos uno por caracter es lo que garantiza que
+        // un volcado numerico no deja el sistema fuera. Por debajo del techo
+        // tiene que cumplirse SIEMPRE, no solo en los escalones.
+        for chars in (0..200_000).step_by(997) {
+            let c = num_ctx(chars) as usize;
+            assert!(
+                c >= chars + RESERVA_DE_SALIDA as usize || c == CTX_MAXIMO as usize,
+                "{chars} caracteres piden solo {c}"
+            );
+        }
+    }
+
+    #[test]
+    fn el_techo_no_baja_de_lo_que_da_la_app_de_escritorio() {
+        // Mandar `num_ctx` PISA el valor del servidor. Un techo por debajo de los
+        // 262144 de la aplicacion de escritorio recortaria alli peticiones que
+        // antes cabian enteras. En `const`: bajarlo no compila, que es mas
+        // dificil de saltarse que una prueba en rojo.
+        const _: () = assert!(CTX_MAXIMO >= 262_144, "el techo recorta por debajo de la app");
+        // Y un `usize` enorme no da la vuelta al pasar a `u32`.
+        assert_eq!(num_ctx(usize::MAX), CTX_MAXIMO);
+    }
+
+    #[test]
+    fn el_contexto_de_un_modelo_nunca_baja_en_el_proceso() {
+        // Cambiar de `num_ctx` recarga el modelo, y el chat y los trabajos de
+        // fondo se turnan sobre el mismo. Con valores que suben y bajan, cada
+        // turno lo recargaba dos veces.
+        let m = "modelo-de-prueba-que-solo-sube";
+        assert_eq!(num_ctx_para(m, 100), 4_096);
+        assert_eq!(num_ctx_para(m, 20_000), 32_768, "no sube cuando hace falta");
+        assert_eq!(num_ctx_para(m, 100), 32_768, "ha bajado: la siguiente peticion recarga");
+        // Y es por modelo: otro sigue en lo suyo.
+        assert_eq!(num_ctx_para("otro-modelo-de-prueba", 100), 4_096);
+    }
+
+    /// El codigo de produccion de un fichero: sin modulos de prueba ni
+    /// comentarios. Los comentarios de esta casa nombran justo lo que se
+    /// prohibe, y las pruebas citan lo que buscan.
+    fn produccion(fuente: &str) -> String {
+        let mut s = String::new();
+        let mut resto = fuente;
+        while let Some(i) = resto.find("\n#[cfg(test)]\nmod ") {
+            s.push_str(&resto[..i]);
+            let tras = &resto[i + 1..];
+            resto = &tras[tras.find("\n}\n").map(|j| j + 3).unwrap_or(tras.len())..];
+        }
+        s.push_str(resto);
+        s.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n")
+    }
+
+    #[test]
+    fn todo_el_que_habla_con_ollama_pide_su_contexto() {
+        // `titles` no mandaba `num_ctx` cuando el chat ya lo mandaba, y eso era
+        // lo peor de los dos mundos: el chat cargaba el modelo a su tamano, el
+        // titulo de despues al del servidor, y cada turno lo recargaba. Ninguna
+        // prueba lo notaba — una bateria de mutaciones lo encontro sin guardia.
+        //
+        // Se recorre `src/` EN TIEMPO DE PRUEBA y no una lista escrita a mano:
+        // el siguiente modulo que hable con Ollama tiene que aparecer aqui solo,
+        // sin que nadie se acuerde de anadirlo.
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut vistos = Vec::new();
+        for e in std::fs::read_dir(&dir).expect("no se lee src/") {
+            let p = e.unwrap().path();
+            if !p.extension().is_some_and(|x| x == "rs") {
+                continue;
+            }
+            let codigo = produccion(&std::fs::read_to_string(&p).unwrap());
+            let peticiones = codigo.matches("/api/chat").count();
+            if peticiones == 0 {
+                continue;
+            }
+            let nombre = p.file_name().unwrap().to_string_lossy().to_string();
+            // La definicion de `num_ctx_para` vive en chat.rs y no es una llamada.
+            let pide = codigo.matches("num_ctx_para(").count()
+                - codigo.matches("pub fn num_ctx_para(").count();
+            assert!(
+                pide >= peticiones,
+                "{nombre} hace {peticiones} peticiones a /api/chat y pide contexto en {pide}"
+            );
+            vistos.push(nombre);
+        }
+        // Seis hoy: chat, crystals, insights, redacta, suggest y titles. Si salen
+        // menos, el recorrido esta mirando mal y la prueba no vigila nada.
+        assert!(vistos.len() >= 6, "solo se encuentran {vistos:?}");
+    }
+
+    #[test]
+    fn una_captura_no_se_lleva_el_contexto_por_delante() {
+        // Una pregunta corta con una captura adjunta. Medida por su base64 era
+        // el techo; contada a un token por caracter con los 6.000 de
+        // `IMAGE_COST_CHARS` seria un escalon de mas. Con lo que la imagen gasta
+        // de verdad en tokens, se queda en uno.
+        assert!(num_ctx(1_200 + TOKENS_POR_IMAGEN) <= 8_192);
     }
 
     #[test]
@@ -414,8 +569,8 @@ mod el_contexto_que_se_le_pide_a_ollama {
             "el cuerpo de start_ollama sale sin num_ctx:\n{arma}"
         );
         assert!(
-            arma.contains("num_ctx(tamano)"),
-            "se manda un num_ctx que no sale de la funcion que lo calcula"
+            arma.contains("num_ctx_para(&model, tamano)"),
+            "se manda un num_ctx que no sale de la funcion que lo calcula por modelo"
         );
         // Y que el tamano NO se mida sobre el JSON ya serializado: ahi las
         // imagenes van en base64, y una captura de 200 KB medida asi son 266.722
@@ -425,8 +580,8 @@ mod el_contexto_que_se_le_pide_a_ollama {
             "el tamano se vuelve a medir sobre el base64 de las imagenes"
         );
         assert!(
-            arma.contains("IMAGE_COST_CHARS"),
-            "las imagenes ya no se cuentan como las cuenta el resto de la casa"
+            arma.contains("TOKENS_POR_IMAGEN"),
+            "las imagenes ya no se cuentan por lo que gastan en tokens"
         );
     }
 }

@@ -552,7 +552,10 @@ pub fn pide(ctx: &str, modelo: &str) -> Result<(Vec<Chip>, u32, u32, String), St
             "num_predict": 350,
             // Por lo mismo que en `chat`: sin esto Ollama sirve 4096 y
             // descarta por el principio, que es donde esta el sistema.
-            "num_ctx": crate::chat::num_ctx(SISTEMA.chars().count() + ctx.chars().count()),
+            "num_ctx": crate::chat::num_ctx_para(
+                modelo,
+                SISTEMA.chars().count() + ctx.chars().count(),
+            ),
         },
     });
     let resp = ureq::post(&format!("{OLLAMA}/api/chat"))
