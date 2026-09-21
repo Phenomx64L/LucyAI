@@ -9,117 +9,123 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Sin publicar]
 
-**Seis fallos que no dan error.** Ninguno escribe una línea en el log, ninguno
-rompe una prueba y ninguno se ve en pantalla: cuatro le dan al modelo algo
-distinto de lo que el propio prompt le promete, y el quinto infla la única
-cifra sobre la que cuelga el tope de gasto. Los seis estaban medidos antes de
-tocarse y los seis tienen una prueba que falla sobre el código viejo.
+**Ocho fallos que no dan error.** Ninguno escribe una línea en el log, ninguno
+rompía una prueba y ninguno se ve en pantalla. Tres afectan al gasto —cuánto se
+apunta y si el tope que apaga el automático se entera—, y los otros cinco le
+daban al modelo algo distinto de lo que su propio prompt le promete.
 
-Y una revisión adversarial de esos mismos arreglos encontró otros tres, uno de
-ellos una regresión que este trabajo acababa de introducir. Están abajo.
+Los cuatro primeros se buscaron a propósito. Los demás los encontraron tres
+rondas de revisión adversarial sobre esos mismos arreglos, que encontraron
+también regresiones que este trabajo había metido y sacado antes de publicar
+nada; ésas no se listan aquí, porque nadie que instale la 2.1.1 las ha tenido.
+Cada arreglo tiene una prueba, y cada prueba se ha visto fallar deshaciendo su
+arreglo.
 
-### Fix — el contador de Gemini multiplicaba por seis lo que se cobraba
+### Fix — el contador de gasto apuntaba muy por encima de lo cobrado
 
 `usageMetadata` de Gemini es **acumulado y viaja en TODAS las tramas**, no en la
-última. Se mandaba un evento de uso por cada trama que lo trajera, y quien lo
-recibe suma: la entrada se contaba una vez por trozo de texto y la salida salía
-como la suma de una serie creciente.
+última. Se apuntaba una fila por cada trama que lo trajera, y quien lo recibe
+suma. Medido sobre una base real, agrupando por llamada: **76 llamadas del
+shell guardadas como 1.102 filas** —14,5 por llamada, la más larga 288—, con la
+entrada 9,4× y la salida 44,7× por encima de lo cobrado. El tope de gasto
+cuelga de esa cifra, así que el automático se apagaba antes de tiempo por un
+número inventado.
 
-Sobre la base real: 174 llamadas guardadas como **1.098 filas** —6,3 por
-llamada—, la entrada 5,1× y la salida 8,8× por encima de lo cobrado. El tope de
-gasto cuelga de esa cifra, así que el automático se apagaba antes de tiempo por
-un número inventado, y el gasto del día y del mes eran del mismo material.
+Ahora sale **un solo recuento por llamada**, el máximo de cada campo, también
+cuando el flujo se corta. De paso: Anthropic sumaba un token de salida de más en
+cada turno, y los compatibles con OpenAI escribían una fila de ceros por cada
+trozo de texto.
 
-No era solo Gemini. Anthropic reparte los campos en dos tramas y sumaba un token
-de salida de más en cada turno; los compatibles con OpenAI meten `"usage": null`
-en cada trama de texto, que se leía como un cero y escribía una fila vacía por
-cada trozo. Ahora se funde quedándose con el máximo de cada campo y sale **un
-solo recuento por llamada**, por un guardia que salta al cerrarse el flujo —
-también cuando el flujo se corta, que el proveedor cobra igual.
+Y en sentido contrario, **el pensamiento de Gemini no se apuntaba**. Google lo
+factura como salida y lo manda aparte, en `thoughtsTokenCount`; en un modelo que
+piensa siempre, esa es la mayor parte de la salida y se contaba cero.
 
 Las filas ya guardadas siguen infladas: corregirlas hacia atrás es una decisión
 sobre datos, no un arreglo de código.
 
-**Y detener un turno ya no tira su factura.** Mandar el recuento una sola vez al
-final solo sirve si queda alguien escuchando al final, y Detener soltaba el canal
-en el instante del clic — con el hilo del proveedor todavía bloqueado leyendo la
-red. El turno quedaba apuntado a cero con el proveedor cobrando la entrada
-entera. Ahora el canal se conserva hasta que llega el recuento, y lo mismo al
-cerrar una pestaña a medias: la conversación se va, la fila del gasto se queda.
+### Fix — el tope de gasto se podía saltar sin querer
+
+Tres puertas, las tres por la misma idea equivocada de qué es «lo gastado».
+
+- **Cambiar de modelo a media respuesta retarifaba el turno.** Se cobraba con lo
+  que hubiera en el selector al llegar el recuento, no con el modelo que hizo la
+  llamada. Pasar de Opus a Haiku lo dividía por cinco; pasar a un modelo local
+  lo dejaba en «no se sabe» para siempre, y la pestaña desaparecía del total.
+  Los sub-agentes, igual, con la ventana más larga de todas.
+- **Cerrar una pestaña reiniciaba el tope.** El total de la sesión sumaba solo
+  las pestañas abiertas: cerrar una borraba lo que había gastado.
+- **Detener un turno lo apuntaba a cero** si el recuento llegaba después del
+  clic. Ahora se recoge cuando llega. Con los compatibles con OpenAI —OpenAI,
+  xAI, DeepSeek, NVIDIA— sigue sin poder cobrarse un turno detenido: su recuento
+  viaja solo en la última trama, y seguir leyendo hasta ella sería pagar la
+  respuesta que el operador acaba de parar.
 
 ### Fix — una salida grande dejaba al modelo con una frase que apuntaba a la nada
 
-Cuando un comando devuelve un volcado grande, entra en la conversación como
-turno del operador y detrás va uno que dice «su salida literal está en el turno
-anterior». Con 45.000 caracteres contra los 40.000 de presupuesto, ese bloque no
-cabía y **se tiraba entero**: sobrevivía un turno de 84 caracteres señalando algo
-que no viajaba. Ni la salida, ni la pregunta que la provocó.
+Cuando un comando devuelve un volcado grande, entra en la conversación y detrás
+va un turno que dice «su salida literal está en el turno anterior». Con más de
+40.000 caracteres ese turno no cabía en la historia y **se tiraba entero**: al
+modelo le llegaba la frase y no la salida — ni la pregunta que la había pedido.
+Y Lucy no puede notarlo, porque lo que recibe es coherente: contesta igual,
+sobre nada.
 
-Y Lucy no puede notarlo —lo que recibe es coherente— así que contesta igual,
-sobre nada. Ahora se recorta por el centro conservando los dos extremos: viajan
-39.883 de los 45.000, con la cabecera que dice de qué comando es y el final
-donde está el error.
+Ahora el volcado se recorta por el centro, con la cabecera que dice de qué
+comando es y el final donde está el error, y se le guarda sitio a la pregunta
+que lo pidió. Lo mismo con un turno que lleva capturas.
 
 ### Fix — `readlines` decía que un log de 3.000 líneas tenía 770
 
-Reutilizaba `readfile` entero para no tener dos criterios sobre qué es un
-binario y en qué codificación viene un log — buena intención, alcance
-equivocado: se traía también su recorte a 16.000 caracteres y partía en líneas
-**lo ya recortado**.
+Heredaba el recorte a 16.000 caracteres de `readfile` y partía en líneas lo ya
+recortado. No era quedarse corto: era una cifra concreta, sin señal de que
+faltara nada, diciendo que el fichero acaba donde acaba el recorte. Y el
+callejón lo señalaba el propio `readfile`, que remata sus recortes con «para el
+resto: readlines…».
 
-No era quedarse corto. Era responder «tiene 770 líneas; pediste desde la 2900»:
-una cifra concreta, sin señal de que faltara nada, diciendo que el fichero acaba
-donde acaba el recorte. Y el callejón lo señalaba el propio `readfile`, que
-remata sus recortes con «para el resto: readlines…». Ahora los dos lectores
-comparten las comprobaciones y solo `readfile` aplica su tope.
-
-De la misma familia, una línea más: con un volcado de una sola línea más larga
-que el tope —XML de `wevtutil`, JSON minificado— la respuesta decía «se ha
-cortado» arriba y «es el final del fichero» abajo. El modelo se queda con la
-segunda, que es la que suena a conclusión.
+De la misma familia: una línea más larga que el tope —XML de `wevtutil`, JSON
+minificado— se cortaba sin decir por dónde salir; y una ruta absoluta con barras
+normales, `C:/X/log.txt`, recibía el aviso de «es una ruta relativa».
 
 ### Fix — con Ollama a pelo, Lucy perdía su prompt de sistema entero
 
 No se mandaba `num_ctx`. Ollama sirve 4096 tokens si nadie le dice nada, y lo
-que no cabe lo descarta **por el principio**, que es donde vive el mensaje de
-sistema. Medido con una petición del tamaño real de Lucy y una palabra puesta en
-su primera línea: a 4096 el modelo no la ve, a 32768 sí.
+que no cabe lo descarta **por el principio**, que es donde vive el sistema. En
+ese estado Lucy no sabe que puede ejecutar nada —las instrucciones de `<TOOL>` y
+`<EXECUTE>` viven ahí— y se queda charlando, sin un solo mensaje de error.
+**Con la aplicación de escritorio de Ollama no se veía**, porque arranca el
+servidor con el contexto en 262144; quien levanta `ollama serve` a mano lo
+sufría siempre.
 
-En ese estado Lucy no sabe que puede ejecutar nada —las instrucciones de
-`<TOOL>` y `<EXECUTE>` viven en el sistema— y se queda charlando, sin un solo
-mensaje de error. **Aquí no se veía** porque la aplicación de escritorio de
-Ollama arranca el servidor con el contexto en 262144; quien levanta `ollama
-serve` a mano, en un servidor sin escritorio, lo sufre siempre.
-
-Se pide **por petición** y redondeado a potencias de dos, porque el contexto se
-paga en memoria —el mismo modelo ocupa 0,93 GB a 4096 y 5,40 GB en su máximo— y
-porque cambiarlo obliga a Ollama a recargar el modelo. Un turno corto sigue
-pidiendo 4096, o sea exactamente lo que pedía antes. Lo llevan también los
-cuatro trabajos de fondo, y en la destilación de memoria importa más que en
-ninguno: un cristal mal formado se escribe de noche y nadie lo ve.
-
-El techo son 65.536 y no 32.768, que es donde lo puse primero. Medido, un
-prompt de sistema bien cargado son 27.230 caracteres, y con el tope de historia
-detrás pasan de 67.000: con el techo bajo, ese turno volvía a recortar por el
-principio —y en una máquina con la aplicación de escritorio de Ollama, donde
-antes funcionaba. Subirlo no le cuesta nada a quien no lo necesita, y no se
-puede pedir un imposible: Ollama recorta al máximo del propio modelo.
+Ahora se pide por petición, contando **un token por carácter**: medido contra
+tres tokenizadores, lo que pega un SysAdmin —`netstat`, hashes, registros de
+eventos— sale a 1,50–1,71 caracteres por token, y quedarse corto aquí no da
+error, da un sistema recortado. El techo es el de la aplicación de escritorio,
+para no pedir nunca menos de lo que ésta ya daba, y lo que se le pide a cada
+modelo no baja en toda la sesión: cambiar de `num_ctx` obliga a Ollama a
+recargar el modelo, y el chat y los trabajos de fondo se turnan sobre él.
 
 ### Fix — una pestaña de fondo hablaba con el modo de la que se estaba mirando
 
 El prompt se armaba con la pestaña **visible** para dos datos que son de la
-conversación que habla: el modo automático y el presupuesto de pasos. Con una
-sola pestaña coinciden; con una de fondo siguiendo una cadena mientras el
-operador mira otra, a Lucy se le mandaba «los comandos NO se ejecutan solos […]
-NUNCA digas que ya lo ejecutaste» mientras el bucle se los ejecutaba.
+conversación que habla: el modo automático y el presupuesto de pasos. Con una de
+fondo siguiendo una cadena mientras el operador mira otra, a Lucy se le mandaba
+«los comandos NO se ejecutan solos […] NUNCA digas que ya lo ejecutaste»
+mientras el bucle se los ejecutaba.
 
 ### Fix — una orden nueva salía con los pasos que gastó la anterior
 
-El mismo dato por el otro lado. El contador de pasos automáticos se renueva con
-cada orden, pero se renovaba **cuarenta líneas después** de armar el prompt que
-lo anuncia. Así que una orden que agotó sus pasos dejaba a la siguiente —recién
-escrita, sin haber hecho nada— leyendo «te quedan 0 pasos». El tope existe para
-cortar una cadena larga, no para castigar a la pregunta de después.
+El contador de pasos automáticos se renueva con cada orden, pero se renovaba
+**después** de armar el prompt que lo anuncia. Una orden que agotó sus pasos
+dejaba a la siguiente —recién escrita, sin haber hecho nada— leyendo «te quedan
+0 pasos».
+
+### Fix — el motivo de una pausa del automático se quedaba pintado para siempre
+
+Cuando el automático no toma un paso —«este paso corre en WIN-AD, apruébalo
+tú»—, el motivo se pinta en ámbar bajo el mensaje. No se quitaba nunca y era de
+toda la aplicación: tras una sola pausa, salía bajo cualquier mensaje con
+comandos de cualquier pestaña, también en la de al lado con el automático
+apagado. Ahora es de la pestaña, se va en cuanto deja de aplicar, y solo sale
+bajo la última respuesta.
 
 ---
 
