@@ -21,6 +21,34 @@ pub enum Who {
     Assistant,
 }
 
+/// Quién ESCRIBIÓ un turno, que no es lo mismo que en qué papel viaja.
+///
+/// ── TRES AUTORES DISTINTOS VIAJABAN COMO «USUARIO» ──────────────────────────
+///
+/// `Who` es el papel en el cable, y ahí solo hay tres. Pero como usuario viajan
+/// tres cosas que no se parecen en nada: lo que TECLEÓ el operador, la salida de
+/// un comando, y lo que escribe el arnés por su cuenta —«He ejecutado el
+/// comando…», los resultados de las herramientas—. Para `fit` eran lo mismo, así
+/// que en una cadena automática la orden del operador era un turno de usuario
+/// más entre veinte, y el más viejo: el primero en caerse. Medido: con salidas de
+/// 6.000 caracteres, la orden desaparecía en la vuelta 8, y el presupuesto de
+/// fábrica del automático son 24 pasos.
+///
+/// Con el autor anotado, `fit` sabe qué no puede soltar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origen {
+    /// Lo que tecleó el operador. Es lo único que `fit` ancla.
+    Operador,
+    /// Lo que escribe el arnés en nombre de nadie. Viaja como usuario.
+    Arnes,
+    /// La salida de un comando o de una herramienta. Viaja como usuario.
+    Salida,
+    /// Lo que dijo el modelo.
+    Lucy,
+    /// Las instrucciones.
+    Sistema,
+}
+
 /// Una imagen que viaja con un turno, ya en base64.
 ///
 /// Se guarda codificada y no como bytes porque las tres APIs la quieren así, y
@@ -45,17 +73,33 @@ pub struct Turn {
     /// modelo tiene que poder atribuir cada imagen a su momento. Colgarlas
     /// todas del último turno perdería eso.
     pub images: Vec<Image>,
+    /// Quién lo escribió. Ver `Origen`.
+    pub origen: Origen,
 }
 
 impl Turn {
+    /// Un turno de usuario que NO es una orden: lo escribe el arnés.
+    ///
+    /// ES EL VALOR PRUDENTE, y por eso es el de `user`. Un llamante que olvide
+    /// decir quién escribió su turno se queda sin ancla —que es como funcionaba
+    /// todo antes de `Origen`—, en vez de anclar texto del arnés como si lo
+    /// hubiera tecleado el operador. Lo que sí es una orden se dice con `orden`.
     pub fn user(text: impl Into<String>) -> Self {
-        Self { who: Who::User, text: text.into(), images: Vec::new() }
+        Self { who: Who::User, text: text.into(), images: Vec::new(), origen: Origen::Arnes }
+    }
+    /// Lo que tecleó el operador.
+    pub fn orden(text: impl Into<String>) -> Self {
+        Self { who: Who::User, text: text.into(), images: Vec::new(), origen: Origen::Operador }
+    }
+    /// La salida de un comando o de una herramienta.
+    pub fn salida(text: impl Into<String>) -> Self {
+        Self { who: Who::User, text: text.into(), images: Vec::new(), origen: Origen::Salida }
     }
     pub fn assistant(text: impl Into<String>) -> Self {
-        Self { who: Who::Assistant, text: text.into(), images: Vec::new() }
+        Self { who: Who::Assistant, text: text.into(), images: Vec::new(), origen: Origen::Lucy }
     }
     pub fn system(text: impl Into<String>) -> Self {
-        Self { who: Who::System, text: text.into(), images: Vec::new() }
+        Self { who: Who::System, text: text.into(), images: Vec::new(), origen: Origen::Sistema }
     }
     /// El mismo turno con imágenes colgadas.
     pub fn with_images(mut self, images: Vec<Image>) -> Self {
@@ -100,6 +144,25 @@ const MIN_RESCATE: usize = 1_000;
 /// pasa de siete dígitos —son caracteres de un turno—, así que el marcador cabe
 /// de sobra y el resultado nunca se pasa del hueco.
 const MARCA_MAX: usize = 100;
+
+/// Cuántas órdenes del operador se anclan.
+///
+/// TRES Y NO UNA. La última orden suele ser «sí», «en el otro servidor» o «¿y
+/// eso por qué?», que sin la anterior no tienen sujeto. Tres cubren la orden, su
+/// aclaración y la confirmación, que es la forma normal de una conversación que
+/// acaba en una cadena.
+const ORDENES_ANCLADAS: usize = 3;
+
+/// Tope de cada orden anclada. Una orden de más es casi siempre algo pegado, y
+/// anclar un log entero se comería el sitio de lo que el log provocó.
+const TOPE_ORDEN: usize = 4_000;
+
+/// Lo que se le guarda a la marca de omisión. Es un techo: la marca real mide
+/// menos, y si no cabe no se pone.
+const MARCA_OMISION_MAX: usize = 180;
+
+/// Cómo empieza la marca de omisión, para poder reconocerla.
+pub const MARCA_OMISION: &str = "[Para caber, se omitieron";
 
 /// Recorta un texto conservando **los dos extremos**.
 ///
@@ -170,7 +233,7 @@ fn inicio_del_bloque(history: &[Turn], i: usize) -> usize {
     }
 }
 
-/// Recorta la conversación para que quepa, conservando lo ÚLTIMO.
+/// Recorta la conversación para que quepa, conservando lo ÚLTIMO y la ORDEN.
 ///
 /// Por el final y no por el principio: en una conversación, lo que se acaba de
 /// decir es lo que da sentido a la pregunta actual. Y siempre en pares
@@ -179,11 +242,106 @@ fn inicio_del_bloque(history: &[Turn], i: usize) -> usize {
 ///
 /// El mensaje de sistema NUNCA se recorta: es quién es Lucy y en qué equipo
 /// está, y sin él vuelve a ser un modelo genérico.
+///
+/// ── LO QUE NO SE SUELTA ─────────────────────────────────────────────────────
+///
+/// - **El último turno**, entero aunque no quepa: es la pregunta de ahora.
+/// - **Las tres últimas órdenes del operador** (`Origen::Operador`), con un tope
+///   de `TOPE_ORDEN` cada una; si entre las tres pasan de la mitad del
+///   presupuesto, solo la última. Es lo que el automático está intentando
+///   cumplir, y sin ella una cadena larga acaba resumiendo salidas sin saber
+///   para qué se pidieron.
+/// - **Nunca empieza por el asistente**: una respuesta sin la pregunta a la que
+///   contestaba. Pasaba tras una ronda de herramientas, que deja dos turnos
+///   seguidos de Lucy, y la regla de pares no los unía.
+///
+/// Y cuando se omite algo, UNA marca lo dice —cuántos turnos, cuántos
+/// caracteres— en el sitio del hueco. Sin ella, Lucy cree tener la conversación
+/// entera y contesta sobre lo que no ve.
+///
+/// SI CABE, SALE IDÉNTICA Y SIN MARCA. Es lo que protege el prefijo que usa la
+/// caché: una historia que cabe no puede cambiar ni un byte entre vueltas.
 pub fn fit(system: &str, history: &[Turn], max_chars: usize) -> Vec<Turn> {
-    let mut out: Vec<Turn> = Vec::new();
-    let mut used = 0usize;
+    let mut v = Vec::with_capacity(history.len() + 2);
+    if !system.is_empty() {
+        v.push(Turn::system(system));
+    }
+    let total: usize = history.iter().map(weight).sum();
+    if total <= max_chars {
+        v.extend(history.iter().cloned());
+        return v;
+    }
 
-    // De atrás hacia delante, en pares.
+    // Las órdenes se reservan ANTES de llenar la cola: si no, la cola se comería
+    // su sitio y habría que echar turnos recientes para meterlas.
+    let anclas = anclas(history, max_chars);
+    let reserva: usize = anclas.iter().map(|(_, t)| weight(t)).sum();
+    let para_marca = MARCA_OMISION_MAX.min(max_chars / 8);
+    let mut kept = cola(history, max_chars.saturating_sub(reserva).saturating_sub(para_marca));
+    for (i, t) in anclas {
+        // `or_insert`: si la orden ya viaja entera en la cola, no se duplica.
+        kept.entry(i).or_insert(t);
+    }
+    while kept.len() > 1 && matches!(kept.first_key_value(), Some((_, t)) if t.who == Who::Assistant) {
+        kept.pop_first();
+    }
+
+    let omitidos: Vec<usize> = (0..history.len()).filter(|k| !kept.contains_key(k)).collect();
+    let usado: usize = kept.values().map(weight).sum();
+    let marca = marca_de_omision(history, &omitidos).filter(|m| usado + weight(m) <= max_chars);
+    // En el HUECO, que es donde falta algo: justo antes del primer turno que
+    // viene después de lo último omitido.
+    let despues_de = omitidos.last().copied();
+    let mut puesta = false;
+    for (k, t) in kept {
+        if let (Some(u), Some(m), false) = (despues_de, &marca, puesta) {
+            if k > u {
+                v.push(m.clone());
+                puesta = true;
+            }
+        }
+        v.push(t);
+    }
+    v
+}
+
+/// Las órdenes que no se sueltan, ya recortadas a su tope, con su índice.
+///
+/// La última del historial no está: si es una orden, va entera por la regla del
+/// último turno.
+fn anclas(history: &[Turn], max_chars: usize) -> Vec<(usize, Turn)> {
+    let ultimo = history.len().saturating_sub(1);
+    let mut idx: Vec<usize> = history
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, t)| t.origen == Origen::Operador)
+        .map(|(i, _)| i)
+        .take(ORDENES_ANCLADAS)
+        .filter(|i| *i != ultimo)
+        .collect();
+    idx.reverse();
+    let mut v: Vec<(usize, Turn)> = idx
+        .into_iter()
+        .map(|i| {
+            let t = &history[i];
+            (i, Turn { text: recorta_por_el_centro(&t.text, TOPE_ORDEN), ..t.clone() })
+        })
+        .collect();
+    let mitad = max_chars / 2;
+    if v.iter().map(|(_, t)| weight(t)).sum::<usize>() > mitad {
+        // Solo la más reciente — y ni esa si sola ya se come la mitad: anclar
+        // algo que no cabe es echar de la cola lo que la orden provocó.
+        v = v.pop().filter(|(_, t)| weight(t) <= mitad).into_iter().collect();
+    }
+    v
+}
+
+/// La cola: de atrás hacia delante, por bloques, hasta que no quepa. Con el
+/// rescate del turno grande de la frontera. Devuelve los turnos por índice.
+fn cola(history: &[Turn], max_chars: usize) -> std::collections::BTreeMap<usize, Turn> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut used = 0usize;
     let mut i = history.len();
     while i > 0 {
         let start = inicio_del_bloque(history, i);
@@ -191,38 +349,23 @@ pub fn fit(system: &str, history: &[Turn], max_chars: usize) -> Vec<Turn> {
         if used + bloque > max_chars && !out.is_empty() {
             // ── UN TURNO QUE NO CABE SE RECORTA; TIRARLO ENTERO MIENTE ──────
             //
-            // EL FALLO QUE ESTO CIERRA, y era el peor de los tres modos de
-            // ejecución. Cuando un comando devuelve un volcado grande, el shell
-            // lo mete en la conversación como turno del operador y manda detrás
-            // uno que dice «su salida literal está en el turno anterior». Con
-            // 45 000 caracteres de salida y 40 000 de presupuesto, el bloque no
-            // cabía y se tiraba ENTERO: al modelo le llegaba el sistema y una
-            // sola frase señalando un turno que no viajaba. Ni la salida, ni la
-            // pregunta que la provocó. Y Lucy no puede ver que le falta —lo que
-            // recibe es coherente— así que contesta igualmente, sobre nada.
+            // Cuando un comando devuelve un volcado grande, el shell lo mete en
+            // la conversación y manda detrás un turno que dice «su salida literal
+            // está en el turno anterior». Con 45 000 caracteres de salida y
+            // 40 000 de presupuesto, el bloque no cabía y se tiraba ENTERO: al
+            // modelo le llegaba una sola frase señalando un turno que no viajaba.
+            // Recortado por el centro, viaja con un marcador de cuánto falta.
             //
-            // Recortado por el centro, del mismo turno viajan ~39 000 de los
-            // 45 000 y un marcador diciendo cuántos faltan.
             // `saturating_sub` y no una resta: `used` PUEDE pasarse del tope. El
             // primer bloque entra siempre aunque no quepa —la pregunta de ahora
-            // se manda sí o sí—, así que con un turno reciente más grande que el
-            // presupuesto entero la resta se iba por debajo de cero. En release
-            // eso es un hueco gigantesco y en depuración un pánico, y el pánico
-            // sale en mitad de una conversación.
+            // se manda sí o sí—, y la resta se iba por debajo de cero.
             let hueco = max_chars.saturating_sub(used);
-            // ── Y LA PREGUNTA QUE LO PROVOCÓ, SI CABE ─────────────────────────
+            // ── Y EL BLOQUE QUE LO PROVOCÓ, SI CABE ──────────────────────────
             //
-            // El rescate llenaba TODO el hueco y cortaba, así que del fallo de
-            // arriba —«ni la salida, ni siquiera la pregunta que la provocó»—
-            // arreglaba solo la mitad: viajaba el volcado recortado y el puntero,
-            // y la pregunta que había pedido el comando se quedaba fuera. Lucy
-            // resumía la salida sin saber para qué se había pedido.
-            //
-            // Así que antes de recortar se le guarda sitio al bloque ANTERIOR
-            // —la pregunta y la respuesta con el `<EXECUTE>`—, siempre que sea
-            // un par que empiece por el operador (uno suelto del asistente sería
-            // la respuesta huérfana que `fit` promete no dejar) y que después de
-            // guardárselo quede sitio para un rescate que valga la pena.
+            // El rescate llenaba TODO el hueco y cortaba, así que la pregunta y
+            // la respuesta con el `<EXECUTE>` se quedaban fuera. Se les guarda
+            // sitio si es un par que empieza por el usuario y queda sitio para un
+            // rescate que valga la pena.
             let previo = (start > 0).then(|| (inicio_del_bloque(history, start), start));
             let reserva = match previo {
                 Some((a, b)) if history[a].who == Who::User => {
@@ -232,29 +375,45 @@ pub fn fit(system: &str, history: &[Turn], max_chars: usize) -> Vec<Turn> {
                 _ => 0,
             };
             if let Some(t) = rescate(&history[start..i], hueco - reserva) {
-                out.push(t);
+                out.insert(start, t);
                 if let (Some((a, b)), true) = (previo, reserva > 0) {
-                    for t in history[a..b].iter().rev() {
-                        out.push(t.clone());
+                    for (k, t) in history.iter().enumerate().take(b).skip(a) {
+                        out.insert(k, t.clone());
                     }
                 }
             }
             break;
         }
-        for t in history[start..i].iter().rev() {
-            out.push(t.clone());
+        for (k, t) in history.iter().enumerate().take(i).skip(start) {
+            out.insert(k, t.clone());
         }
         used += bloque;
         i = start;
     }
+    out
+}
 
-    out.reverse();
-    let mut v = Vec::with_capacity(out.len() + 1);
-    if !system.is_empty() {
-        v.push(Turn::system(system));
+/// La marca de lo omitido, o nada si no se omitió nada.
+///
+/// DICE SI SE PERDIÓ UNA ORDEN. «Las órdenes del operador se conservan» solo se
+/// escribe si es verdad; si alguna cayó —la cuarta más antigua, o las anclas
+/// por no caber—, se cuenta cuántas, en vez de tranquilizar al modelo con algo
+/// falso.
+fn marca_de_omision(history: &[Turn], omitidos: &[usize]) -> Option<Turn> {
+    if omitidos.is_empty() {
+        return None;
     }
-    v.extend(out);
-    v
+    let chars: usize = omitidos.iter().map(|&k| weight(&history[k])).sum();
+    let ordenes = omitidos.iter().filter(|&&k| history[k].origen == Origen::Operador).count();
+    let sobre_ordenes = if ordenes == 0 {
+        "Las órdenes del operador se conservan.".to_string()
+    } else {
+        format!("Entre ellos hay {ordenes} órdenes antiguas del operador.")
+    };
+    Some(Turn::user(format!(
+        "{MARCA_OMISION} {} turnos anteriores ({chars} caracteres). {sobre_ordenes}]",
+        omitidos.len()
+    )))
 }
 
 #[cfg(test)]
@@ -466,9 +625,15 @@ mod lo_que_no_cabe_se_recorta {
             Turn::user("¿y eso?"),
         ];
         let v = fit("", &h, 40_000);
-        let cuerpo: Vec<&Turn> = v.iter().filter(|t| t.who != Who::System).collect();
+        // Sin contar la marca de omisión, que desde la fase 2 dice que se tiró
+        // algo: es justo lo que tiene que pasar aquí.
+        let cuerpo: Vec<&Turn> = v
+            .iter()
+            .filter(|t| t.who != Who::System && !t.text.starts_with(MARCA_OMISION))
+            .collect();
         assert_eq!(cuerpo.len(), 1, "solo tenía que sobrevivir la última pregunta");
-        assert_eq!(cuerpo[0].who, Who::User);
+        assert_eq!(cuerpo[0].text, "¿y eso?");
+        assert!(v.iter().any(|t| t.text.starts_with(MARCA_OMISION)), "se tiro algo y no se dice");
     }
 
     #[test]
@@ -559,5 +724,196 @@ mod lo_que_no_cabe_se_recorta {
         let v = fit("", &h, 10_000);
         assert!(!v.iter().any(|t| t.text.contains("recortado")));
         assert!(!v.iter().any(|t| t.text == "mira esto"), "se recorto un turno con imagenes");
+    }
+}
+
+#[cfg(test)]
+mod la_orden_no_se_pierde {
+    use super::*;
+
+    /// Una cadena automática con la forma que tiene de verdad: la orden, y por
+    /// cada vuelta la respuesta con el comando, la salida y el turno del arnés.
+    fn cadena(orden: Turn, vueltas: usize, salida: usize) -> Vec<Turn> {
+        let mut h = vec![orden];
+        for k in 0..vueltas {
+            h.push(Turn::assistant(format!("<EXECUTE>Get-Service paso{k}</EXECUTE>")));
+            h.push(Turn::salida(format!("[salida `paso{k}`]\n{}", "s".repeat(salida))));
+            h.push(Turn::user("He ejecutado el comando que propusiste."));
+        }
+        h
+    }
+
+    fn lleva(v: &[Turn], aguja: &str) -> bool {
+        v.iter().any(|t| t.text.contains(aguja))
+    }
+
+    #[test]
+    fn la_orden_sobrevive_a_una_cadena_larga() {
+        // EL FALLO. Con salidas de 6.000 caracteres la orden desaparecía en la
+        // vuelta 8, y el presupuesto de fábrica del automático son 24 pasos. A
+        // partir de ahí Lucy seguía encadenando comandos sin saber para qué.
+        for vueltas in [8, 12, 24] {
+            let h = cadena(Turn::orden("arregla el spooler de SRV-04"), vueltas, 6_000);
+            let v = fit("sistema", &h, MAX_HISTORY_CHARS);
+            assert!(lleva(&v, "SRV-04"), "vuelta {vueltas}: la orden se ha perdido");
+            let gastado: usize = v.iter().skip(1).map(weight).sum();
+            assert!(gastado <= MAX_HISTORY_CHARS, "vuelta {vueltas}: {gastado} caracteres");
+        }
+    }
+
+    #[test]
+    fn la_orden_es_la_del_operador_y_no_la_del_arnes() {
+        // Un diseño que anclara «el último turno de usuario» anclaría el «He
+        // ejecutado…» del arnés o una salida: los cuatro últimos de usuario de
+        // una cadena no son del operador.
+        let h = cadena(Turn::orden("ORDEN-REAL: mira por que falla el backup"), 12, 6_000);
+        let v = fit("s", &h, MAX_HISTORY_CHARS);
+        assert!(lleva(&v, "ORDEN-REAL"));
+        // Y un turno del arnés no se ancla aunque sea el más viejo.
+        let mut h2 = cadena(Turn::user("TEXTO-DEL-ARNES"), 12, 6_000);
+        h2.insert(1, Turn::orden("ORDEN-REAL"));
+        let v2 = fit("s", &h2, MAX_HISTORY_CHARS);
+        assert!(lleva(&v2, "ORDEN-REAL"), "no se anclo la orden");
+        assert!(!lleva(&v2, "TEXTO-DEL-ARNES"), "se anclo texto del arnes como si fuera una orden");
+    }
+
+    #[test]
+    fn una_confirmacion_no_desplaza_a_la_orden() {
+        // La última orden suele ser «sí, adelante», que sin la anterior no tiene
+        // sujeto. Anclar solo la última dejaba a Lucy con un «sí» a nada.
+        let mut h = cadena(Turn::orden("arregla el spooler de SRV-04"), 3, 6_000);
+        h.push(Turn::assistant("Voy a reiniciar el servicio. ¿Sigo?"));
+        h.push(Turn::orden("sí, adelante"));
+        h.extend(cadena(Turn::user("·"), 10, 6_000).into_iter().skip(1));
+        let v = fit("s", &h, MAX_HISTORY_CHARS);
+        assert!(lleva(&v, "SRV-04"), "se perdio la orden");
+        assert!(lleva(&v, "sí, adelante"), "se perdio la confirmacion");
+        // En su orden: primero la orden, luego la confirmación.
+        let pos = |a: &str| v.iter().position(|t| t.text.contains(a)).unwrap();
+        assert!(pos("SRV-04") < pos("sí, adelante"));
+    }
+
+    #[test]
+    fn solo_se_anclan_las_tres_ultimas_ordenes() {
+        let mut h = Vec::new();
+        for n in 1..=5 {
+            h.extend(cadena(Turn::orden(format!("ORDEN-{n}")), 3, 6_000));
+        }
+        let v = fit("s", &h, MAX_HISTORY_CHARS);
+        assert!(lleva(&v, "ORDEN-5") && lleva(&v, "ORDEN-4") && lleva(&v, "ORDEN-3"));
+        assert!(!lleva(&v, "ORDEN-1"), "se anclan mas de tres");
+        // Y la marca dice que se perdieron órdenes en vez de decir que no.
+        let m = v.iter().find(|t| t.text.starts_with(MARCA_OMISION)).expect("no hay marca");
+        assert!(m.text.contains("órdenes antiguas"), "la marca miente: {}", m.text);
+        assert!(!m.text.contains("se conservan"), "dice que se conservan y cayeron dos");
+    }
+
+    #[test]
+    fn tres_ordenes_enormes_dejan_solo_la_ultima() {
+        // Anclar tres órdenes de 4.000 en un presupuesto pequeño se comería la
+        // cola entera: lo que las órdenes provocaron.
+        let mut h = Vec::new();
+        for n in 1..=3 {
+            h.push(Turn::orden(format!("ORDEN-{n} {}", "o".repeat(9_000))));
+            h.push(Turn::assistant("vale"));
+        }
+        h.push(Turn::user("He ejecutado el comando."));
+        let v = fit("s", &h, 12_000);
+        assert!(lleva(&v, "ORDEN-3"));
+        assert!(!lleva(&v, "ORDEN-1"), "tres anclas de 4.000 en 12.000 se comen la cola");
+        let gastado: usize = v.iter().skip(1).map(weight).sum();
+        assert!(gastado <= 12_000, "{gastado}");
+    }
+
+    #[test]
+    fn nunca_empieza_por_el_asistente() {
+        // Tras una ronda de herramientas quedan dos turnos seguidos de Lucy, y la
+        // regla de pares no los une: `fit` devolvía una historia que empezaba
+        // por «El log dice que…», la respuesta huérfana que dice impedir.
+        //
+        // CON TURNOS QUE NO SON ÓRDENES. La primera versión de esta prueba usaba
+        // órdenes, y el anclaje mantenía «mira el log» al principio: pasaba
+        // también sin la regla que dice vigilar. Una batería de mutaciones lo
+        // encontró. La regla tiene que valer por sí sola, anclas o no.
+        //
+        // Los tamaños salen de la traza: la ronda de herramienta pesa lo bastante
+        // para que el par del principio no quepa y la respuesta suelta sí.
+        let h = vec![
+            Turn::user("mira el log"),
+            Turn::assistant(format!("<TOOL>readfile:C:/x.log</TOOL> {}", "t".repeat(470))),
+            Turn::assistant(format!("El log dice que {}", "a".repeat(900))),
+            Turn::user("¿y eso?"),
+            Turn::assistant("Pues que..."),
+        ];
+        //
+        // Y SE MIRA EL PRIMER TURNO QUE NO ES LA MARCA. Cuando se omite algo, la
+        // marca —un turno de usuario— va delante, así que `v[0]` nunca es del
+        // asistente y mirarlo no prueba nada: la segunda versión de esta prueba
+        // también pasaba sin la regla. Lo que queda sin ella es
+        // `[marca, «El log dice que…»]`, una respuesta sin su pregunta justo
+        // detrás del hueco. Medido quitando la regla: pasa con presupuestos de
+        // 1.070 a unos 1.440.
+        for max in [1_100usize, 1_200, 1_300, 1_400] {
+            let v = fit("", &h, max);
+            let primero = v
+                .iter()
+                .find(|t| !t.text.starts_with(MARCA_OMISION))
+                .expect("no queda nada");
+            assert_ne!(
+                primero.who,
+                Who::Assistant,
+                "con {max}, el primer turno real es del asistente: {:?}",
+                primero.text.chars().take(40).collect::<String>()
+            );
+        }
+    }
+
+    #[test]
+    fn si_cabe_sale_identica_y_sin_marca() {
+        // Lo que protege el prefijo que usa la caché: una historia que cabe no
+        // puede cambiar ni un byte entre vueltas.
+        //
+        // JUSTO POR DEBAJO DEL TOPE, que es donde se nota. Muy por debajo, la cola
+        // lo coge todo igual y la prueba pasaría sin el atajo; pegada al tope, la
+        // reserva de las anclas y de la marca le quitaría sitio a la cola y
+        // tiraría turnos que caben.
+        for margen in [1usize, 50, 170] {
+            let mut h = cadena(Turn::orden("hola"), 5, 6_000);
+            let total: usize = h.iter().map(weight).sum();
+            h.push(Turn::user("r".repeat(MAX_HISTORY_CHARS - total - margen)));
+            let v = fit("s", &h, MAX_HISTORY_CHARS);
+            assert_eq!(v.len(), h.len() + 1, "margen {margen}: se tiraron turnos que cabian");
+            for (a, b) in v.iter().skip(1).zip(&h) {
+                assert_eq!(a.text, b.text);
+            }
+            assert!(!lleva(&v, MARCA_OMISION), "margen {margen}: marca en una historia que cabe");
+        }
+    }
+
+    #[test]
+    fn la_marca_va_en_el_hueco_y_dice_cuanto() {
+        let h = cadena(Turn::orden("ORDEN"), 12, 6_000);
+        let v = fit("s", &h, MAX_HISTORY_CHARS);
+        let i = v.iter().position(|t| t.text.starts_with(MARCA_OMISION)).expect("no hay marca");
+        // Después de la orden anclada y antes de lo reciente: donde falta algo.
+        let orden = v.iter().position(|t| t.text == "ORDEN").unwrap();
+        assert!(orden < i, "la marca va antes que la orden");
+        assert!(i < v.len() - 1, "la marca va al final");
+        assert!(v[i].text.contains("caracteres"), "{}", v[i].text);
+        assert!(v[i].text.contains("se conservan"), "{}", v[i].text);
+        // Y solo una.
+        assert_eq!(v.iter().filter(|t| t.text.starts_with(MARCA_OMISION)).count(), 1);
+    }
+
+    #[test]
+    fn la_orden_anclada_no_se_duplica_si_ya_viaja() {
+        // Una orden reciente ya va en la cola; anclarla otra vez la mandaría dos
+        // veces en el mismo cuerpo.
+        let mut h = cadena(Turn::user("·"), 10, 6_000);
+        h.push(Turn::orden("ORDEN-RECIENTE"));
+        h.push(Turn::assistant("vale"));
+        h.push(Turn::user("He ejecutado."));
+        let v = fit("s", &h, MAX_HISTORY_CHARS);
+        assert_eq!(v.iter().filter(|t| t.text == "ORDEN-RECIENTE").count(), 1);
     }
 }
