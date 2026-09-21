@@ -9,17 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Sin publicar]
 
-**Diez fallos que no dan error.** Ninguno escribe una línea en el log, ninguno
-rompía una prueba y ninguno se ve en pantalla. Tres afectan al gasto —cuánto se
-apunta y si el tope que apaga el automático se entera—, y los otros siete le
-daban al modelo algo distinto de lo que su propio prompt le promete.
+**Diez fallos que no dan error, y uno que a veces sí.** Los diez no escriben una
+línea en el log, ninguno rompía una prueba y ninguno se ve en pantalla. Tres
+afectan al gasto —cuánto se apunta y si el tope que apaga el automático se
+entera—, y los otros siete le daban al modelo algo distinto de lo que su propio
+prompt le promete. El último —a un modelo con la ventana pequeña le llegaba más
+de lo que le cabe— da un error en la nube y ninguno en local.
 
-Los cuatro primeros se buscaron a propósito. Los demás los encontraron tres
-rondas de revisión adversarial sobre esos mismos arreglos, que encontraron
-también regresiones que este trabajo había metido y sacado antes de publicar
-nada; ésas no se listan aquí, porque nadie que instale la 2.1.1 las ha tenido.
-Cada arreglo tiene una prueba, y cada prueba se ha visto fallar deshaciendo su
-arreglo.
+Los cuatro primeros se buscaron a propósito. Los demás salieron de tres rondas
+de revisión adversarial sobre esos mismos arreglos y de un repaso de lo que le
+llega al modelo en cada petición. La revisión encontró también regresiones que
+este trabajo había metido y sacado antes de publicar nada; ésas no se listan
+aquí, porque nadie que instale la 2.1.1 las ha tenido. Cada arreglo tiene una
+prueba, y cada prueba se ha visto fallar deshaciendo su arreglo.
 
 ### Fix — el contador de gasto apuntaba muy por encima de lo cobrado
 
@@ -151,6 +153,26 @@ toda la aplicación: tras una sola pausa, salía bajo cualquier mensaje con
 comandos de cualquier pestaña, también en la de al lado con el automático
 apagado. Ahora es de la pestaña, se va en cuanto deja de aplicar, y solo sale
 bajo la última respuesta.
+
+### Fix — a un modelo con la ventana pequeña le llegaba más de lo que le cabe
+
+La historia tenía el mismo tope para todos los modelos —40.000 caracteres—, y el
+prompt de sistema completo mide 8.610 con solo el equipo. Con salidas densas
+eso son unos 32.400 tokens antes de contestar, y el Mistral 7B de NVIDIA, con
+32.768, devolvía un 400. En local no había error: pedir más `num_ctx` no sirve
+cuando el modelo no tiene más, Ollama se queda en el máximo del modelo, y lo que
+sobra lo recorta él, sin avisar.
+
+Ahora cada modelo tiene su ventana —la de la nube, de la documentación de cada
+proveedor; la de Ollama, preguntada al propio modelo— y la historia se ajusta a
+ella sin pasar nunca del tope de antes: los modelos grandes no gastan más. Un
+último turno que no cabe se recorta como una salida grande, con el texto
+completo guardado y un `readlines` para pedir el resto. Si aun así el proveedor
+dice que no cabía, se reintenta una vez con la mitad, sin enseñar el primer
+error.
+
+Nemotron 4 340B, con 4.096 tokens, no aguanta el prompt de sistema completo. Es
+un límite del modelo, y recortar historia no lo arregla.
 
 ---
 
