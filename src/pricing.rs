@@ -50,6 +50,11 @@ pub const PRICES: &[(&str, f64, f64)] = &[
 /// El catálogo lista diez modelos alojados de terceros y el original no les pone
 /// precio uno a uno: cobra por alojamiento, no por modelo. Una media es más
 /// honesta que inventar diez cifras distintas.
+///
+/// SOLO PARA LOS DE NVIDIA, y hacía falta decirlo: se elegía por la BARRA del
+/// id, y los modelos de Ollama la llevan también —`hf.co/…`, `usuario/modelo`—.
+/// Con el recuento del chat local, un modelo gratis empezaba a cobrar céntimos
+/// por turno y podía disparar el tope de gasto que apaga el automático.
 pub const NVIDIA_FALLBACK: (f64, f64) = (0.0008, 0.0024);
 
 /// Lo que cuestan `input` y `output` tokens con un modelo, en dólares.
@@ -60,14 +65,30 @@ pub const NVIDIA_FALLBACK: (f64, f64) = (0.0008, 0.0024);
 /// Un modelo sin precio conocido devuelve `None` y NO cero. Cero se sumaría al
 /// total como si fuera gratis, y un contador que dice 0,00 $ después de una hora
 /// de trabajo es peor que uno que no está.
+///
+/// LO LOCAL SÍ TIENE PRECIO, Y ES CERO. Todo id que no está en el catálogo va a
+/// Ollama —`cloud::provider_of`—, así que si hay tokens que tarifar, los contó
+/// la máquina del operador. Devolver `None` ahí dejaba el coste de la pestaña
+/// en «no se sabe» con el primer recuento del chat local, y la pestaña salía
+/// del total de la sesión. Solo el id vacío sigue siendo «no se sabe»: es una
+/// tarea que murió antes de saber con qué iba a hablar.
 pub fn cost(model: &str, input: u32, output: u32) -> Option<f64> {
     let base = model.split_once("::").map_or(model, |(b, _)| b);
-    let (pin, pout) = PRICES
+    let precio = PRICES
         .iter()
         .find(|(id, _, _)| *id == base)
         .map(|(_, i, o)| (*i, *o))
-        .or_else(|| base.contains('/').then_some(NVIDIA_FALLBACK))?;
-    Some(input as f64 / 1000.0 * pin + output as f64 / 1000.0 * pout)
+        .or_else(|| {
+            (base.contains('/')
+                && crate::cloud::provider_of(base) == crate::cloud::Provider::Nvidia)
+                .then_some(NVIDIA_FALLBACK)
+        });
+    match precio {
+        Some((pin, pout)) => Some(input as f64 / 1000.0 * pin + output as f64 / 1000.0 * pout),
+        None => (!base.trim().is_empty()
+            && crate::cloud::provider_of(base) == crate::cloud::Provider::Ollama)
+            .then_some(0.0),
+    }
 }
 
 /// El total, como se enseña en la barra de estado.
@@ -160,12 +181,27 @@ mod tests {
     }
 
     #[test]
-    fn un_modelo_sin_precio_no_vale_cero() {
-        // Cero se sumaría al total como si fuera gratis, y un contador que dice
-        // 0,00 $ tras una hora de trabajo es peor que uno ausente.
-        assert!(cost("modelo-que-no-existe", 1000, 1000).is_none());
+    fn lo_local_vale_cero_y_lo_que_no_se_sabe_no() {
+        // Lo que va a Ollama lo cuenta la máquina del operador: cero es su
+        // precio, no un hueco. Con `None`, el primer recuento del chat local
+        // dejaba la pestaña en «no se sabe» y fuera del total.
+        assert_eq!(cost("qwen3:4b", 1000, 1000), Some(0.0));
+        // Un id fuera del catálogo también va a Ollama: si hay tokens, fue local.
+        assert_eq!(cost("modelo-que-no-existe", 1000, 1000), Some(0.0));
+        // El vacío sigue sin saberse: una tarea que murió antes de empezar.
+        assert_eq!(cost("", 1000, 1000), None);
+        // Un modelo de la nube del catálogo sin fila sigue sin valer cero: lo
+        // vigila `todo_modelo_que_se_ofrece_tiene_precio`, y esto es su suelo.
+        for id in los_de_pago() {
+            assert_ne!(cost(id, 1000, 1000), Some(0.0), "{id} sale gratis");
+        }
         // Los de NVIDIA van por id con barra y caen al respaldo.
-        assert!(cost("meta/llama-3.3-70b-instruct", 1000, 0).is_some());
+        assert!(cost("meta/llama-3.3-70b-instruct", 1000, 0).is_some_and(|c| c > 0.0));
+        // Pero un modelo de Ollama con barra NO es de NVIDIA: los nombres de
+        // Ollama la llevan, y el respaldo se elegía solo por eso. Con el
+        // recuento del chat local, un modelo gratis cobraba céntimos por turno.
+        assert_eq!(cost("hf.co/bartowski/Qwen2.5-7B-Instruct-GGUF:Q4_K_M", 30_000, 1_000), Some(0.0));
+        assert_eq!(cost("huihui_ai/qwen3-abliterated:4b", 30_000, 1_000), Some(0.0));
     }
 
     #[test]

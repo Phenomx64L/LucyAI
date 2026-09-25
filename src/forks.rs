@@ -239,16 +239,34 @@ fn corre(
     gasto: &mut Gasto,
 ) -> Result<String, String> {
     crate::cloud::allowed(modelo, privacy)?;
-    let mut turns = vec![
-        Turn::system(system_prompt(equipo)),
-        Turn::user(instruccion.to_string()),
-    ];
+    // Una vez por tarea: la de Ollama es una llamada de red, y no cambia.
+    let ventana = crate::cloud::ventana_de(modelo);
+    corre_con(instruccion, modelo, equipo, stop, gasto, ventana, |turns, flag| {
+        crate::cloud::start_cancellable(modelo.to_string(), turns, flag)
+    })
+}
+
+/// El bucle de un sub-agente, con el proveedor inyectado para probarlo sin red.
+fn corre_con<I: IntoIterator<Item = ChatEvent>>(
+    instruccion: &str,
+    modelo: &str,
+    equipo: &str,
+    stop: &std::sync::atomic::AtomicBool,
+    gasto: &mut Gasto,
+    ventana: Option<u32>,
+    mut lanza: impl FnMut(Vec<Turn>, std::sync::Arc<std::sync::atomic::AtomicBool>) -> I,
+) -> Result<String, String> {
+    let sistema = system_prompt(equipo);
+    // LA INSTRUCCIÓN ES UNA ORDEN, y se marca como tal: es lo que el sub-agente
+    // tiene que cumplir, y `fit` solo ancla las órdenes. Como turno del arnés
+    // era lo primero en caerse cuando las lecturas no cabían.
+    let mut conv = vec![Turn::orden(instruccion.to_string())];
 
     for vuelta in 0..=MAX_VUELTAS {
         if stop.load(std::sync::atomic::Ordering::Relaxed) {
             return Err("Cancelada por el operador.".into());
         }
-        let out = un_turno(modelo, turns.clone(), stop, gasto)?;
+        let out = un_turno(modelo, &sistema, &conv, ventana, stop, gasto, &mut lanza)?;
         // LAS HERRAMIENTAS DE UN SUB-AGENTE SE CUMPLEN AQUÍ, en su propio hilo,
         // y no vuelven a la conversación principal. Sin este bucle el prompt de
         // arriba sería una mentira de tres líneas: le ofrece `readfile`, la
@@ -302,13 +320,16 @@ fn corre(
             // patrón la reconoce — el lavado ya está hecho.
             resultados.push(crate::guard::tool_result(&name, &args, &cuerpo).block);
         }
-        turns.push(Turn::assistant(out));
+        conv.push(Turn::assistant(out));
         // LAS QUE LE QUEDAN DE VERDAD. Decía `MAX_VUELTAS - vuelta`, que cuenta
         // también la última —la que corre pero ya no cumple herramientas—, así
         // que en la penúltima le prometía una lectura que no iba a tener. Un
         // presupuesto que miente es peor que no darlo: se lo gasta creyendo que
         // le sobra.
-        turns.push(Turn::user(format!(
+        //
+        // Y ES UNA SALIDA, no una orden: si no cabe, se recorta con el texto
+        // completo en disco y un `readlines`, que el sub-agente sabe usar.
+        conv.push(Turn::salida(format!(
             "Esto devolvieron. {}\n\n{}",
             aviso_de_presupuesto(vuelta),
             resultados.join("\n\n")
@@ -334,11 +355,14 @@ fn aviso_de_presupuesto(vuelta: usize) -> String {
     }
 }
 
-fn un_turno(
+fn un_turno<I: IntoIterator<Item = ChatEvent>>(
     modelo: &str,
-    turns: Vec<Turn>,
+    sistema: &str,
+    conv: &[Turn],
+    ventana: Option<u32>,
     stop: &std::sync::atomic::AtomicBool,
     gasto: &mut Gasto,
+    lanza: &mut impl FnMut(Vec<Turn>, std::sync::Arc<std::sync::atomic::AtomicBool>) -> I,
 ) -> Result<String, String> {
     let mut out = String::new();
     let mut err = None;
@@ -348,27 +372,45 @@ fn un_turno(
     let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
         stop.load(std::sync::atomic::Ordering::Relaxed),
     ));
-    for ev in crate::cloud::start_cancellable(modelo.to_string(), turns, flag.clone()) {
-        // Se propaga en cada evento porque el `Arc` que ve el proveedor es otro:
-        // el de la pestaña vive en la interfaz y este hilo solo tiene una
-        // referencia prestada.
-        if stop.load(std::sync::atomic::Ordering::Relaxed) {
-            flag.store(true, std::sync::atomic::Ordering::Relaxed);
-        }
-        match ev {
-            ChatEvent::Token(t) => out.push_str(&t),
-            // LO QUE COBRA UN SUB-AGENTE SE CUENTA. Este brazo era `_ => {}`, y
-            // con hasta cinco tareas de hasta cuatro peticiones cada una, el
-            // contador de coste de la pestaña podía ir veinte llamadas por
-            // detrás de la factura.
-            ChatEvent::Usage(i, o) => {
-                gasto.tin += i;
-                gasto.tout += o;
+    // AJUSTADO A LA VENTANA DEL MODELO, como el turno principal. Tres vueltas de
+    // lecturas de 16.000 caracteres, varias por vuelta, son cien mil caracteres
+    // antes de concluir: con el Mistral 7B de NVIDIA, un 400 en la segunda
+    // vuelta. Y con el mismo reintento si aun así el proveedor dice que no cabía.
+    //
+    // A LA VENTANA Y NADA MÁS: `manda_tarea_con` y no `manda_ajustado_con`. El
+    // tope de bolsillo de la conversación le quitaba a la tarea una lectura que
+    // ya había pagado —y sin marca— en cualquier modelo de más de 40.000
+    // caracteres de ventana. Ver `turns::Medidas::para_tarea`.
+    crate::cloud::manda_tarea_con(
+        modelo,
+        ventana,
+        sistema,
+        conv,
+        |turns| lanza(turns, flag.clone()),
+        |ev| {
+            // Se propaga en cada evento porque el `Arc` que ve el proveedor es
+            // otro: el de la pestaña vive en la interfaz y este hilo solo tiene
+            // una referencia prestada.
+            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                flag.store(true, std::sync::atomic::Ordering::Relaxed);
             }
-            ChatEvent::Error(e) => err = Some(e),
-            _ => {}
-        }
-    }
+            match ev {
+                ChatEvent::Token(t) => out.push_str(&t),
+                // LO QUE COBRA UN SUB-AGENTE SE CUENTA. Este brazo era `_ => {}`,
+                // y con hasta cinco tareas de hasta cuatro peticiones cada una,
+                // el contador de coste de la pestaña podía ir veinte llamadas
+                // por detrás de la factura.
+                ChatEvent::Usage(i, o) => {
+                    gasto.tin += i;
+                    gasto.tout += o;
+                }
+                ChatEvent::Error(e) => err = Some(e),
+                _ => {}
+            }
+            true
+        },
+        || stop.load(std::sync::atomic::Ordering::Relaxed),
+    );
     if stop.load(std::sync::atomic::Ordering::Relaxed) {
         return Err("Cancelada por el operador.".into());
     }
@@ -574,6 +616,127 @@ mod tests {
         // un carácter multibyte es un pánico, y esto viene de un log en español.
         assert!(largo.starts_with('á'));
         assert_eq!(recorta("corto".into()), "corto", "lo que cabe no se toca");
+    }
+
+    #[test]
+    fn un_sub_agente_no_manda_mas_de_lo_que_cabe_en_su_modelo() {
+        // Cuatro lecturas de un log grande por vuelta, tres vueltas, contra el
+        // Mistral 7B de NVIDIA. Con la conversación entera, la tercera petición
+        // pasaba de ciento cincuenta mil caracteres.
+        let dir = std::env::temp_dir().join(format!("lucy_fork_ventana_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ruta = dir.join("app.log");
+        let log: String = (1..=20_000).map(|i| format!("linea {i:05} del registro de prueba\n")).collect();
+        std::fs::write(&ruta, log).unwrap();
+        let pide = format!("<TOOL>readfile:{}</TOOL>", ruta.display()).repeat(4);
+
+        let mut vistas: Vec<Vec<Turn>> = Vec::new();
+        let r = corre_con(
+            "revisa los registros de la aplicacion",
+            "mistralai/mistral-7b-instruct-v0.3",
+            "PC-PRUEBA",
+            &std::sync::atomic::AtomicBool::new(false),
+            &mut Gasto::default(),
+            Some(32_768),
+            |turns, _| {
+                vistas.push(turns);
+                if vistas.len() <= MAX_VUELTAS {
+                    vec![ChatEvent::Token(pide.clone()), ChatEvent::Done]
+                } else {
+                    vec![ChatEvent::Token("Conclusion: no hay errores.".into()), ChatEvent::Done]
+                }
+            },
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(r.as_deref(), Ok("Conclusion: no hay errores."));
+        assert_eq!(vistas.len(), MAX_VUELTAS + 1);
+        for (i, t) in vistas.iter().enumerate() {
+            let chars: usize = t.iter().map(|x| x.text.chars().count()).sum();
+            // A 1,25 caracteres por token y con 4.096 para contestar.
+            let tokens = chars * 4 / 5 + 4_096;
+            assert!(tokens <= 32_768, "vuelta {i}: {tokens} tokens");
+            // La tarea no se pierde por el camino.
+            assert!(
+                t.iter().any(|x| x.text.contains("revisa los registros de la aplicacion")),
+                "vuelta {i}: se perdio la instruccion"
+            );
+        }
+        // Y la última lectura llega, recortada con como pedir el resto.
+        let ultima = &vistas[MAX_VUELTAS].last().unwrap().text;
+        assert!(ultima.starts_with("Esto devolvieron."), "{}", &ultima[..200.min(ultima.len())]);
+        assert!(ultima.contains("readlines:"), "sin puntero al resto");
+    }
+
+    #[test]
+    fn una_tarea_detenida_no_paga_el_reintento() {
+        // El error de desbordamiento no pasa por `manda`, que es donde la tarea
+        // copiaba la parada a su bandera: el reintento salia entero y se pagaba
+        // entero despues de pulsar Detener.
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let mut lanzados = 0;
+        let r = corre_con(
+            "mira el log",
+            "mistralai/mistral-7b-instruct-v0.3",
+            "PC-PRUEBA",
+            &stop,
+            &mut Gasto::default(),
+            Some(32_768),
+            |_, _| {
+                lanzados += 1;
+                stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                vec![
+                    ChatEvent::Error("NVIDIA respondio HTTP 400: maximum context length is 32768".into()),
+                    ChatEvent::Done,
+                ]
+            },
+        );
+        assert_eq!(lanzados, 1, "se pago un segundo intento despues de Detener");
+        assert_eq!(r.unwrap_err(), "Cancelada por el operador.");
+    }
+
+    #[test]
+    fn una_tarea_con_un_modelo_grande_no_pierde_lo_que_ya_leyo() {
+        // La regresión que encontró la revisión: con el tope de bolsillo de la
+        // conversación, un sub-agente con una ventana de un millón soltaba la
+        // lectura de la primera vuelta —sin marca— y concluía sin ella.
+        let dir = std::env::temp_dir().join(format!("lucy_fork_grande_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let marcas = ["FICHERO-UNO", "FICHERO-DOS", "FICHERO-TRES"];
+        let rutas: Vec<std::path::PathBuf> = marcas
+            .iter()
+            .map(|m| {
+                let r = dir.join(format!("{m}.log"));
+                let cuerpo: String = (1..=1_000).map(|i| format!("{m} linea {i:05} del registro\n")).collect();
+                std::fs::write(&r, cuerpo).unwrap();
+                r
+            })
+            .collect();
+
+        let mut vistas: Vec<Vec<Turn>> = Vec::new();
+        let r = corre_con(
+            "revisa los tres registros",
+            "claude-opus-5::high",
+            "PC-PRUEBA",
+            &std::sync::atomic::AtomicBool::new(false),
+            &mut Gasto::default(),
+            Some(1_000_000),
+            |turns, _| {
+                vistas.push(turns);
+                match vistas.len() {
+                    n if n <= MAX_VUELTAS => {
+                        vec![ChatEvent::Token(format!("<TOOL>readfile:{}</TOOL>", rutas[n - 1].display())), ChatEvent::Done]
+                    }
+                    _ => vec![ChatEvent::Token("Conclusion: los tres estan limpios.".into()), ChatEvent::Done],
+                }
+            },
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(r.as_deref(), Ok("Conclusion: los tres estan limpios."));
+        // En la última petición tienen que estar las TRES lecturas.
+        let ultima: String = vistas[MAX_VUELTAS].iter().map(|t| t.text.as_str()).collect();
+        for m in marcas {
+            assert!(ultima.contains(m), "{m} no viaja en la ultima peticion");
+        }
     }
 
     #[test]

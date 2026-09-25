@@ -87,6 +87,14 @@ pub struct EnElHilo {
 /// Dónde se guardan: `%LOCALAPPDATA%\Lucy\salidas`. El mismo sitio que usa el
 /// resto de Lucy para lo que es de esta máquina y no viaja.
 pub fn carpeta() -> Option<PathBuf> {
+    // EN LAS PRUEBAS, NUNCA LA DEL OPERADOR. `turns::prepara` y los sub-agentes
+    // guardan aquí sin que quien los prueba lo pida, y una prueba que deja
+    // ficheros en %LOCALAPPDATA% ensucia la máquina en la que corre. Una sola
+    // carpeta y no una por proceso: la poda de siete días la mantiene, y con el
+    // número de proceso en el nombre cada pasada dejaba una nueva en %TEMP%.
+    if cfg!(test) {
+        return Some(std::env::temp_dir().join("lucy_salidas_pruebas"));
+    }
     std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Lucy").join("salidas"))
 }
 
@@ -142,9 +150,26 @@ fn guarda(dir: &Path, nombre: &str, texto: &str) -> std::io::Result<PathBuf> {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    let ruta = dir.join(format!("salida-{limpio}-{ms}.log"));
-    std::fs::write(&ruta, texto)?;
-    Ok(ruta)
+    // SIN PISAR. El último turno se guarda siempre como `ultimo-turno`, y dos
+    // pestañas que lo recorten en el mismo milisegundo escribían el mismo
+    // fichero: el `readlines` de una llevaba al texto de la otra. `create_new`
+    // falla si ya existe, y entonces se prueba con el siguiente sufijo.
+    for n in 0.. {
+        let ruta = if n == 0 {
+            dir.join(format!("salida-{limpio}-{ms}.log"))
+        } else {
+            dir.join(format!("salida-{limpio}-{ms}-{n}.log"))
+        };
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&ruta) {
+            Ok(mut f) => {
+                std::io::Write::write_all(&mut f, texto.as_bytes())?;
+                return Ok(ruta);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 1_000 => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    unreachable!("el bucle devuelve o falla")
 }
 
 /// Borra lo guardado hace más de `dias`. Devuelve cuántos ficheros quitó.
@@ -450,6 +475,27 @@ mod tests {
         assert!(r.texto.contains("linea 00001"), "se pierde el principio, que es lo que se tecleo");
         assert!(medio.recortada, "8.200 caracteres pasan enteros a una ventana de {}", m.ultimo);
         assert!(medio.texto.chars().count() <= m.ultimo);
+    }
+
+    #[test]
+    fn dos_guardados_en_el_mismo_milisegundo_no_se_pisan() {
+        // Cincuenta seguidos con el mismo nombre caen varios por milisegundo.
+        // Cada puntero tiene que llevar a SU texto.
+        let d = tmp("pisar");
+        let rutas: Vec<PathBuf> = (0..50).map(|i| guarda(&d, "ultimo-turno", &format!("texto {i}")).unwrap()).collect();
+        for (i, r) in rutas.iter().enumerate() {
+            assert_eq!(std::fs::read_to_string(r).unwrap(), format!("texto {i}"), "{r:?}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn las_pruebas_no_escriben_en_la_carpeta_del_operador() {
+        // `turns::prepara` y los sub-agentes guardan por `carpeta()` sin que la
+        // prueba lo pida. Sin el desvío, cada pasada dejaba ficheros en el
+        // %LOCALAPPDATA% de quien la corre.
+        let c = carpeta().expect("sin carpeta");
+        assert!(c.starts_with(std::env::temp_dir()), "{c:?}");
     }
 
     #[test]

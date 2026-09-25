@@ -136,19 +136,28 @@ pub fn num_ctx(chars: usize) -> u32 {
 /// Se guarda por modelo, y SOLO si se supo: un Ollama que no contestó una vez
 /// no puede dejar el modelo en «no se sabe» el resto de la sesión.
 pub fn ventana_ollama(modelo: &str) -> Option<u32> {
+    ventana_ollama_con(modelo, || {
+        ureq::post(&format!("{OLLAMA}/api/show"))
+            .set("content-type", "application/json")
+            .timeout(std::time::Duration::from_secs(5))
+            .send_string(&serde_json::json!({ "model": modelo }).to_string())
+            .ok()
+            .and_then(|r| r.into_string().ok())
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+    })
+}
+
+/// Igual, con la consulta inyectada: la caché se prueba sin un Ollama.
+pub(crate) fn ventana_ollama_con(
+    modelo: &str,
+    pide: impl FnOnce() -> Option<serde_json::Value>,
+) -> Option<u32> {
     static SABIDAS: std::sync::Mutex<Option<std::collections::HashMap<String, u32>>> =
         std::sync::Mutex::new(None);
     if let Some(v) = SABIDAS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(modelo)) {
         return Some(*v);
     }
-    let v = ureq::post(&format!("{OLLAMA}/api/show"))
-        .set("content-type", "application/json")
-        .timeout(std::time::Duration::from_secs(5))
-        .send_string(&serde_json::json!({ "model": modelo }).to_string())
-        .ok()
-        .and_then(|r| r.into_string().ok())
-        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-        .and_then(|j| ventana_de_show(&j))?;
+    let v = pide().and_then(|j| ventana_de_show(&j))?;
     SABIDAS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -190,7 +199,14 @@ static CTX_PEDIDO: std::sync::Mutex<Option<std::collections::HashMap<String, u32
 /// mismo trato que la aplicación de escritorio da siempre, y a cambio de una
 /// recarga menos por turno.
 pub fn num_ctx_para(modelo: &str, chars: usize) -> u32 {
-    let hace_falta = num_ctx(chars);
+    // CON LA DENSIDAD DE ESE MODELO, si ya se le vio algo más denso que un token
+    // por carácter. `num_ctx` cuenta uno por carácter, que sobra para el español
+    // y para un volcado de PowerShell —1,5 caracteres por token— y NO llega para
+    // el chino ni un bloque de base64: ahí el prompt tiene más tokens que
+    // caracteres, y lo que se pide de menos Ollama lo recorta sin decirlo. Ver
+    // `turns::densidad`, que solo baja de 1,25 cuando un recuento lo demuestra.
+    let cpt = crate::turns::densidad(modelo).min(1_000);
+    let hace_falta = num_ctx(chars * 1_000 / cpt);
     let mut g = CTX_PEDIDO.lock().unwrap_or_else(|e| e.into_inner());
     let pedido = g.get_or_insert_with(std::collections::HashMap::new);
     let ya = pedido.get(modelo).copied().unwrap_or(0);
@@ -248,6 +264,35 @@ pub enum ChatEvent {
     Corte(String),
     Done,
     Error(String),
+}
+
+/// Lo que sale de una trama del streaming de Ollama: el trozo de texto y, en la
+/// última, el recuento y el final.
+///
+/// EL RECUENTO VENÍA Y SE TIRABA. La última trama trae `prompt_eval_count` y
+/// `eval_count`, igual que la respuesta sin streaming que ya leen `titles` y
+/// compañía; el chat, que es por donde más tokens pasan, era el único que no la
+/// miraba, y el contador de la pestaña no veía un token del modelo local.
+///
+/// `prompt_eval_count` es el prompt ENTERO y no solo lo que faltaba por
+/// evaluar: medido en 0.34.2 repitiendo la misma petición, da 46 las dos
+/// veces, con `prompt_eval_cached_count` en 7 y luego en 45. Por eso sirve para
+/// aprender la densidad del modelo aunque Ollama reutilice su caché.
+fn trama_ollama(v: &serde_json::Value) -> Vec<ChatEvent> {
+    let mut evs = Vec::new();
+    if let Some(tok) = v.get("message").and_then(|m| m.get("content")).and_then(|c| c.as_str()) {
+        if !tok.is_empty() {
+            evs.push(ChatEvent::Token(tok.to_string()));
+        }
+    }
+    if v.get("done").and_then(|d| d.as_bool()).unwrap_or(false) {
+        let (i, o) = tokens_ollama(v);
+        if i > 0 || o > 0 {
+            evs.push(ChatEvent::Usage(i, o));
+        }
+        evs.push(ChatEvent::Done);
+    }
+    evs
 }
 
 /// Lanza un turno de chat en STREAMING. Devuelve un `Receiver` que el GUI drena
@@ -336,18 +381,12 @@ pub fn start_ollama(
                 continue;
             }
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) {
-                if let Some(tok) = v
-                    .get("message")
-                    .and_then(|m| m.get("content"))
-                    .and_then(|c| c.as_str())
-                {
-                    if !tok.is_empty() {
-                        let _ = tx.send(ChatEvent::Token(tok.to_string()));
+                for ev in trama_ollama(&v) {
+                    let fin = ev == ChatEvent::Done;
+                    let _ = tx.send(ev);
+                    if fin {
+                        return;
                     }
-                }
-                if v.get("done").and_then(|d| d.as_bool()).unwrap_or(false) {
-                    let _ = tx.send(ChatEvent::Done);
-                    return;
                 }
             }
         }
@@ -534,6 +573,16 @@ mod el_contexto_que_se_le_pide_a_ollama {
     }
 
     #[test]
+    fn el_streaming_del_chat_pasa_por_trama_ollama() {
+        // `trama_ollama` se prueba con tramas de verdad; esto fija que el chat
+        // la use. El bucle leía las tramas a mano y tiraba el recuento.
+        let p = produccion(include_str!("chat.rs"));
+        let c = p.split("\npub fn start_ollama(").nth(1).expect("desaparecio start_ollama");
+        let c = &c[..c.find("\npub fn ").unwrap_or(c.len())];
+        assert!(c.contains("for ev in trama_ollama(&v)"), "el chat vuelve a leer las tramas a mano");
+    }
+
+    #[test]
     fn todo_el_que_habla_con_ollama_pide_su_contexto() {
         // `titles` no mandaba `num_ctx` cuando el chat ya lo mandaba, y eso era
         // lo peor de los dos mundos: el chat cargaba el modelo a su tamano, el
@@ -571,6 +620,58 @@ mod el_contexto_que_se_le_pide_a_ollama {
     }
 
     #[test]
+    fn la_ventana_de_ollama_se_guarda_solo_si_se_supo() {
+        // Un Ollama que no contestó una vez —arrancando, con la máquina corta de
+        // memoria— no puede dejar el modelo en «no se sabe» toda la sesión. Y
+        // una vez sabida no se vuelve a preguntar: es una llamada de red por
+        // turno para un dato que no cambia.
+        let m = "prueba-cache:1b";
+        assert_eq!(ventana_ollama_con(m, || None), None);
+        let show = serde_json::json!({"model_info": {"llama.context_length": 8192}});
+        assert_eq!(ventana_ollama_con(m, || Some(show)), Some(8192));
+        assert_eq!(ventana_ollama_con(m, || panic!("se volvio a preguntar")), Some(8192));
+        // Y cada modelo tiene la suya.
+        let otro = serde_json::json!({"model_info": {"qwen3.context_length": 40960}});
+        assert_eq!(ventana_ollama_con("prueba-cache:4b", || Some(otro)), Some(40_960));
+    }
+
+    #[test]
+    fn el_chat_local_dice_cuanto_gasto() {
+        // Tramas de verdad del streaming de Ollama 0.34.2, capturadas con curl.
+        let medio: serde_json::Value = serde_json::from_str(
+            r#"{"model":"qwen3:0.6b","created_at":"2026-09-21T20:39:36.8433153Z","message":{"role":"assistant","content":"ola"},"done":false}"#,
+        )
+        .unwrap();
+        let ultima: serde_json::Value = serde_json::from_str(
+            r#"{"model":"qwen3:0.6b","created_at":"2026-09-21T20:39:36.8461685Z","message":{"role":"assistant","content":""},"done":true,"done_reason":"stop","total_duration":2324316900,"load_duration":1872730800,"prompt_eval_count":30,"prompt_eval_cached_count":0,"prompt_eval_duration":110419000,"eval_count":115,"eval_duration":338980000}"#,
+        )
+        .unwrap();
+        assert_eq!(trama_ollama(&medio), [ChatEvent::Token("ola".into())]);
+        // El recuento ANTES del final: quien consume cierra el turno en `Done`.
+        assert_eq!(trama_ollama(&ultima), [ChatEvent::Usage(30, 115), ChatEvent::Done]);
+        // Una versión que no mande los recuentos acaba igual, sin una fila de ceros.
+        let sin = serde_json::json!({"message": {"content": ""}, "done": true});
+        assert_eq!(trama_ollama(&sin), [ChatEvent::Done]);
+    }
+
+    /// Qué ventana dice Ollama de cada modelo instalado en esta máquina.
+    ///
+    /// `cargo test -p lucy-core --lib chat::el_contexto_que_se_le_pide_a_ollama::que_ventana_dice_ollama_de_cada_modelo -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn que_ventana_dice_ollama_de_cada_modelo() {
+        let modelos = list_models();
+        if modelos.is_empty() {
+            println!("sin Ollama: nada que medir");
+            return;
+        }
+        println!();
+        for m in modelos {
+            println!("  {m:<32} {:?}", ventana_ollama(&m));
+        }
+    }
+
+    #[test]
     fn la_ventana_se_lee_con_el_prefijo_de_la_arquitectura() {
         // Recortes de las respuestas reales de `/api/show` de esta máquina. La
         // clave lleva la ARQUITECTURA: mistral es `llama.`, y deepseek-r1:1.5b
@@ -592,6 +693,18 @@ mod el_contexto_que_se_le_pide_a_ollama {
         // Sin el dato —un Ollama viejo, un error— no se inventa.
         assert_eq!(ventana_de_show(&serde_json::json!({"model_info": {"general.architecture": "x"}})), None);
         assert_eq!(ventana_de_show(&serde_json::json!({"error": "model not found"})), None);
+    }
+
+    #[test]
+    fn a_un_modelo_con_texto_denso_se_le_pide_mas_contexto() {
+        // Chino: más tokens que caracteres. Pidiendo un token por carácter,
+        // Ollama recorta el prompt sin avisar, que es justo lo que `num_ctx`
+        // existe para evitar.
+        let m = "prueba-num-ctx-denso";
+        assert_eq!(num_ctx_para(m, 12_000), 16_384);
+        crate::turns::anota_densidad(m, 12_000, 16_000); // 0,75 caracteres por token
+        // 12.000 caracteres son unos 16.000 tokens: hace falta el escalón de 32K.
+        assert_eq!(num_ctx_para(m, 12_000), 32_768);
     }
 
     #[test]

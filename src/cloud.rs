@@ -239,8 +239,14 @@ pub fn start_cancellable(
 /// La de la nube sale del catálogo; la de Ollama, del propio modelo, porque lo
 /// que hay instalado depende de la máquina.
 pub fn ventana_de(model: &str) -> Option<u32> {
+    ventana_de_con(model, crate::chat::ventana_ollama)
+}
+
+/// Igual, con la consulta a Ollama inyectada: a quién se le pregunta no puede
+/// depender, para probarlo, de que haya un Ollama escuchando.
+pub fn ventana_de_con(model: &str, ollama: impl FnOnce(&str) -> Option<u32>) -> Option<u32> {
     match provider_of(model) {
-        Provider::Ollama => crate::chat::ventana_ollama(model),
+        Provider::Ollama => ollama(model),
         _ => crate::models::ventana(model),
     }
 }
@@ -278,11 +284,85 @@ pub fn manda_ajustado(
     stop: Arc<AtomicBool>,
     manda: impl FnMut(ChatEvent) -> bool,
 ) {
-    let m = crate::turns::Medidas::para(ventana_de(&model), sistema.chars().count());
+    let parado = stop.clone();
+    manda_ajustado_con(
+        &model,
+        ventana_de(&model),
+        sistema,
+        conv,
+        |turns| start_cancellable(model.clone(), turns, stop.clone()),
+        manda,
+        || parado.load(std::sync::atomic::Ordering::Relaxed),
+    );
+}
+
+/// Lo mismo con la ventana dada y el proveedor inyectado. Es lo que usan los
+/// sub-agentes, y lo que se prueba sin red.
+///
+/// ── Y DE PASO APRENDE ───────────────────────────────────────────────────────
+///
+/// El recuento de entrada que devuelve el proveedor, contra los caracteres que
+/// se le mandaron, es la densidad real del texto para ese modelo. Si sale por
+/// debajo de lo que se supone, la próxima petición cuenta con ella. No se
+/// aprende de una petición con imágenes: sus tokens no salen del texto.
+pub fn manda_ajustado_con<I: IntoIterator<Item = ChatEvent>>(
+    modelo: &str,
+    ventana: Option<u32>,
+    sistema: &str,
+    conv: &[Turn],
+    lanza: impl FnMut(Vec<Turn>) -> I,
+    manda: impl FnMut(ChatEvent) -> bool,
+    parado: impl Fn() -> bool,
+) {
+    let m = crate::turns::Medidas::para_modelo(modelo, ventana, sistema.chars().count());
+    manda_con_medidas(m, modelo, sistema, conv, lanza, manda, parado);
+}
+
+/// Lo mismo para una TAREA: sin el tope de bolsillo de la conversación. Ver
+/// `turns::Medidas::para_tarea`.
+pub fn manda_tarea_con<I: IntoIterator<Item = ChatEvent>>(
+    modelo: &str,
+    ventana: Option<u32>,
+    sistema: &str,
+    conv: &[Turn],
+    lanza: impl FnMut(Vec<Turn>) -> I,
+    manda: impl FnMut(ChatEvent) -> bool,
+    parado: impl Fn() -> bool,
+) {
+    let m = crate::turns::Medidas::para_tarea(modelo, ventana, sistema.chars().count());
+    manda_con_medidas(m, modelo, sistema, conv, lanza, manda, parado);
+}
+
+fn manda_con_medidas<I: IntoIterator<Item = ChatEvent>>(
+    m: crate::turns::Medidas,
+    modelo: &str,
+    sistema: &str,
+    conv: &[Turn],
+    mut lanza: impl FnMut(Vec<Turn>) -> I,
+    mut manda: impl FnMut(ChatEvent) -> bool,
+    parado: impl Fn() -> bool,
+) {
+    // Lo que se mandó en el intento en curso; `None` si llevaba imágenes.
+    let enviado = std::cell::Cell::new(None::<usize>);
     con_reintento(
         m,
-        |m| start_cancellable(model.clone(), crate::turns::prepara(sistema, conv, m), stop.clone()),
-        manda,
+        |m| {
+            let turns = crate::turns::prepara(sistema, conv, m);
+            enviado.set(
+                turns
+                    .iter()
+                    .all(|t| t.images.is_empty())
+                    .then(|| turns.iter().map(|t| t.text.chars().count()).sum()),
+            );
+            lanza(turns)
+        },
+        |ev| {
+            if let (ChatEvent::Usage(entrada, _), Some(chars)) = (&ev, enviado.get()) {
+                crate::turns::anota_densidad(modelo, chars, *entrada);
+            }
+            manda(ev)
+        },
+        parado,
     );
 }
 
@@ -293,10 +373,21 @@ pub fn manda_ajustado(
 /// reenvían: el operador vería un error y, detrás, la respuesta buena. Si el
 /// segundo intento también desborda, ese error sí llega — con la frase del
 /// proveedor, que dice cuánto le cabe.
+///
+/// ── Y NO SALE SI EL OPERADOR YA DIJO BASTA ──────────────────────────────────
+///
+/// `parado` se mira ANTES de relanzar. El interruptor del proveedor se mira
+/// entre trama y trama, así que un segundo intento lanzado después de Detener
+/// se manda entero y se paga entero. Y aquí no valía mirarlo desde `manda`: el
+/// error del intento fallido no pasa por ahí, que es justo el camino en el que
+/// el sub-agente se enteraba de la parada. Lo encontró una revisión adversarial.
+/// Cuando se para, va el `Done` que se había tragado: es lo que cierra el turno
+/// en la interfaz.
 pub fn con_reintento<I: IntoIterator<Item = ChatEvent>>(
     mut m: crate::turns::Medidas,
     mut lanza: impl FnMut(crate::turns::Medidas) -> I,
     mut manda: impl FnMut(ChatEvent) -> bool,
+    parado: impl Fn() -> bool,
 ) {
     for intento in 0..2 {
         let mut hablo = false;
@@ -316,6 +407,10 @@ pub fn con_reintento<I: IntoIterator<Item = ChatEvent>>(
             }
         }
         if !desbordo {
+            return;
+        }
+        if parado() {
+            manda(ChatEvent::Done);
             return;
         }
         m = m.a_la_mitad();
@@ -1782,6 +1877,7 @@ mod desbordamiento {
                 llegado.push(ev);
                 true
             },
+            || false,
         );
         (llegado, lanzados)
     }
@@ -1810,11 +1906,94 @@ mod desbordamiento {
     }
 
     #[test]
+    fn despues_de_detener_no_sale_el_reintento() {
+        // El interruptor del proveedor se mira entre trama y trama: un segundo
+        // intento lanzado tras Detener se manda y se paga entero. Y el `Done`
+        // tragado sale, que es lo que cierra el turno en la interfaz.
+        let mut lanzados = 0;
+        let mut llegado = Vec::new();
+        con_reintento(
+            Medidas { historia: 20_000, ultimo: 10_000 },
+            |_| {
+                lanzados += 1;
+                vec![ChatEvent::Error(NO_CABE.into()), ChatEvent::Done]
+            },
+            |ev| {
+                llegado.push(ev);
+                true
+            },
+            || true,
+        );
+        assert_eq!(lanzados, 1, "se pago una segunda peticion despues de Detener");
+        assert_eq!(llegado, [ChatEvent::Done]);
+    }
+
+    #[test]
     fn otro_error_llega_sin_reintentar() {
         let e = "OpenAI respondió HTTP 401: invalid api key".to_string();
         let (llegado, lanzados) = corre(vec![vec![ChatEvent::Error(e.clone()), ChatEvent::Done]]);
         assert_eq!(lanzados.len(), 1);
         assert_eq!(llegado, [ChatEvent::Error(e), ChatEvent::Done]);
+    }
+
+    #[test]
+    fn la_ventana_de_un_modelo_local_se_le_pregunta_a_ollama_y_la_de_la_nube_no() {
+        assert_eq!(ventana_de_con("qwen3:4b", |_| Some(40_960)), Some(40_960));
+        assert_eq!(ventana_de_con("qwen3:4b", |_| None), None);
+        // A la nube no se le pregunta a Ollama: la ventana es la de su ficha.
+        assert_eq!(ventana_de_con("claude-opus-5::high", |_| panic!("a Ollama no")), Some(1_000_000));
+        assert_eq!(ventana_de_con("nvidia/nemotron-4-340b-instruct", |_| panic!("a Ollama no")), Some(4_096));
+    }
+
+    #[test]
+    fn lo_que_cuenta_el_proveedor_ensena_la_densidad_del_modelo() {
+        // Un texto que sale a 0,8 caracteres por token. La primera petición se
+        // mide a 1,25 y el recuento lo desmiente; la segunda cuenta con él.
+        let modelo = "prueba-calibracion-cjk";
+        let conv = vec![Turn::orden("字".repeat(30_000))];
+        let sistema = "s".repeat(2_000);
+        let mut mandados = Vec::new();
+        for _ in 0..2 {
+            manda_ajustado_con(
+                modelo,
+                Some(32_768),
+                &sistema,
+                &conv,
+                |t| {
+                    let chars: usize = t.iter().map(|x| x.text.chars().count()).sum();
+                    mandados.push(chars);
+                    vec![ChatEvent::Usage((chars * 10 / 8) as u32, 5), ChatEvent::Done]
+                },
+                |_| true,
+                || false,
+            );
+        }
+        assert!(mandados[1] < mandados[0], "{mandados:?}");
+        // Y lo segundo, contado a 0,8, cabe con su reserva.
+        assert!(mandados[1] * 10 / 8 + 4_096 <= 32_768, "{mandados:?}");
+    }
+
+    #[test]
+    fn de_una_peticion_con_imagenes_no_se_aprende() {
+        // Una captura son cientos o miles de tokens que no salen de ningún
+        // carácter: creerse ese recuento daría una densidad de texto absurda y
+        // dejaría al modelo sin historia el resto de la sesión.
+        let modelo = "prueba-calibracion-imagen";
+        let mut orden = Turn::orden("que se ve en esta captura?".repeat(100));
+        orden.images.push(crate::turns::Image { media_type: "image/png".into(), b64: "iVBORw0KGgo=".into() });
+        manda_ajustado_con(
+            modelo,
+            Some(32_768),
+            "sistema",
+            &[orden],
+            |_| vec![ChatEvent::Usage(50_000, 5), ChatEvent::Done],
+            |_| true,
+            || false,
+        );
+        assert_eq!(
+            crate::turns::Medidas::para_modelo(modelo, Some(32_768), 8_610),
+            crate::turns::Medidas::para(Some(32_768), 8_610)
+        );
     }
 
     #[test]

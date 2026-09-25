@@ -123,14 +123,67 @@ pub const MAX_HISTORY_CHARS: usize = 40_000;
 /// error en la nube y, en Ollama, un recorte que Lucy no controla.
 pub const VENTANA_DESCONOCIDA: u32 = 32_768;
 
-/// Caracteres por token A LA BAJA, para pasar una ventana a caracteres: 5/4.
+/// Caracteres por token A LA BAJA, en milésimas, para pasar una ventana a
+/// caracteres: 1,25.
 ///
 /// Medido contra tres tokenizadores sobre lo más denso que pega un SysAdmin
 /// —`Get-FileHash`, `netstat`—: 1,50 caracteres por token. Se cuenta con 1,25
 /// para que el redondeo caiga del lado de caber. En prosa —4 por token— es
 /// pedir de menos, y eso cuesta historia y no errores.
-const CPT_NUM: usize = 5;
-const CPT_DEN: usize = 4;
+const CPT_PRUDENTE: usize = 1_250;
+
+/// Por debajo de esto no se cree una medida: medio carácter por token es más
+/// denso que cualquier texto, y un recuento así es un recuento equivocado.
+const CPT_MINIMO: usize = 500;
+
+/// Con menos tokens que esto, una petición no enseña la densidad del texto: el
+/// formato de cada protocolo —roles, separadores— pesa tanto como lo escrito.
+const MUESTRA_MINIMA: u32 = 1_000;
+
+/// Lo más denso que se ha visto de cada modelo en este proceso, en milésimas de
+/// carácter por token.
+static DENSIDAD: std::sync::Mutex<Option<std::collections::HashMap<String, usize>>> =
+    std::sync::Mutex::new(None);
+
+/// Apunta lo que midió una petición: los `chars` de texto que se mandaron y los
+/// `tokens` de entrada que el proveedor dice haber contado.
+///
+/// ── SOLO PUEDE BAJAR ────────────────────────────────────────────────────────
+///
+/// 1,25 está por debajo de todo lo medido en español, en inglés y en volcados de
+/// PowerShell. Lo que no cubre es el texto más denso todavía —chino o japonés,
+/// un bloque de base64, emojis—, que baja de un carácter por token. Una petición
+/// que lo demuestra baja la cuenta de ESE modelo; una que sale más holgada no la
+/// sube. Un recuento equivocado hacia abajo cuesta historia; hacia arriba, un
+/// 400 en la nube o, en Ollama, un recorte que no avisa.
+///
+/// ── Y LO QUE APRENDE UNA TAREA VALE PARA EL CHAT ────────────────────────────
+///
+/// Es el mismo modelo y el mismo tokenizador: lo que se midió leyendo un fichero
+/// denso también le pasará al chat el día que le peguen ese material. Lo que el
+/// chat pierde entretanto es historia, y puede ser mucha: con una ventana de
+/// 16.384 y un sistema de 8.610 caracteres, pasar de 1,25 a 0,95 la baja de
+/// 5.726 a unos 2.300. Se acepta a propósito —lo señaló una revisión de este
+/// trabajo—: quedarse corto se ve, porque `fit` lo dice con su marca de
+/// omisión, y pasarse en Ollama no se ve.
+pub fn anota_densidad(modelo: &str, chars: usize, tokens: u32) {
+    if tokens < MUESTRA_MINIMA {
+        return;
+    }
+    let cpt = (chars * 1_000 / tokens as usize).max(CPT_MINIMO);
+    let base = modelo.split_once("::").map_or(modelo, |(b, _)| b);
+    let mut g = DENSIDAD.lock().unwrap_or_else(|e| e.into_inner());
+    let visto = g.get_or_insert_with(std::collections::HashMap::new).entry(base.to_string()).or_insert(cpt);
+    *visto = (*visto).min(cpt);
+}
+
+/// Los caracteres por token con que se cuenta para `modelo`, en milésimas: 1,25,
+/// o lo más denso que se le haya visto con un 10 % de margen, si es menos.
+pub fn densidad(modelo: &str) -> usize {
+    let base = modelo.split_once("::").map_or(modelo, |(b, _)| b);
+    let visto = DENSIDAD.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(base).copied());
+    visto.map_or(CPT_PRUDENTE, |v| (v * 9 / 10).clamp(CPT_MINIMO, CPT_PRUDENTE))
+}
 
 /// Lo que se le deja al modelo para contestar: 4.096 tokens, que es lo que pide
 /// Lucy a Anthropic, o una cuarta parte de la ventana si es más pequeña.
@@ -142,9 +195,9 @@ fn reserva_de_salida(ventana: usize) -> usize {
 ///
 /// Con un 5 % de margen por lo que la cuenta no ve: los roles, el formato de
 /// cada protocolo, las imágenes de otros turnos.
-fn caben(ventana: Option<u32>) -> usize {
+fn caben(ventana: Option<u32>, cpt: usize) -> usize {
     let v = ventana.unwrap_or(VENTANA_DESCONOCIDA) as usize;
-    v.saturating_sub(reserva_de_salida(v) + v / 20) * CPT_NUM / CPT_DEN
+    v.saturating_sub(reserva_de_salida(v) + v / 20) * cpt / 1_000
 }
 
 /// El presupuesto de HISTORIA para un modelo, en caracteres.
@@ -161,7 +214,7 @@ pub fn presupuesto(ventana: Option<u32>, chars_sistema: usize) -> usize {
 
 /// Lo que cabe en la ventana después del sistema, SIN el tope de bolsillo.
 pub fn limite_del_ultimo(ventana: Option<u32>, chars_sistema: usize) -> usize {
-    caben(ventana).saturating_sub(chars_sistema)
+    caben(ventana, CPT_PRUDENTE).saturating_sub(chars_sistema)
 }
 
 /// Cuánto se le puede mandar a un modelo, en caracteres.
@@ -184,8 +237,39 @@ impl Medidas {
     /// ventana menos esas órdenes; recortarlo a la ventana entera dejaba pasar
     /// las órdenes por encima.
     pub fn para(ventana: Option<u32>, chars_sistema: usize) -> Medidas {
-        let cabe = limite_del_ultimo(ventana, chars_sistema);
-        let historia = cabe.min(MAX_HISTORY_CHARS);
+        Medidas::con_densidad(ventana, chars_sistema, CPT_PRUDENTE)
+    }
+
+    /// Las de `modelo`, contando con lo más denso que se le haya visto. Es la
+    /// que usa quien manda de verdad; `para` es la de la cuenta prudente.
+    pub fn para_modelo(modelo: &str, ventana: Option<u32>, chars_sistema: usize) -> Medidas {
+        Medidas::con_densidad(ventana, chars_sistema, densidad(modelo))
+    }
+
+    /// Las de una TAREA —un sub-agente—, sin el tope de bolsillo.
+    ///
+    /// ── POR QUÉ UNA TAREA NO LLEVA TOPE ─────────────────────────────────────
+    ///
+    /// `MAX_HISTORY_CHARS` es una política de coste de la CONVERSACIÓN: su
+    /// historia viaja entera en cada turno de algo que puede durar horas, así
+    /// que se paga cien veces. Una tarea son como mucho cuatro peticiones, y su
+    /// historia son las lecturas que ella misma pidió y ya pagó. Recortarlas por
+    /// bolsillo le quita una lectura hecha —sin marca, porque lo que queda ya no
+    /// deja sitio para ponerla— y lo que vuelve a la conversación principal es
+    /// una conclusión sacada de la mitad de lo que leyó, con cara de hecho
+    /// medido. Lo encontró una revisión adversarial de este mismo trabajo:
+    /// pasarlas por el ajuste del chat les puso el tope de 40.000 a modelos de
+    /// un millón de ventana, que es donde más sitio había.
+    pub fn para_tarea(modelo: &str, ventana: Option<u32>, chars_sistema: usize) -> Medidas {
+        Medidas::reparte(caben(ventana, densidad(modelo)).saturating_sub(chars_sistema), usize::MAX)
+    }
+
+    fn con_densidad(ventana: Option<u32>, chars_sistema: usize, cpt: usize) -> Medidas {
+        Medidas::reparte(caben(ventana, cpt).saturating_sub(chars_sistema), MAX_HISTORY_CHARS)
+    }
+
+    fn reparte(cabe: usize, tope: usize) -> Medidas {
+        let historia = cabe.min(tope);
         let anclas = (historia / 2).min(ORDENES_ANCLADAS * TOPE_ORDEN);
         Medidas {
             historia,
@@ -436,9 +520,19 @@ fn anclas(history: &[Turn], max_chars: usize) -> Vec<(usize, Turn)> {
         .collect();
     let mitad = max_chars / 2;
     if v.iter().map(|(_, t)| weight(t)).sum::<usize>() > mitad {
-        // Solo la más reciente — y ni esa si sola ya se come la mitad: anclar
-        // algo que no cabe es echar de la cola lo que la orden provocó.
-        v = v.pop().filter(|(_, t)| weight(t) <= mitad).into_iter().collect();
+        // Solo la más reciente, y RECORTADA a la mitad si ni ella cabe: anclarla
+        // entera es echar de la cola lo que la orden provocó, pero soltarla
+        // dejaba al modelo sin saber qué se le había pedido. Le pasaba a una
+        // tarea con una ventana de 8.192 y una instrucción de 3.000 caracteres:
+        // el sub-agente perdía su encargo en la vuelta 1. Un jirón con el
+        // principio y el final dice mucho más que nada; por debajo de
+        // `MIN_RESCATE` no queda sitio para un jirón que se entienda.
+        v = v
+            .pop()
+            .map(|(i, t)| (i, Turn { text: recorta_por_el_centro(&t.text, mitad), ..t }))
+            .filter(|(_, t)| mitad >= MIN_RESCATE && weight(t) <= mitad)
+            .into_iter()
+            .collect();
     }
     v
 }
@@ -1115,6 +1209,42 @@ mod cada_modelo_con_su_ventana {
     }
 
     #[test]
+    fn una_orden_que_no_cabe_entera_llega_recortada_y_no_desaparece() {
+        // Con un presupuesto pequeño y una orden larga, `anclas` la soltaba
+        // entera: una tarea con ventana de 8K y un encargo de 3.000 caracteres
+        // se quedaba sin saber qué tenía que hacer.
+        let conv = vec![
+            Turn::orden(format!("MI ENCARGO: {} FINAL DEL ENCARGO", "detalle ".repeat(400))),
+            Turn::assistant("<TOOL>readfile:C:\\x.log</TOOL>"),
+            Turn::salida("s".repeat(12_000)),
+            Turn::assistant("<TOOL>readfile:C:\\y.log</TOOL>"),
+            Turn::salida("t".repeat(12_000)),
+        ];
+        let v = fit("sistema", &conv, 6_000);
+        let orden = v.iter().find(|t| t.origen == Origen::Operador).expect("la orden desaparecio entera");
+        assert!(orden.text.contains("MI ENCARGO:"), "{}", orden.text);
+        assert!(orden.text.contains("FINAL DEL ENCARGO"), "el recorte por el centro no deja el final");
+        // Y el ancla no se come más de la mitad del presupuesto, que es por lo
+        // que antes se soltaba entera.
+        assert!(orden.text.chars().count() <= 3_000, "{}", orden.text.chars().count());
+        // La última salida sigue ahí: es la regla del último turno.
+        assert!(v.last().unwrap().text.starts_with('t'));
+    }
+
+    #[test]
+    fn una_tarea_no_lleva_tope_de_bolsillo() {
+        // El tope es de la conversación, que se paga en cada turno; una tarea son
+        // cuatro peticiones y su historia son las lecturas que ella pidió.
+        let grande = Medidas::para_tarea("claude-opus-5::high", Some(1_000_000), SISTEMA);
+        assert!(grande.historia > MAX_HISTORY_CHARS * 20, "{grande:?}");
+        // Pero la ventana sigue mandando: en uno pequeño sale lo mismo que en el chat.
+        assert_eq!(
+            Medidas::para_tarea("mistralai/mistral-7b-instruct-v0.3", Some(32_768), SISTEMA),
+            Medidas::para(Some(32_768), SISTEMA)
+        );
+    }
+
+    #[test]
     fn en_un_modelo_grande_sigue_mandando_el_bolsillo() {
         // Esto NO sube el gasto: con un millón de ventana, la historia es la de
         // siempre.
@@ -1127,6 +1257,46 @@ mod cada_modelo_con_su_ventana {
             ver(prepara_en(None, "sistema", &conv, Medidas::para(Some(1_000_000), SISTEMA))),
             ver(fit("sistema", &conv, MAX_HISTORY_CHARS))
         );
+    }
+
+    #[test]
+    fn un_modelo_con_texto_mas_denso_recibe_menos() {
+        // Chino, base64: menos de un carácter por token, por debajo del 1,25 con
+        // que se cuenta. Contado a 1,25, esto entraba en 32K y no cabía.
+        let m = "prueba-densidad-cjk";
+        let antes = Medidas::para_modelo(m, Some(32_768), SISTEMA);
+        anota_densidad(m, 20_000, 25_000); // 0,8 caracteres por token
+        let despues = Medidas::para_modelo(m, Some(32_768), SISTEMA);
+        assert!(despues.historia < antes.historia, "{antes:?} -> {despues:?}");
+        // Y contado a la densidad vista, lo que sale cabe; contado como antes, no.
+        let a_08 = |h: usize| (SISTEMA + h) * 10 / 8 + reserva_de_salida(32_768);
+        assert!(a_08(despues.historia) <= 32_768, "{}", a_08(despues.historia));
+        assert!(a_08(antes.historia) > 32_768, "la prueba no demuestra nada");
+        // El nivel de esfuerzo es el mismo modelo.
+        assert_eq!(Medidas::para_modelo("prueba-densidad-cjk::high", Some(32_768), SISTEMA), despues);
+        // Con un 10 % de margen sobre lo visto: 0,72.
+        assert_eq!(densidad(m), 720);
+        // Y una conversación en prosa después NO la devuelve a 1,25: el volcado
+        // denso puede volver en el turno siguiente.
+        anota_densidad(m, 40_000, 10_000);
+        assert_eq!(Medidas::para_modelo(m, Some(32_768), SISTEMA), despues);
+    }
+
+    #[test]
+    fn una_medida_holgada_no_sube_la_cuenta() {
+        // Una conversación en prosa sale a 4 caracteres por token. Creérselo y
+        // contar con 4 para la siguiente, que puede ser un volcado, es un 400.
+        let m = "prueba-densidad-prosa";
+        anota_densidad(m, 40_000, 10_000);
+        assert_eq!(Medidas::para_modelo(m, Some(32_768), SISTEMA), Medidas::para(Some(32_768), SISTEMA));
+        // Y una petición pequeña no enseña nada: pesa más el formato que el texto.
+        let p = "prueba-densidad-pequena";
+        anota_densidad(p, 100, 200);
+        assert_eq!(densidad(p), CPT_PRUDENTE);
+        // Ni un recuento absurdo deja al modelo sin sitio.
+        let a = "prueba-densidad-absurda";
+        anota_densidad(a, 10, 50_000);
+        assert_eq!(densidad(a), CPT_MINIMO);
     }
 
     #[test]
