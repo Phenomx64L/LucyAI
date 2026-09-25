@@ -9,8 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Sin publicar]
 
-**Diez fallos que no dan error, y uno que a veces sí.** Los diez no escriben una
-línea en el log, ninguno rompía una prueba y ninguno se ve en pantalla. Tres
+**Once fallos que no dan error, y uno que a veces sí.** Los once no escriben una
+línea en el log, ninguno rompía una prueba y ninguno se ve en pantalla. Cuatro
 afectan al gasto —cuánto se apunta y si el tope que apaga el automático se
 entera—, y los otros siete le daban al modelo algo distinto de lo que su propio
 prompt le promete. El último —a un modelo con la ventana pequeña le llegaba más
@@ -154,6 +154,14 @@ comandos de cualquier pestaña, también en la de al lado con el automático
 apagado. Ahora es de la pestaña, se va en cuanto deja de aplicar, y solo sale
 bajo la última respuesta.
 
+### Fix — el chat con un modelo local no contaba ni un token
+
+La última trama de Ollama trae lo que el modelo leyó y lo que escribió, y el
+chat la tiraba: con un modelo local, la pestaña decía cero tokens después de una
+hora de trabajo. Los títulos y las sugerencias sí lo contaban; el chat, que es
+por donde más pasa, no. Ahora cada respuesta local apunta su recuento, y cuesta
+cero dólares, que es lo que cuesta, y no «no se sabe».
+
 ### Fix — a un modelo con la ventana pequeña le llegaba más de lo que le cabe
 
 La historia tenía el mismo tope para todos los modelos —40.000 caracteres—, y el
@@ -169,7 +177,13 @@ ella sin pasar nunca del tope de antes: los modelos grandes no gastan más. Un
 último turno que no cabe se recorta como una salida grande, con el texto
 completo guardado y un `readlines` para pedir el resto. Si aun así el proveedor
 dice que no cabía, se reintenta una vez con la mitad, sin enseñar el primer
-error.
+error. Los sub-agentes pasan por lo mismo: armaban su conversación a mano —la
+tarea y hasta tres vueltas de lecturas— y la mandaban entera.
+
+La cuenta de caracteres por token es prudente para el español, el inglés y los
+volcados de PowerShell, pero no para el chino o un bloque de base64. Lo que
+cuenta el proveedor en cada respuesta la baja para ese modelo cuando el texto
+resulta más denso; nunca la sube.
 
 Nemotron 4 340B, con 4.096 tokens, no aguanta el prompt de sistema completo. Es
 un límite del modelo, y recortar historia no lo arregla.
