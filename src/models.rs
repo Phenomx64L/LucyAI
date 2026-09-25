@@ -170,10 +170,16 @@ const VENTANAS: &[(&str, u32)] = &[
     ("gemini-3.5-flash-lite", 1_048_576),
     ("gemini-3.1-flash-lite", 1_048_576),
     ("gemini-3.1-flash-lite-preview", 1_048_576),
-    // OpenAI — las páginas de modelo de la API. GPT-5.5 Instant no tiene ficha
-    // propia en la API (su página da 404): queda fuera y cuenta como
-    // desconocida. Las de GPT-4o no se volvieron a consultar: son los 128K que
-    // publica desde su lanzamiento.
+    // OpenAI — las páginas de modelo de la API. Las de GPT-4o no se volvieron a
+    // consultar: son los 128K que publica desde su lanzamiento.
+    //
+    // GPT-5.5 INSTANT NO EXISTE EN LA API, y no es que le falte la ventana: el
+    // 25 de septiembre de 2026, la lista de modelos de la API no lo trae, y su
+    // página da 404. Lo que sí trae es `chat-latest`, «Latest Instant model used
+    // in ChatGPT», que es un alias móvil y hoy ya no apunta a Instant. Así que
+    // `gpt-5.5-instant` no es una ventana desconocida: es un id que devuelve 404
+    // cuando el operador lo elige. Queda fuera de la tabla y en el catálogo,
+    // porque quitar un modelo del catálogo es una decisión del operador.
     ("gpt-5.6-sol", 1_050_000),
     ("gpt-5.6-terra", 1_050_000),
     ("gpt-5.6-luna", 1_050_000),
@@ -191,14 +197,38 @@ const VENTANAS: &[(&str, u32)] = &[
     ("deepseek-v4-pro", 1_000_000),
     // NVIDIA NIM. Las dos que importan de verdad son las pequeñas: Nemotron 4
     // 340B, entrenado a 4.096 según su ficha, y Mistral 7B v0.3, cuyo
-    // `max_position_embeddings` es 32.768 en su `config.json`. La referencia de
-    // NIM no dice cuánto aguanta cada alojamiento; las de Llama, Mistral Large
-    // y Phi son las 128K de la ficha del modelo, sin confirmar en NVIDIA. Si un
-    // alojamiento aguanta menos, lo recoge `cloud::es_desbordamiento`.
+    // `max_position_embeddings` es 32.768 en su `config.json`. Las de Llama,
+    // Mistral Large y Phi son las 128K de la ficha del modelo.
+    //
+    // NVIDIA NO PUBLICA lo que aguanta su alojamiento: ni la referencia de la
+    // API ni la documentación de NIM dan un `max_model_len` del servidor. Lo
+    // único propio del alojamiento es el bloque «Specifications» de
+    // build.nvidia.com, que solo existe en cuatro de los nueve y repite la
+    // ventana de la ficha. De ahí salen los 131.072 de los dos Llama 70B, el
+    // 1.048.576 de Nemotron 3 Super y los 262.144 de Gemma 4. Si un alojamiento
+    // aguanta menos, lo recoge `cloud::es_desbordamiento`.
+    //
+    // Y SIETE DE LOS NUEVE ESTÁN DEPRECADOS O YA NO TIENEN PÁGINA. Comprobado
+    // en build.nvidia.com el 25 de septiembre de 2026, leyendo el HTML:
+    //
+    //   llama-3.1-70b-instruct     isDeprecated, «deprecated on 08/25/2026»
+    //   llama-3.3-70b-instruct     isDeprecated, «deprecated on 08/25/2026»
+    //   mistral-7b-instruct-v0.3   isDeprecated, «deprecated on 04/17/2026»
+    //   phi-3.5-mini-instruct      «deprecated on 04/15/2026»
+    //   nemotron-4-340b-instruct   «deprecated on 04/02/2025»
+    //   llama-3.1-405b-instruct    su página ya no existe
+    //   mistral-large-2-instruct   su página ya no existe
+    //   nemotron-3-super-120b      activa
+    //   gemma-4-31b-it             activa
+    //
+    // Las fechas ya pasaron todas, así que esos ids probablemente contestan 404
+    // en `integrate.api.nvidia.com` — con una clave se confirmaría en un
+    // segundo, y sin ella no. Se quedan porque el catálogo es del operador; las
+    // ventanas siguen siendo las correctas para el día en que se retiren.
     ("meta/llama-3.1-70b-instruct", 131_072),
     ("meta/llama-3.3-70b-instruct", 131_072),
     ("meta/llama-3.1-405b-instruct", 131_072),
-    ("nvidia/nemotron-3-super-120b-a12b", 1_000_000),
+    ("nvidia/nemotron-3-super-120b-a12b", 1_048_576),
     ("nvidia/nemotron-4-340b-instruct", 4_096),
     ("mistralai/mistral-large-2-instruct", 131_072),
     ("mistralai/mistral-7b-instruct-v0.3", 32_768),
