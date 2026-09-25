@@ -182,9 +182,9 @@ impl App {
             // La pestaña pudo cerrarse mientras el título viajaba.
             let Some(t) = self.tabs.iter_mut().find(|t| t.uid == uid) else { continue };
             t.title = titulo;
-            // Los tokens de un modelo local son cero y `cost` de un id que no
-            // está tarifado devuelve `None`: en los dos casos no se suma nada,
-            // que es lo correcto.
+            // Un modelo local cuesta cero —`cost` lo sabe— y el id vacío
+            // devuelve `None`: en los dos casos no se suma nada, que es lo
+            // correcto.
             if let Some(c) = lucy_core::pricing::cost(&modelo, ent, sal) {
                 self.gasto_titulos += c;
             }
