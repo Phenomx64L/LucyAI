@@ -9,8 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Sin publicar]
 
-**Once fallos que no dan error, y uno que a veces sí.** Los once no escriben una
-línea en el log, ninguno rompía una prueba y ninguno se ve en pantalla. Cuatro
+**Doce fallos que no dan error, y uno que a veces sí.** Los doce no escriben una
+línea en el log, ninguno rompía una prueba y ninguno se ve en pantalla. Cinco
 afectan al gasto —cuánto se apunta y si el tope que apaga el automático se
 entera—, y los otros siete le daban al modelo algo distinto de lo que su propio
 prompt le promete. El último —a un modelo con la ventana pequeña le llegaba más
@@ -153,6 +153,32 @@ toda la aplicación: tras una sola pausa, salía bajo cualquier mensaje con
 comandos de cualquier pestaña, también en la de al lado con el automático
 apagado. Ahora es de la pestaña, se va en cuanto deja de aplicar, y solo sale
 bajo la última respuesta.
+
+### Fix — la caché se cobraba como si no existiera
+
+Desde que el prompt de sistema viaja con punto de corte, la mayor parte de la
+entrada de cada turno es una **lectura de caché**, y una lectura cuesta la décima
+parte de un token normal — la cincuentava en DeepSeek Flash. El contador las
+sumaba a precio de entrada: la cifra era un techo honesto, nunca por debajo de la
+factura, pero con 53 tokens frescos y 2.022 de caché en un turno de Opus el techo
+es casi el triple de lo cobrado por esa entrada. Y de ese número cuelga el tope
+que apaga el automático.
+
+Ahora cada casa dice lo suyo y se cobra a su tarifa. La mitad del arreglo es que
+no lo dicen igual: Anthropic da los tres campos por separado —su `input_tokens`
+**no** incluye lo cacheado—, y Gemini, OpenAI, xAI y DeepSeek lo meten dentro del
+total del prompt, así que lo fresco es una resta; leerlos como Anthropic contaría
+los mismos tokens dos veces. Los multiplicadores salen de la tabla de precios de
+cada proveedor y no son uno solo: **0,1×** en Anthropic, OpenAI y Gemini, **0,15×**
+en Grok 4.5 y **0,16×** en Grok 4.3, **1/50** en DeepSeek Flash y **1/30** en Pro.
+La escritura solo se paga en Anthropic —1,25× con caché de cinco minutos— y en
+GPT-5.6 o posterior. Lo que no se sabe se sigue cobrando como entrada normal, que
+es el techo de antes.
+
+La tabla de gasto guarda las dos cifras nuevas y la pantalla de Configuración
+dice lo que la caché ha ahorrado en treinta días. Con Ollama, que no cobra, se
+apunta igual: es lo único que responde a cuánto trabajo se ahorra el equipo del
+operador.
 
 ### Fix — el chat con un modelo local no contaba ni un token
 
