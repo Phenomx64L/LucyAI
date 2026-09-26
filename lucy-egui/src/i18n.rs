@@ -3628,6 +3628,13 @@ pub const FRASES: &[Frase] = &[
         "im Prompt enthalten",
     ),
     f!(
+        "la caché ahorró {x}",
+        "the cache saved {x}",
+        "o cache economizou {x}",
+        "le cache a économisé {x}",
+        "der Cache sparte {x}",
+    ),
+    f!(
         "las cifras se comprueban una a una contra la medición; hoy con un modelo pequeño la plantilla suele salir mejor",
         "every figure is checked against the measurement; today, with a small model, the template usually reads better",
         "os números são verificados um a um contra a medição; hoje, com um modelo pequeno, a plantilha costuma sair melhor",

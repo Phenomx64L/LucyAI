@@ -6560,17 +6560,17 @@ impl App {
             let mut acabado = false;
             loop {
                 match c.rx.try_recv() {
-                    Ok(lucy_core::chat::ChatEvent::Usage(i, o)) => {
+                    Ok(lucy_core::chat::ChatEvent::Usage(u)) => {
                         // A su pestaña si sigue abierta. Si no, la fila de disco
                         // se escribe igual: lo que se gasto se gasto.
                         if let Some(t) = self.tabs.iter_mut().find(|t| t.uid == c.uid) {
-                            t.tokens_in += i;
-                            t.tokens_out += o;
+                            t.tokens_in += u.entrada_total();
+                            t.tokens_out += u.salida;
                             t.coste = suma_coste(
                                 t.coste,
-                                lucy_core::pricing::cost(&c.modelo, i, o),
+                                lucy_core::pricing::cost_uso(&c.modelo, u),
                             );
-                        } else if let Some(x) = lucy_core::pricing::cost(&c.modelo, i, o) {
+                        } else if let Some(x) = lucy_core::pricing::cost_uso(&c.modelo, u) {
                             // La pestaña se cerró con este turno a medias. Su
                             // total ya está en `gasto_cerradas`; esto es lo que
                             // faltaba por llegar. Ver el campo.
@@ -6582,8 +6582,7 @@ impl App {
                         // fallo que ya se cerro en `gasto_sesion`.
                         let _ = lucy_core::usage::apunta(
                             &c.modelo,
-                            i,
-                            o,
+                            u,
                             lucy_core::usage::Para::Chat,
                             &c.uid.to_string(),
                         );
@@ -6665,9 +6664,13 @@ impl App {
                         // El coste se acumula por PESTAÑA: cada conversación
                         // es una tarea, y saber que una costó dos dólares es
                         // útil de una forma que un total global no.
-                        lucy_core::chat::ChatEvent::Usage(i, o) => {
-                            t.tokens_in += i;
-                            t.tokens_out += o;
+                        lucy_core::chat::ChatEvent::Usage(u) => {
+                            // La entrada ENTERA en el contador de tokens: lo
+                            // cacheado son tokens del prompt igual que los demás.
+                            // Lo que cambia es lo que cuestan, y eso lo sabe
+                            // `cost_uso`.
+                            t.tokens_in += u.entrada_total();
+                            t.tokens_out += u.salida;
                             // COBRADO AQUI, con el modelo que hizo la llamada.
                             // Ver el campo: recalcularlo despues con el modelo
                             // seleccionado en ese momento retarifaba el pasado.
@@ -6679,7 +6682,7 @@ impl App {
                             // es justo lo que la frase de arriba prohibe.
                             t.coste = suma_coste(
                                 t.coste,
-                                lucy_core::pricing::cost(&t.modelo_turno, i, o),
+                                lucy_core::pricing::cost_uso(&t.modelo_turno, u),
                             );
                             // Y AL DISCO, que es donde faltaba. Estos dos
                             // contadores viven en el struct de la pestaña: al
@@ -6696,8 +6699,7 @@ impl App {
                             // turno costó lo que costó.
                             let _ = lucy_core::usage::apunta(
                                 &t.modelo_turno,
-                                i,
-                                o,
+                                u,
                                 lucy_core::usage::Para::Chat,
                                 &t.uid.to_string(),
                             );
@@ -18239,6 +18241,12 @@ mod la_pestana_que_habla {
 
 #[cfg(test)]
 mod el_turno_detenido_se_cobra {
+    /// El recuento de un turno de Opus con el sistema ya cacheado, medido: 53
+    /// frescos, 2.022 de la cache y 140 de salida.
+    fn uso_de_prueba() -> lucy_core::cloud::Uso {
+        lucy_core::cloud::Uso { entrada: 53, cache_lectura: 2_022, cache_escritura: 0, salida: 140 }
+    }
+
     #[test]
     fn soltar_el_receptor_tira_lo_que_el_hilo_mande_despues() {
         // EL MECANISMO DEL FALLO, en seis lineas y sin la aplicacion delante.
@@ -18250,7 +18258,7 @@ mod el_turno_detenido_se_cobra {
         let (tx, rx) = std::sync::mpsc::channel::<lucy_core::chat::ChatEvent>();
         drop(rx);
         assert!(
-            tx.send(lucy_core::chat::ChatEvent::Usage(2075, 140)).is_err(),
+            tx.send(lucy_core::chat::ChatEvent::Usage(uso_de_prueba())).is_err(),
             "si esto dejara de fallar, el arreglo de `cobros` sobraria"
         );
 
@@ -18258,10 +18266,10 @@ mod el_turno_detenido_se_cobra {
         let (tx, rx) = std::sync::mpsc::channel::<lucy_core::chat::ChatEvent>();
         // Como `self.cobros`: el Receiver vive en otro sitio, no se suelta.
         let cobros = [rx];
-        assert!(tx.send(lucy_core::chat::ChatEvent::Usage(2075, 140)).is_ok());
+        assert!(tx.send(lucy_core::chat::ChatEvent::Usage(uso_de_prueba())).is_ok());
         let llega = cobros[0].try_recv();
         assert!(
-            matches!(llega, Ok(lucy_core::chat::ChatEvent::Usage(2075, 140))),
+            matches!(llega, Ok(lucy_core::chat::ChatEvent::Usage(u)) if u == uso_de_prueba()),
             "el recuento no sobrevive al traslado: {llega:?}"
         );
     }
@@ -18275,7 +18283,7 @@ mod el_turno_detenido_se_cobra {
         // Es la razon de que el canal tenga que seguir VIVO y no de que haya que
         // drenarlo mas deprisa.
         let (tx, rx) = std::sync::mpsc::channel::<lucy_core::chat::ChatEvent>();
-        tx.send(lucy_core::chat::ChatEvent::Usage(2075, 140)).unwrap();
+        tx.send(lucy_core::chat::ChatEvent::Usage(uso_de_prueba())).unwrap();
         drop(rx);
         // Y el emisor ni se entera de que lo que mando no lo va a leer nadie.
         assert!(tx.send(lucy_core::chat::ChatEvent::Done).is_err());
@@ -18387,7 +18395,7 @@ mod el_turno_se_cobra_con_su_modelo {
         let c = cuerpo(fuente, "fn pump_chat(&mut self) {");
         assert!(!c.contains("self.chat_model"), "pump_chat vuelve a cobrar con el selector");
         assert!(
-            c.contains("pricing::cost(&t.modelo_turno"),
+            c.contains("pricing::cost_uso(&t.modelo_turno"),
             "el coste del turno no sale del modelo del turno"
         );
         assert!(c.contains("&t.modelo_turno,"), "la fila del mes no lleva el modelo del turno");
@@ -18426,7 +18434,7 @@ mod el_turno_se_cobra_con_su_modelo {
         let c = &fuente[i..];
         let c = &c[..c.find("\n    pub(crate) fn ").unwrap_or(c.len())];
         assert!(!c.contains("&self.chat_model"), "los sub-agentes vuelven a cobrarse con el selector");
-        assert!(c.contains("pricing::cost(&r.modelo"), "el coste no sale del modelo de la tarea");
+        assert!(c.contains("pricing::cost_uso(&r.modelo"), "el coste no sale del modelo de la tarea");
         assert!(c.contains("&r.modelo,"), "la fila del mes no lleva el modelo de la tarea");
     }
 
@@ -18442,9 +18450,9 @@ mod el_turno_se_cobra_con_su_modelo {
         let i = fuente.find("pub(crate) fn pump_forks(&mut self) {").unwrap();
         let c = &fuente[i..];
         let c = &c[..c.find("\n    pub(crate) fn ").unwrap_or(c.len())];
-        let guarda = c.find("let gasto = r.tokens_in > 0 || r.tokens_out > 0;")
+        let guarda = c.find("let gasto = !r.uso.vacio();")
             .expect("ya no se mira si la tarea gasto algo");
-        let cobra = c.find("pricing::cost(&r.modelo").unwrap();
+        let cobra = c.find("pricing::cost_uso(&r.modelo").unwrap();
         assert!(guarda < cobra, "se cobra antes de mirar si hubo gasto");
         assert!(c[guarda..cobra].contains("if gasto {"), "el cobro no depende de que haya gasto");
     }

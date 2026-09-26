@@ -207,13 +207,25 @@ impl App {
                     // gastaron doce dólares no sugiere nada, y saber que cuatro
                     // se fueron en poner títulos sugiere titular con el modelo
                     // local.
-                    let desglose = h
+                    let mut desglose = h
                         .por_para
                         .iter()
                         .filter(|(_, c, _)| *c > 0.0)
                         .map(|(k, c, _)| format!("{k} {}", lucy_core::pricing::fmt_usd(*c)))
                         .collect::<Vec<_>>()
                         .join(" · ");
+                    // Y LO QUE SE AHORRÓ LA CACHÉ, que es la mitad que nadie ve:
+                    // el prompt de sistema de Lucy viaja en cada turno, y desde
+                    // que se cachea la mayor parte de la entrada es una lectura
+                    // de caché a una fracción del precio. Sin esta línea, el
+                    // descuento existe y no se puede comprobar.
+                    if h.ahorro > 0.0 {
+                        desglose.push_str(" · ");
+                        desglose.push_str(&i18n::trf(
+                            "la caché ahorró {x}",
+                            &[("x", &lucy_core::pricing::fmt_usd(h.ahorro))],
+                        ));
+                    }
                     fila(
                         ui,
                         "Gastado de verdad",

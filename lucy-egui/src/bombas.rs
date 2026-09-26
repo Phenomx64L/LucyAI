@@ -149,8 +149,7 @@ impl App {
                     // factura no cuadra con lo que uno cree haber usado.
                     let _ = lucy_core::usage::apunta(
                         &modelo,
-                        ent,
-                        sal,
+                        lucy_core::cloud::Uso { entrada: ent, salida: sal, ..Default::default() },
                         lucy_core::usage::Para::Chips,
                         "",
                     );
@@ -195,8 +194,7 @@ impl App {
             // con el modelo local.
             let _ = lucy_core::usage::apunta(
                 &modelo,
-                ent,
-                sal,
+                lucy_core::cloud::Uso { entrada: ent, salida: sal, ..Default::default() },
                 lucy_core::usage::Para::Titulo,
                 &uid.to_string(),
             );
@@ -329,8 +327,7 @@ impl App {
                         ms: 0,
                         // Lo que gastara antes de morir no se sabe: el gasto
                         // viaja con el resultado, y aquí no hubo resultado.
-                        tokens_in: 0,
-                        tokens_out: 0,
+                        uso: lucy_core::cloud::Uso::default(),
                         // Vacio y no el del selector: con cero tokens no se cobra
                         // nada —ver el cobro de abajo— asi que nadie lo lee, y
                         // poner uno inventado seria dejar un dato falso a mano.
@@ -346,8 +343,8 @@ impl App {
                 // de `Usage` del sub-agente era un `_ => {}`, así que con cinco
                 // tareas de hasta cuatro peticiones cada una el coste que se
                 // enseña podía ir veinte llamadas por detrás de la factura.
-                self.tabs[i].tokens_in += r.tokens_in;
-                self.tabs[i].tokens_out += r.tokens_out;
+                self.tabs[i].tokens_in += r.uso.entrada_total();
+                self.tabs[i].tokens_out += r.uso.salida;
                 // ── LO QUE NO GASTO NADA NO SE COBRA ────────────────────────
                 //
                 // `pricing::cost` devuelve `None` para un modelo que no esta en
@@ -359,7 +356,7 @@ impl App {
                 // Y no es nuevo de este arreglo: con el selector en un modelo
                 // local, el `self.chat_model` de antes hacia lo mismo con
                 // cualquier tarea caida.
-                let gasto = r.tokens_in > 0 || r.tokens_out > 0;
+                let gasto = !r.uso.vacio();
                 // Y SU COSTE, cobrado con el modelo que corrio la tarea. Ver
                 // `Tab::coste`: sumar solo los tokens dejaba el gasto del
                 // sub-agente a merced de lo que hubiera en el selector despues.
@@ -372,7 +369,7 @@ impl App {
                 if gasto {
                     self.tabs[i].coste = suma_coste(
                         self.tabs[i].coste,
-                        lucy_core::pricing::cost(&r.modelo, r.tokens_in, r.tokens_out),
+                        lucy_core::pricing::cost_uso(&r.modelo, r.uso),
                     );
                 }
                 // APUNTADO APARTE COMO «fork». El coste de un sub-agente es la
@@ -381,8 +378,7 @@ impl App {
                 // sub-agentes?».
                 let _ = lucy_core::usage::apunta(
                     &r.modelo,
-                    r.tokens_in,
-                    r.tokens_out,
+                    r.uso,
                     lucy_core::usage::Para::Fork,
                     &self.tabs[i].uid.to_string(),
                 );
