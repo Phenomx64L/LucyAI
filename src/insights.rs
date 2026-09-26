@@ -449,7 +449,10 @@ fn pregunta(texto: &str, modelo: &str) -> Result<(String, u32, u32), String> {
         .and_then(|c| c.as_str())
         .unwrap_or("")
         .to_string();
-    let (ent, sal) = crate::chat::tokens_ollama(&json);
+    // La caché de Ollama no se apunta aquí: estos tres devuelven dos cifras
+    // al shell y lo local no cuesta dinero. Ver `chat::tokens_ollama`.
+    let u = crate::chat::tokens_ollama(&json);
+    let (ent, sal) = (u.entrada_total(), u.salida);
     Ok((salida, ent, sal))
 }
 

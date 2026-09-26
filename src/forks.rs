@@ -105,8 +105,7 @@ pub struct ForkResult {
     /// Vuelve con el resultado y no por un canal aparte para que no se pueda
     /// recoger lo uno sin lo otro: el coste de un sub-agente es la parte de la
     /// factura que nadie ve pasar.
-    pub tokens_in: u32,
-    pub tokens_out: u32,
+    pub uso: crate::cloud::Uso,
     /// El modelo que corrio la tarea, por lo mismo que los tokens.
     ///
     /// Sin el, quien recibe el resultado tiene los tokens pero no el precio, y
@@ -198,8 +197,7 @@ pub fn spawn(
             text,
             ok,
             ms,
-            tokens_in: gasto.tin,
-            tokens_out: gasto.tout,
+            uso: gasto.uso,
             modelo,
         });
     });
@@ -210,8 +208,7 @@ pub fn spawn(
 /// lo que el operador paga es la tarea entera.
 #[derive(Default)]
 struct Gasto {
-    tin: u32,
-    tout: u32,
+    uso: crate::cloud::Uso,
 }
 
 /// Cuántas vueltas de lectura puede dar un sub-agente antes de tener que
@@ -400,10 +397,7 @@ fn un_turno<I: IntoIterator<Item = ChatEvent>>(
                 // y con hasta cinco tareas de hasta cuatro peticiones cada una,
                 // el contador de coste de la pestaña podía ir veinte llamadas
                 // por detrás de la factura.
-                ChatEvent::Usage(i, o) => {
-                    gasto.tin += i;
-                    gasto.tout += o;
-                }
+                ChatEvent::Usage(u) => gasto.uso = gasto.uso.mas(u),
                 ChatEvent::Error(e) => err = Some(e),
                 _ => {}
             }

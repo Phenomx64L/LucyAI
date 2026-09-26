@@ -458,8 +458,11 @@ pub fn corre(job: &str, stop: &std::sync::atomic::AtomicBool) -> String {
             if !r.modelo.is_empty() {
                 let _ = crate::usage::apunta(
                     &r.modelo,
-                    r.tokens_entrada,
-                    r.tokens_salida,
+                    crate::cloud::Uso {
+                        entrada: r.tokens_entrada,
+                        salida: r.tokens_salida,
+                        ..Default::default()
+                    },
                     crate::usage::Para::Reflexion,
                     "",
                 );

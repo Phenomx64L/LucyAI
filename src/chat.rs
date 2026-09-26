@@ -233,20 +233,33 @@ pub fn num_ctx_para(modelo: &str, chars: usize) -> u32 {
 /// `usage::apunta` descarta la fila que no gastó nada, así que una versión de
 /// Ollama que no mande los recuentos deja de escribir filas en vez de escribir
 /// ceros que ensuciarían la media.
-pub(crate) fn tokens_ollama(json: &serde_json::Value) -> (u32, u32) {
+pub(crate) fn tokens_ollama(json: &serde_json::Value) -> crate::cloud::Uso {
     let n = |k: &str| json.get(k).and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-    (n("prompt_eval_count"), n("eval_count"))
+    // `prompt_eval_count` ES EL PROMPT ENTERO, con la parte reutilizada dentro:
+    // medido en 0.34.2 repitiendo la misma petición, da 46 las dos veces, con
+    // `prompt_eval_cached_count` en 7 y luego en 45. Así que lo evaluado de
+    // verdad es la resta, y lo reutilizado se apunta aparte: en dinero da igual
+    // —Ollama es gratis— pero es la única forma de ver cuánto trabajo se ahorra
+    // el equipo del operador.
+    let cacheada = n("prompt_eval_cached_count");
+    crate::cloud::Uso {
+        entrada: n("prompt_eval_count").saturating_sub(cacheada),
+        cache_lectura: cacheada,
+        cache_escritura: 0,
+        salida: n("eval_count"),
+    }
 }
 
 #[derive(Debug, PartialEq)]
 pub enum ChatEvent {
     Token(String),
-    /// Tokens de entrada y salida que el proveedor dice haber cobrado.
+    /// Lo que el proveedor dice haber cobrado, con la caché aparte. Ver
+    /// `cloud::Uso`.
     ///
     /// Llega al final y solo si el proveedor los manda. Es un evento y no un
     /// campo de `Done` porque no todos los mandan, y un `Done` que llevara
     /// ceros obligatorios haría indistinguible "no lo dijo" de "salió gratis".
-    Usage(u32, u32),
+    Usage(crate::cloud::Uso),
     /// La respuesta acabó por un motivo que NO es «terminé de hablar».
     ///
     /// ── LA PIEZA QUE FALTABA, Y SE CALCULABA DESDE SIEMPRE ──────────────────
@@ -286,9 +299,9 @@ fn trama_ollama(v: &serde_json::Value) -> Vec<ChatEvent> {
         }
     }
     if v.get("done").and_then(|d| d.as_bool()).unwrap_or(false) {
-        let (i, o) = tokens_ollama(v);
-        if i > 0 || o > 0 {
-            evs.push(ChatEvent::Usage(i, o));
+        let u = tokens_ollama(v);
+        if !u.vacio() {
+            evs.push(ChatEvent::Usage(u));
         }
         evs.push(ChatEvent::Done);
     }
@@ -450,7 +463,29 @@ mod tests {
                 "eval_count":37}"#,
         )
         .expect("json");
-        assert_eq!(tokens_ollama(&json), (412, 37));
+        assert_eq!(
+            tokens_ollama(&json),
+            crate::cloud::Uso { entrada: 412, cache_lectura: 0, cache_escritura: 0, salida: 37 }
+        );
+    }
+
+    #[test]
+    fn lo_que_ollama_reutilizo_de_su_cache_se_apunta_aparte() {
+        // Medido en 0.34.2: la misma peticion dos veces da `prompt_eval_count`
+        // 46 las dos, y `prompt_eval_cached_count` 7 y luego 45. Asi que el
+        // primero es el prompt ENTERO y lo evaluado de verdad es la resta. En
+        // dinero da igual —es local— pero es lo unico que dice cuanto trabajo se
+        // ahorra el equipo.
+        let json: serde_json::Value = serde_json::from_str(
+            r#"{"message":{"content":"ola"},"done":true,
+                "prompt_eval_count":46,"prompt_eval_cached_count":45,"eval_count":308}"#,
+        )
+        .expect("json");
+        let u = tokens_ollama(&json);
+        assert_eq!(u.entrada, 1, "lo evaluado de verdad");
+        assert_eq!(u.cache_lectura, 45);
+        assert_eq!(u.entrada_total(), 46, "el prompt entero sigue siendo el que era");
+        assert_eq!(u.salida, 308);
     }
 
     #[test]
@@ -461,13 +496,13 @@ mod tests {
         // media de tokens por llamada.
         let mudo: serde_json::Value =
             serde_json::from_str(r#"{"message":{"content":"algo"},"done":true}"#).expect("json");
-        assert_eq!(tokens_ollama(&mudo), (0, 0));
+        assert!(tokens_ollama(&mudo).vacio());
 
         // Y un valor que no es un número tampoco: el JSON viene de fuera.
         let raro: serde_json::Value =
             serde_json::from_str(r#"{"prompt_eval_count":"muchos","eval_count":null}"#)
                 .expect("json");
-        assert_eq!(tokens_ollama(&raro), (0, 0));
+        assert!(tokens_ollama(&raro).vacio());
     }
 }
 
@@ -648,7 +683,18 @@ mod el_contexto_que_se_le_pide_a_ollama {
         .unwrap();
         assert_eq!(trama_ollama(&medio), [ChatEvent::Token("ola".into())]);
         // El recuento ANTES del final: quien consume cierra el turno en `Done`.
-        assert_eq!(trama_ollama(&ultima), [ChatEvent::Usage(30, 115), ChatEvent::Done]);
+        assert_eq!(
+            trama_ollama(&ultima),
+            [
+                ChatEvent::Usage(crate::cloud::Uso {
+                    entrada: 30,
+                    cache_lectura: 0,
+                    cache_escritura: 0,
+                    salida: 115
+                }),
+                ChatEvent::Done
+            ]
+        );
         // Una versión que no mande los recuentos acaba igual, sin una fila de ceros.
         let sin = serde_json::json!({"message": {"content": ""}, "done": true});
         assert_eq!(trama_ollama(&sin), [ChatEvent::Done]);

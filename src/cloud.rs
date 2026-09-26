@@ -357,8 +357,11 @@ fn manda_con_medidas<I: IntoIterator<Item = ChatEvent>>(
             lanza(turns)
         },
         |ev| {
-            if let (ChatEvent::Usage(entrada, _), Some(chars)) = (&ev, enviado.get()) {
-                crate::turns::anota_densidad(modelo, chars, *entrada);
+            if let (ChatEvent::Usage(u), Some(chars)) = (&ev, enviado.get()) {
+                // La entrada ENTERA: lo cacheado son tokens del prompt igual que
+                // los demás, y lo que se mide aquí es cuántos tokens hace un
+                // carácter, no lo que cuestan.
+                crate::turns::anota_densidad(modelo, chars, u.entrada_total());
             }
             manda(ev)
         },
@@ -877,7 +880,7 @@ fn stream(
 /// de entrada en `message_start` y el de salida en `message_delta`, Gemini usa
 /// `usageMetadata`, y los compatibles con OpenAI solo mandan `usage` si se les
 /// pide. Por eso se acumula fuera en vez de esperar un total.
-pub fn usage(p: Provider, v: &serde_json::Value) -> Option<(u32, u32)> {
+pub fn usage(p: Provider, v: &serde_json::Value) -> Option<Uso> {
     let n = |x: Option<&serde_json::Value>| x.and_then(|t| t.as_u64()).unwrap_or(0) as u32;
     match p {
         Provider::Anthropic => {
@@ -894,15 +897,16 @@ pub fn usage(p: Provider, v: &serde_json::Value) -> Option<(u32, u32)> {
             // cuelga el tope que apaga el automático. Un tope que no se entera
             // de lo que se gasta no es un tope.
             //
-            // PENDIENTE, Y ES EL DESCUENTO: una lectura de caché cuesta la
-            // décima parte que un token normal, y aquí se suman al mismo precio.
-            // O sea que la cifra es un TECHO honesto —nunca por debajo— y sigue
-            // valiendo lo mismo que antes de conectar la caché. Enseñar el
-            // ahorro de verdad pide columnas nuevas en la tabla de gasto.
-            let entrada = n(u.get("input_tokens"))
-                + n(u.get("cache_creation_input_tokens"))
-                + n(u.get("cache_read_input_tokens"));
-            Some((entrada, n(u.get("output_tokens"))))
+            // Y AHORA CADA UNO EN SU SITIO, que es lo que permite cobrarlos
+            // a su precio: `input_tokens` es lo fresco, y los otros dos son los
+            // mismos tokens a otra tarifa. Sumados al precio de entrada, la
+            // cifra era un techo honesto pero un techo.
+            Some(Uso {
+                entrada: n(u.get("input_tokens")),
+                cache_escritura: n(u.get("cache_creation_input_tokens")),
+                cache_lectura: n(u.get("cache_read_input_tokens")),
+                salida: n(u.get("output_tokens")),
+            })
         }
         Provider::Gemini => {
             let u = v.get("usageMetadata")?;
@@ -918,14 +922,84 @@ pub fn usage(p: Provider, v: &serde_json::Value) -> Option<(u32, u32)> {
             // Anthropic incluye el razonamiento, y el `completion_tokens` de
             // OpenAI tambien — sus `reasoning_tokens` son un desglose, no un
             // extra. Solo Gemini lo separa.
-            Some((
-                n(u.get("promptTokenCount")),
-                n(u.get("candidatesTokenCount")) + n(u.get("thoughtsTokenCount")),
-            ))
+            // `promptTokenCount` INCLUYE lo cacheado —al contrario que
+            // Anthropic—, así que lo fresco es la resta. `saturating_sub` porque
+            // una respuesta a medias puede traer uno y no el otro.
+            let cacheada = n(u.get("cachedContentTokenCount"));
+            Some(Uso {
+                entrada: n(u.get("promptTokenCount")).saturating_sub(cacheada),
+                cache_escritura: 0,
+                cache_lectura: cacheada,
+                salida: n(u.get("candidatesTokenCount")) + n(u.get("thoughtsTokenCount")),
+            })
         }
         _ => {
             let u = v.get("usage")?;
-            Some((n(u.get("prompt_tokens")), n(u.get("completion_tokens"))))
+            // LOS COMPATIBLES CON OPENAI LO DICEN DE DOS MANERAS, y `prompt_tokens`
+            // incluye lo cacheado en las dos: OpenAI y xAI lo desglosan en
+            // `prompt_tokens_details.cached_tokens`, y DeepSeek con un par de
+            // campos propios, `prompt_cache_hit_tokens` y `…_miss_tokens`. Se
+            // mira el que venga; el que no venga vale cero, que es lo que dice un
+            // proveedor sin caché.
+            let cacheada = n(u.get("prompt_tokens_details").and_then(|d| d.get("cached_tokens")))
+                .max(n(u.get("prompt_cache_hit_tokens")));
+            Some(Uso {
+                entrada: n(u.get("prompt_tokens")).saturating_sub(cacheada),
+                cache_escritura: 0,
+                cache_lectura: cacheada,
+                salida: n(u.get("completion_tokens")),
+            })
+        }
+    }
+}
+
+/// Lo que un proveedor dice haber cobrado por una llamada.
+///
+/// CUATRO CIFRAS Y NO DOS, porque los tokens de entrada no cuestan todos lo
+/// mismo: los que salen de la caché valen una fracción, y en Anthropic los que
+/// la ESCRIBEN valen más que uno normal. Con dos números —entrada y salida— la
+/// única cuenta honesta era cobrarlos todos a precio de entrada, que es un techo:
+/// con el sistema de Lucy cacheado, la mayor parte de la entrada de cada turno
+/// es una lectura de caché.
+///
+/// Quién incluye qué es distinto en cada casa, y está en `usage`: Anthropic da
+/// los tres por separado, y Gemini y los compatibles con OpenAI dan el total con
+/// lo cacheado dentro, así que lo fresco es una resta.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Uso {
+    /// Tokens de entrada que el modelo leyó de verdad, sin caché.
+    pub entrada: u32,
+    /// Tokens de entrada servidos de la caché. Los mismos tokens, otra tarifa.
+    pub cache_lectura: u32,
+    /// Tokens de entrada que además se han ESCRITO en la caché. Solo Anthropic
+    /// los cobra aparte, y más caros que uno normal.
+    pub cache_escritura: u32,
+    pub salida: u32,
+}
+
+impl Uso {
+    /// Los tokens de entrada, todos. Es la cifra que el contador ha enseñado
+    /// siempre, y la que sigue enseñando.
+    pub fn entrada_total(self) -> u32 {
+        self.entrada
+            .saturating_add(self.cache_lectura)
+            .saturating_add(self.cache_escritura)
+    }
+
+    /// Si no dice nada. Un uso vacío no se manda ni se apunta: quien lo recibe
+    /// escribiría una fila de ceros en la tabla de gasto.
+    pub fn vacio(self) -> bool {
+        self.entrada_total() == 0 && self.salida == 0
+    }
+
+    /// Las cuatro cifras sumadas, para lo que se acumula entre llamadas —un
+    /// sub-agente da varias vueltas y el operador paga la tarea entera—.
+    pub fn mas(self, otro: Uso) -> Uso {
+        Uso {
+            entrada: self.entrada.saturating_add(otro.entrada),
+            cache_lectura: self.cache_lectura.saturating_add(otro.cache_lectura),
+            cache_escritura: self.cache_escritura.saturating_add(otro.cache_escritura),
+            salida: self.salida.saturating_add(otro.salida),
         }
     }
 }
@@ -958,8 +1032,13 @@ pub fn usage(p: Provider, v: &serde_json::Value) -> Option<(u32, u32)> {
 /// Ninguno de los cuatro protocolos manda INCREMENTOS, que es el único caso en
 /// el que sumar sería lo correcto. Si alguna casa empieza a hacerlo, esta
 /// función es el sitio donde se nota.
-fn funde_uso(antes: (u32, u32), nuevo: (u32, u32)) -> (u32, u32) {
-    (antes.0.max(nuevo.0), antes.1.max(nuevo.1))
+fn funde_uso(antes: Uso, nuevo: Uso) -> Uso {
+    Uso {
+        entrada: antes.entrada.max(nuevo.entrada),
+        cache_lectura: antes.cache_lectura.max(nuevo.cache_lectura),
+        cache_escritura: antes.cache_escritura.max(nuevo.cache_escritura),
+        salida: antes.salida.max(nuevo.salida),
+    }
 }
 
 /// Acumula el uso del turno y lo manda **una sola vez**, al soltarse.
@@ -1009,7 +1088,7 @@ fn funde_uso(antes: (u32, u32), nuevo: (u32, u32)) -> (u32, u32) {
 /// segundo el acumulado en todas.
 struct UsoDelTurno<'a> {
     tx: &'a std::sync::mpsc::Sender<ChatEvent>,
-    uso: Option<(u32, u32)>,
+    uso: Option<Uso>,
 }
 
 impl<'a> UsoDelTurno<'a> {
@@ -1017,7 +1096,7 @@ impl<'a> UsoDelTurno<'a> {
         Self { tx, uso: None }
     }
 
-    fn anota(&mut self, nuevo: (u32, u32)) {
+    fn anota(&mut self, nuevo: Uso) {
         self.uso = Some(match self.uso {
             Some(antes) => funde_uso(antes, nuevo),
             None => nuevo,
@@ -1029,8 +1108,8 @@ impl Drop for UsoDelTurno<'_> {
     fn drop(&mut self) {
         // Un (0, 0) no se manda: no dice nada y el shell escribe una fila en la
         // tabla de gasto por cada evento que recibe.
-        if let Some((i, o)) = self.uso.take().filter(|&(i, o)| i > 0 || o > 0) {
-            let _ = self.tx.send(ChatEvent::Usage(i, o));
+        if let Some(u) = self.uso.take().filter(|u| !u.vacio()) {
+            let _ = self.tx.send(ChatEvent::Usage(u));
         }
     }
 }
@@ -1383,18 +1462,18 @@ mod motivos {
         // como "gratis" en vez de como "no lo dijo".
         assert_eq!(
             usage(Provider::Anthropic, &json!({"usage":{"input_tokens":10,"output_tokens":3}})),
-            Some((10, 3))
+            Some(Uso { entrada: 10, salida: 3, ..Uso::default() })
         );
         assert_eq!(
             usage(
                 Provider::Gemini,
                 &json!({"usageMetadata":{"promptTokenCount":7,"candidatesTokenCount":2}})
             ),
-            Some((7, 2))
+            Some(Uso { entrada: 7, salida: 2, ..Uso::default() })
         );
         assert_eq!(
             usage(Provider::OpenAi, &json!({"usage":{"prompt_tokens":5,"completion_tokens":1}})),
-            Some((5, 1))
+            Some(Uso { entrada: 5, salida: 1, ..Uso::default() })
         );
         // Una trama normal de texto no trae uso, y no debe inventarlo.
         assert_eq!(usage(Provider::OpenAi, &json!({"choices":[{"delta":{"content":"x"}}]})), None);
@@ -1500,16 +1579,65 @@ mod uso_con_cache {
             "cache_read_input_tokens": 0,
             "output_tokens": 140
         }});
-        assert_eq!(usage(Provider::Anthropic, &trama), Some((2075, 140)));
+        let u = usage(Provider::Anthropic, &trama).expect("uso");
+        assert_eq!(u, Uso { entrada: 53, cache_escritura: 2022, cache_lectura: 0, salida: 140 });
+        assert_eq!(u.entrada_total(), 2075, "el total sigue siendo el que era");
 
-        // El turno siguiente lee lo que el anterior escribió. Mismo total.
+        // El turno siguiente LEE lo que el anterior escribió: mismo total, y ahora
+        // en el campo que cuesta una fracción.
         let leido = json!({"usage": {
             "input_tokens": 53,
             "cache_creation_input_tokens": 0,
             "cache_read_input_tokens": 2022,
             "output_tokens": 90
         }});
-        assert_eq!(usage(Provider::Anthropic, &leido), Some((2075, 90)));
+        let u = usage(Provider::Anthropic, &leido).expect("uso");
+        assert_eq!(u, Uso { entrada: 53, cache_escritura: 0, cache_lectura: 2022, salida: 90 });
+        assert_eq!(u.entrada_total(), 2075);
+    }
+
+    #[test]
+    fn cada_casa_dice_lo_cacheado_a_su_manera() {
+        // Gemini y los compatibles con OpenAI meten lo cacheado DENTRO del total
+        // del prompt, al contrario que Anthropic: lo fresco es la resta. Leerlo
+        // como Anthropic contaría los mismos tokens dos veces.
+        let g = usage(
+            Provider::Gemini,
+            &json!({"usageMetadata": {
+                "promptTokenCount": 1042,
+                "cachedContentTokenCount": 900,
+                "candidatesTokenCount": 17
+            }}),
+        )
+        .expect("uso");
+        assert_eq!(g, Uso { entrada: 142, cache_lectura: 900, cache_escritura: 0, salida: 17 });
+        assert_eq!(g.entrada_total(), 1042);
+
+        // OpenAI y xAI, en `prompt_tokens_details.cached_tokens`.
+        let o = usage(
+            Provider::OpenAi,
+            &json!({"usage": {
+                "prompt_tokens": 8_192,
+                "prompt_tokens_details": {"cached_tokens": 7_936},
+                "completion_tokens": 64
+            }}),
+        )
+        .expect("uso");
+        assert_eq!(o, Uso { entrada: 256, cache_lectura: 7_936, cache_escritura: 0, salida: 64 });
+
+        // DeepSeek, con sus dos campos propios.
+        let d = usage(
+            Provider::DeepSeek,
+            &json!({"usage": {
+                "prompt_tokens": 3_000,
+                "prompt_cache_hit_tokens": 2_816,
+                "prompt_cache_miss_tokens": 184,
+                "completion_tokens": 40
+            }}),
+        )
+        .expect("uso");
+        assert_eq!(d, Uso { entrada: 184, cache_lectura: 2_816, cache_escritura: 0, salida: 40 });
+        assert_eq!(d.entrada_total(), 3_000);
     }
 
     #[test]
@@ -1517,7 +1645,10 @@ mod uso_con_cache {
         // Una respuesta sin los campos de caché —un modelo que no la soporta, o
         // un prefijo por debajo del mínimo cacheable— cuenta como siempre.
         let trama = json!({"usage": {"input_tokens": 2075, "output_tokens": 140}});
-        assert_eq!(usage(Provider::Anthropic, &trama), Some((2075, 140)));
+        assert_eq!(
+            usage(Provider::Anthropic, &trama),
+            Some(Uso { entrada: 2075, salida: 140, ..Uso::default() })
+        );
     }
 }
 
@@ -1617,7 +1748,7 @@ mod recuento_de_los_compatibles {
         for p in [Provider::OpenAi, Provider::Xai, Provider::DeepSeek, Provider::Nvidia] {
             assert_eq!(
                 usage(p, &json!({"usage": {"prompt_tokens": 120, "completion_tokens": 45}})),
-                Some((120, 45)),
+                Some(Uso { entrada: 120, salida: 45, ..Uso::default() }),
                 "{} no lee su recuento",
                 p.label()
             );
@@ -1654,7 +1785,7 @@ mod un_recuento_por_llamada {
         drop(tx);
         rx.into_iter()
             .filter_map(|e| match e {
-                ChatEvent::Usage(i, o) => Some((i, o)),
+                ChatEvent::Usage(u) => Some((u.entrada_total(), u.salida)),
                 _ => None,
             })
             .collect()
@@ -1755,7 +1886,7 @@ mod un_recuento_por_llamada {
         drop(tx);
         let r: Vec<_> = rx.into_iter().collect();
         assert!(
-            matches!(r.as_slice(), [ChatEvent::Usage(1042, 17)]),
+            matches!(r.as_slice(), [ChatEvent::Usage(u)] if u.entrada_total() == 1042 && u.salida == 17),
             "el corte tiene que dejar apuntado lo consumido: {r:?}"
         );
     }
@@ -1782,11 +1913,17 @@ mod un_recuento_por_llamada {
             "thoughtsTokenCount": 900,
             "totalTokenCount": 2070
         }});
-        assert_eq!(usage(Provider::Gemini, &trama), Some((1042, 1028)));
+        assert_eq!(
+            usage(Provider::Gemini, &trama),
+            Some(Uso { entrada: 1042, salida: 1028, ..Uso::default() })
+        );
         // Y un modelo que no piensa no manda el campo: cuenta como cero, no como
         // un fallo.
         let sin = json!({"usageMetadata": {"promptTokenCount": 7, "candidatesTokenCount": 2}});
-        assert_eq!(usage(Provider::Gemini, &sin), Some((7, 2)));
+        assert_eq!(
+            usage(Provider::Gemini, &sin),
+            Some(Uso { entrada: 7, salida: 2, ..Uso::default() })
+        );
     }
 
     #[test]
@@ -1817,9 +1954,24 @@ mod un_recuento_por_llamada {
         // Que es la propiedad de la que cuelgan las cuatro pruebas de arriba:
         // un campo que llega en una trama y el otro en otra acaban juntos, y
         // ninguno de los dos se suma consigo mismo.
-        assert_eq!(funde_uso((2075, 1), (0, 140)), (2075, 140));
-        assert_eq!(funde_uso((1042, 17), (1042, 128)), (1042, 128));
-        assert_eq!(funde_uso((120, 45), (0, 0)), (120, 45));
+        let u = |entrada, salida| Uso { entrada, salida, ..Uso::default() };
+        assert_eq!(funde_uso(u(2075, 1), u(0, 140)), u(2075, 140));
+        assert_eq!(funde_uso(u(1042, 17), u(1042, 128)), u(1042, 128));
+        assert_eq!(funde_uso(u(120, 45), Uso::default()), u(120, 45));
+        // ── Y LOS CAMPOS DE LA CACHE, QUE SOLO VIENEN UNA VEZ ──────────────
+        //
+        // Aqui esta la parte que no se ve leyendo el codigo: Anthropic manda los
+        // tokens de cache en `message_start`, y su `message_delta` final puede
+        // venir SIN ellos —dos de los tres ejemplos de su documentacion traen
+        // solo `output_tokens`—. Quedandose con la ultima lectura, la lectura de
+        // cache del turno desaparecia y se cobraba como entrada normal.
+        let empieza = Uso { entrada: 53, cache_escritura: 0, cache_lectura: 2022, salida: 1 };
+        let acaba = Uso { entrada: 0, cache_escritura: 0, cache_lectura: 0, salida: 140 };
+        assert_eq!(
+            funde_uso(empieza, acaba),
+            Uso { entrada: 53, cache_escritura: 0, cache_lectura: 2022, salida: 140 },
+            "la cache de `message_start` no sobrevive al `message_delta` final"
+        );
     }
 }
 
@@ -1962,7 +2114,14 @@ mod desbordamiento {
                 |t| {
                     let chars: usize = t.iter().map(|x| x.text.chars().count()).sum();
                     mandados.push(chars);
-                    vec![ChatEvent::Usage((chars * 10 / 8) as u32, 5), ChatEvent::Done]
+                    vec![
+                        ChatEvent::Usage(Uso {
+                            entrada: (chars * 10 / 8) as u32,
+                            salida: 5,
+                            ..Uso::default()
+                        }),
+                        ChatEvent::Done,
+                    ]
                 },
                 |_| true,
                 || false,
@@ -1986,7 +2145,7 @@ mod desbordamiento {
             Some(32_768),
             "sistema",
             &[orden],
-            |_| vec![ChatEvent::Usage(50_000, 5), ChatEvent::Done],
+            |_| vec![ChatEvent::Usage(Uso { entrada: 50_000, salida: 5, ..Uso::default() }), ChatEvent::Done],
             |_| true,
             || false,
         );

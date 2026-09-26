@@ -72,9 +72,100 @@ pub const NVIDIA_FALLBACK: (f64, f64) = (0.0008, 0.0024);
 /// en «no se sabe» con el primer recuento del chat local, y la pestaña salía
 /// del total de la sesión. Solo el id vacío sigue siendo «no se sabe»: es una
 /// tarea que murió antes de saber con qué iba a hablar.
-pub fn cost(model: &str, input: u32, output: u32) -> Option<f64> {
+/// Lo que cuesta un token de caché frente a uno de entrada normal: `(lectura,
+/// escritura)`, por id base, para las casas que NO lo cobran igual en toda su
+/// familia.
+///
+/// De la tabla de precios de cada proveedor, dividiendo dos celdas de la MISMA
+/// fila, el 26 de septiembre de 2026. Una lectura de caché nunca es gratis y casi
+/// nunca cuesta lo mismo: en xAI son cuatro multiplicadores distintos según el
+/// modelo, y en DeepSeek dos. Con una constante para todos, el descuento de unos
+/// se le aplicaría a otros.
+const CACHE: &[(&str, f64, f64)] = &[
+    // xAI: «Cached input / 1M tokens» contra «Input / 1M tokens», y el
+    // multiplicador es el mismo por debajo y por encima de 200K de prompt.
+    ("grok-4.5", 0.15, 1.0),  // $0,30 sobre $2,00
+    ("grok-4.3", 0.16, 1.0),  // $0,20 sobre $1,25
+    // DeepSeek: «CACHE HIT» contra «CACHE MISS». Los multiplicadores se
+    // conservan en horario punta y fuera de él, porque los dos precios suben
+    // igual.
+    ("deepseek-v4-flash", 0.02, 1.0),          // $0,003 sobre $0,15 — 1/50
+    ("deepseek-v4-pro", 1.0 / 30.0, 1.0),      // $0,022 sobre $0,66 — 1/30
+    // OpenAI cobra la ESCRITURA solo en GPT-5.6 y posteriores: «Cache write
+    // charge | 1.25x the uncached input-token rate» para esa columna, y «No
+    // additional cache-write charge» para GPT-5.5 y los anteriores.
+    ("gpt-5.6-sol", 0.1, 1.25),
+    ("gpt-5.6-terra", 0.1, 1.25),
+    ("gpt-5.6-luna", 0.1, 1.25),
+];
+
+/// Los multiplicadores de `modelo`: los suyos si los tiene, y si no los de su
+/// casa.
+///
+/// ── LO QUE DICE CADA UNA ────────────────────────────────────────────────────
+///
+/// - **Anthropic**: «Cache read tokens are 0.1 times the base input tokens
+///   price» y «5-minute cache write tokens are 1.25 times the base input tokens
+///   price». Lucy escribe caché de cinco minutos (`ephemeral`), no de una hora,
+///   que serían 2×. Hay dos excepciones publicadas —0,025× en Fable 5.1 y Mythos
+///   5.1, 0,05× en Opus 5.5— y ninguna está en el catálogo: los ocho modelos de
+///   Anthropic que se ofrecen aquí van al 0,1×.
+/// - **OpenAI**: 0,1×, que en GPT-5.6 y posteriores es una regla escrita
+///   —«0.1x the uncached input-token rate»— y en los anteriores sale de dividir
+///   su fila. La escritura, arriba.
+/// - **Gemini**: 0,1× en todos, comprobado fila a fila en el nivel estándar. Sin
+///   cargo de escritura; la caché explícita cobra almacenamiento por hora, y
+///   Lucy no la usa.
+/// - **NVIDIA y Ollama**: sin descuento conocido, y da igual. NVIDIA no publica
+///   precio por token —su endpoint alojado se mide en créditos— y no devuelve
+///   ningún campo de tokens cacheados; Ollama es local y cuesta cero.
+///
+/// Sin multiplicador conocido se cobra COMO ENTRADA NORMAL: un techo honesto,
+/// que es lo que había antes de separar la caché.
+fn multiplicadores(base: &str) -> (f64, f64) {
+    if let Some((_, lectura, escritura)) = CACHE.iter().find(|(id, _, _)| *id == base) {
+        return (*lectura, *escritura);
+    }
+    match crate::cloud::provider_of(base) {
+        crate::cloud::Provider::Anthropic => (0.1, 1.25),
+        crate::cloud::Provider::OpenAi | crate::cloud::Provider::Gemini => (0.1, 1.0),
+        _ => (1.0, 1.0),
+    }
+}
+
+/// Lo que cuesta una llamada con su uso desglosado, en dólares.
+///
+/// ── POR QUÉ NO VALE MULTIPLICAR LA ENTRADA ENTERA ───────────────────────────
+///
+/// El prompt de sistema de Lucy viaja en CADA turno y se cachea, así que desde el
+/// segundo turno la mayor parte de la entrada es una lectura de caché a una
+/// décima parte del precio. Cobrándolo todo a precio de entrada, la cifra era un
+/// techo —nunca por debajo de la factura— pero un techo que en una conversación
+/// larga con Opus se va al triple de lo cobrado. Y de ese número cuelga el tope
+/// que apaga el automático.
+pub fn cost_uso(model: &str, u: crate::cloud::Uso) -> Option<f64> {
     let base = model.split_once("::").map_or(model, |(b, _)| b);
-    let precio = PRICES
+    let (pin, pout) = precio(base)?;
+    let (lectura, escritura) = multiplicadores(base);
+    let por_mil = |t: u32, p: f64| f64::from(t) / 1000.0 * p;
+    Some(
+        por_mil(u.entrada, pin)
+            + por_mil(u.cache_lectura, pin * lectura)
+            + por_mil(u.cache_escritura, pin * escritura)
+            + por_mil(u.salida, pout),
+    )
+}
+
+pub fn cost(model: &str, input: u32, output: u32) -> Option<f64> {
+    cost_uso(model, crate::cloud::Uso { entrada: input, salida: output, ..Default::default() })
+}
+
+/// El precio por mil tokens de `base`: `(entrada, salida)`.
+///
+/// `None` no es lo mismo que cero: un modelo de la nube sin fila no se sabe lo
+/// que cuesta, y lo que va a Ollama cuesta cero de verdad. Ver `cost`.
+fn precio(base: &str) -> Option<(f64, f64)> {
+    PRICES
         .iter()
         .find(|(id, _, _)| *id == base)
         .map(|(_, i, o)| (*i, *o))
@@ -82,13 +173,12 @@ pub fn cost(model: &str, input: u32, output: u32) -> Option<f64> {
             (base.contains('/')
                 && crate::cloud::provider_of(base) == crate::cloud::Provider::Nvidia)
                 .then_some(NVIDIA_FALLBACK)
-        });
-    match precio {
-        Some((pin, pout)) => Some(input as f64 / 1000.0 * pin + output as f64 / 1000.0 * pout),
-        None => (!base.trim().is_empty()
-            && crate::cloud::provider_of(base) == crate::cloud::Provider::Ollama)
-            .then_some(0.0),
-    }
+        })
+        .or_else(|| {
+            (!base.trim().is_empty()
+                && crate::cloud::provider_of(base) == crate::cloud::Provider::Ollama)
+                .then_some((0.0, 0.0))
+        })
 }
 
 /// El total, como se enseña en la barra de estado.
@@ -167,6 +257,82 @@ mod tests {
         // vez que se añade un modelo es un suelo que alguien acaba borrando.
         let n = los_de_pago().len();
         assert!(n >= 40, "el catalogo solo dio {n} modelos de pago: ya no lo esta leyendo");
+    }
+
+    #[test]
+    fn lo_que_sale_de_la_cache_cuesta_una_fraccion() {
+        use crate::cloud::Uso;
+        // El turno real que se midió con Opus 5: 53 tokens frescos, 2.022 leídos
+        // de la caché y 140 de salida. Cobrando la entrada entera a precio de
+        // entrada —lo que se hacía— ese turno salía por casi el triple de su
+        // parte de entrada.
+        let leyendo = Uso { entrada: 53, cache_lectura: 2_022, cache_escritura: 0, salida: 140 };
+        let entero = Uso { entrada: 2_075, cache_lectura: 0, cache_escritura: 0, salida: 140 };
+        let (con, sin) = (
+            cost_uso("claude-opus-5::high", leyendo).expect("precio"),
+            cost_uso("claude-opus-5::high", entero).expect("precio"),
+        );
+        assert!(con < sin, "{con} !< {sin}");
+        // La diferencia es exactamente el 90 % de lo que costaban esos 2.022
+        // tokens: 0,1× de la tarifa de entrada.
+        let (pin, _) = precio("claude-opus-5").expect("precio");
+        let ahorro = f64::from(2_022u32) / 1000.0 * pin * 0.9;
+        assert!((sin - con - ahorro).abs() < 1e-9, "{} vs {ahorro}", sin - con);
+
+        // Y la ESCRITURA cuesta MÁS que un token normal: 1,25× en Anthropic.
+        let escribiendo = Uso { entrada: 53, cache_lectura: 0, cache_escritura: 2_022, salida: 140 };
+        assert!(
+            cost_uso("claude-opus-5::high", escribiendo).expect("precio") > sin,
+            "escribir en la caché sale igual o más barato que no usarla"
+        );
+    }
+
+    #[test]
+    fn sin_cache_cuesta_lo_mismo_que_siempre() {
+        use crate::cloud::Uso;
+        // La cuenta de dos números es la de cuatro con los dos de la caché a
+        // cero: si esto cambiara, todas las cifras guardadas dejarían de ser
+        // comparables con las nuevas.
+        for m in ["claude-opus-5::high", "gpt-5.6-sol", "gemini-3.5-flash", "qwen3:4b"] {
+            assert_eq!(
+                cost(m, 1_000, 500),
+                cost_uso(m, Uso { entrada: 1_000, salida: 500, ..Uso::default() }),
+                "{m}"
+            );
+        }
+    }
+
+    #[test]
+    fn ningun_modelo_de_pago_cobra_la_cache_a_precio_completo() {
+        // Un modelo nuevo de una casa con descuento se cobraría al 1,0 sin que
+        // nada lo dijera: la factura saldría por encima, y el tope que apaga el
+        // automático saltaría antes de tiempo. NVIDIA es la excepción de verdad:
+        // no publica precio por token —su endpoint se mide en créditos— y no
+        // manda ningún campo de tokens cacheados.
+        let sin_descuento: Vec<&str> = los_de_pago()
+            .into_iter()
+            .filter(|id| crate::cloud::provider_of(id) != crate::cloud::Provider::Nvidia)
+            .filter(|id| multiplicadores(id).0 >= 1.0)
+            .collect();
+        assert!(sin_descuento.is_empty(), "cobran la caché entera: {sin_descuento:?}");
+    }
+
+    #[test]
+    fn cada_casa_con_su_multiplicador_y_no_el_del_vecino() {
+        // xAI son cuatro multiplicadores distintos y DeepSeek dos: con una
+        // constante para todos, el descuento de uno se le aplica a otro.
+        assert_eq!(multiplicadores("grok-4.5").0, 0.15);
+        assert_eq!(multiplicadores("grok-4.3").0, 0.16);
+        assert_eq!(multiplicadores("deepseek-v4-flash").0, 0.02);
+        assert!((multiplicadores("deepseek-v4-pro").0 - 1.0 / 30.0).abs() < 1e-12);
+        // Anthropic cobra la escritura de cinco minutos a 1,25×; OpenAI solo en
+        // GPT-5.6 y posteriores, y Gemini no la cobra.
+        assert_eq!(multiplicadores("claude-haiku-4-5"), (0.1, 1.25));
+        assert_eq!(multiplicadores("gpt-5.6-terra"), (0.1, 1.25));
+        assert_eq!(multiplicadores("gpt-5.5"), (0.1, 1.0));
+        assert_eq!(multiplicadores("gemini-3.5-flash"), (0.1, 1.0));
+        // Y lo que no se sabe se cobra como entrada normal: un techo.
+        assert_eq!(multiplicadores("meta/llama-3.3-70b-instruct"), (1.0, 1.0));
     }
 
     #[test]

@@ -502,7 +502,7 @@ fn nube(ctx: &str, modelo: &str) -> Result<(Vec<Chip>, u32, u32, String), String
     loop {
         match rx.recv_timeout(limite) {
             Ok(ChatEvent::Token(t)) => texto.push_str(&t),
-            Ok(ChatEvent::Usage(i, o)) => (ent, sal) = (i, o),
+            Ok(ChatEvent::Usage(u)) => (ent, sal) = (u.entrada_total(), u.salida),
             // Un corte aquí no se dice: `parse` ya tira la última línea si vino
             // a medias, y lo que se pedía era una lista de atajos — con cinco de
             // seis se sigue pudiendo pintar la pantalla. Avisar de que una
@@ -574,7 +574,10 @@ pub fn pide(ctx: &str, modelo: &str) -> Result<(Vec<Chip>, u32, u32, String), St
         .and_then(|m| m.get("content"))
         .and_then(|c| c.as_str())
         .unwrap_or("");
-    let (ent, sal) = crate::chat::tokens_ollama(&json);
+    // La caché de Ollama no se apunta aquí: estos tres devuelven dos cifras
+    // al shell y lo local no cuesta dinero. Ver `chat::tokens_ollama`.
+    let u = crate::chat::tokens_ollama(&json);
+    let (ent, sal) = (u.entrada_total(), u.salida);
     // SE DEVUELVE TAMBIÉN LO CRUDO, y no es un capricho de depuración: cuando el
     // modelo contesta algo que el parser no reconoce, el shell se queda con cero
     // atajos y no hay forma de saber si el modelo no contestó, contestó otra

@@ -10,7 +10,13 @@
 //!
 //! Un solo `#[test]` con secciones, por el `OnceCell` del pool.
 
+use lucy_core::cloud::Uso;
 use lucy_core::usage::{self, Para};
+
+/// Un uso sin caché, que es como se apuntaba todo antes de separarla.
+fn uso(entrada: u32, salida: u32) -> Uso {
+    Uso { entrada, salida, ..Uso::default() }
+}
 
 fn arranca() {
     static UNA_VEZ: std::sync::Once = std::sync::Once::new();
@@ -47,12 +53,14 @@ fn el_gasto_sobrevive_y_se_puede_desglosar() {
     assert!(r.por_para.is_empty(), "un desglose de la nada tiene que venir vacío");
 
     // ── UNA LLAMADA SE APUNTA CON SU PRECIO ─────────────────────────────────
-    usage::apunta(TARIFADO, 10_000, 500, Para::Chat, "7").expect("apuntar");
+    usage::apunta(TARIFADO, uso(10_000, 500), Para::Chat, "7").expect("apuntar");
     let r = usage::resumen(30).expect("resumen");
     assert_eq!(r.llamadas, 1);
     assert_eq!(r.entrada, 10_000);
     assert_eq!(r.salida, 500);
     let esperado = lucy_core::pricing::cost(TARIFADO, 10_000, 500).expect("tarifa");
+    assert_eq!(r.cache_lectura, 0, "una llamada sin caché no puede traer tokens cacheados");
+    assert_eq!(r.ahorro, 0.0);
     assert!(
         (r.total - esperado).abs() < 1e-9,
         "el coste guardado no es el que dice la tarifa: {} vs {esperado}",
@@ -64,14 +72,14 @@ fn el_gasto_sobrevive_y_se_puede_desglosar() {
     // Un reintento que falló antes de salir, o una respuesta servida de caché,
     // no es gasto. Llenar la tabla de ceros haría que «cuántas llamadas hice»
     // dejara de significar algo.
-    usage::apunta(TARIFADO, 0, 0, Para::Chat, "7").expect("apuntar");
+    usage::apunta(TARIFADO, uso(0, 0), Para::Chat, "7").expect("apuntar");
     assert_eq!(usage::resumen(30).expect("resumen").llamadas, 1, "se apuntó una llamada vacía");
 
     // ── SIN PRECIO TAMBIÉN SE APUNTA ────────────────────────────────────────
     //
     // Un modelo local gasta cero dinero pero sí tokens, y borrar esas filas
     // dejaría el recuento de uso mintiendo. El coste va a cero, que es cierto.
-    usage::apunta("llama3.2:3b", 4_000, 900, Para::Chat, "7").expect("apuntar");
+    usage::apunta("llama3.2:3b", uso(4_000, 900), Para::Chat, "7").expect("apuntar");
     let r = usage::resumen(30).expect("resumen");
     assert_eq!(r.llamadas, 2, "una llamada sin tarifa no se apuntó");
     assert_eq!(r.entrada, 14_000, "sus tokens no se sumaron");
@@ -85,9 +93,9 @@ fn el_gasto_sobrevive_y_se_puede_desglosar() {
     // Saber que se gastaron doce dólares no sugiere nada. Saber que cuatro se
     // fueron en poner títulos sugiere titular con el modelo local — y la V1 no
     // lo podía decir porque escribía `ask_lucy_stream` en todas las filas.
-    usage::apunta(TARIFADO, 2_000, 60, Para::Titulo, "7").expect("apuntar");
-    usage::apunta(TARIFADO, 2_000, 60, Para::Titulo, "8").expect("apuntar");
-    usage::apunta(TARIFADO, 30_000, 1_200, Para::Fork, "7").expect("apuntar");
+    usage::apunta(TARIFADO, uso(2_000, 60), Para::Titulo, "7").expect("apuntar");
+    usage::apunta(TARIFADO, uso(2_000, 60), Para::Titulo, "8").expect("apuntar");
+    usage::apunta(TARIFADO, uso(30_000, 1_200), Para::Fork, "7").expect("apuntar");
 
     let r = usage::resumen(30).expect("resumen");
     let cubos: std::collections::HashMap<&str, (f64, usize)> =
@@ -116,13 +124,54 @@ fn el_gasto_sobrevive_y_se_puede_desglosar() {
     // dinero de la factura.
     let antes = usage::resumen(30).expect("resumen").llamadas;
     for _ in 0..50 {
-        usage::apunta(TARIFADO, 1, 1, Para::Chat, "9").expect("apuntar");
+        usage::apunta(TARIFADO, uso(1, 1), Para::Chat, "9").expect("apuntar");
     }
     assert_eq!(
         usage::resumen(30).expect("resumen").llamadas,
         antes + 50,
         "se perdieron filas por choque de identificador"
     );
+
+    // ── LA CACHÉ, APARTE, Y CON SU AHORRO ───────────────────────────────────
+    //
+    // El prompt de sistema de Lucy viaja en cada turno y se cachea: desde el
+    // segundo turno, la mayor parte de la entrada es una lectura de caché a una
+    // décima parte del precio. Apuntándolo todo como entrada normal, la fila
+    // decía la verdad en tokens y mentía en dinero — y de ese dinero cuelga el
+    // tope que apaga el automático.
+    let antes = usage::resumen(30).expect("resumen");
+    let leyendo = Uso { entrada: 53, cache_lectura: 20_000, cache_escritura: 0, salida: 140 };
+    usage::apunta(TARIFADO, leyendo, Para::Chat, "10").expect("apuntar");
+    let r = usage::resumen(30).expect("resumen");
+
+    // Los tokens de entrada siguen siendo TODOS: lo cacheado es un desglose de
+    // ellos, no un extra. Si se sumaran aparte, el recuento del mes subiría solo
+    // por conectar la caché.
+    assert_eq!(r.entrada, antes.entrada + 20_053, "la entrada dejó de contar lo cacheado");
+    assert_eq!(r.cache_lectura, antes.cache_lectura + 20_000);
+
+    // Y el dinero: esos 20.000 tokens se cobran a 0,1×, así que la fila cuesta
+    // mucho menos que la misma llamada sin caché.
+    let con = r.total - antes.total;
+    let sin = lucy_core::pricing::cost(TARIFADO, 20_053, 140).expect("tarifa");
+    assert!(con < sin / 2.0, "la lectura de caché se cobró casi como entrada: {con} vs {sin}");
+
+    // El ahorro que se enseña es exactamente la diferencia.
+    assert!(
+        (r.ahorro - antes.ahorro - (sin - con)).abs() < 1e-9,
+        "el ahorro no cuadra con lo que se dejó de pagar: {} vs {}",
+        r.ahorro - antes.ahorro,
+        sin - con
+    );
+
+    // Un modelo local también apunta lo que reutilizó, y no cuesta nada.
+    let antes = usage::resumen(30).expect("resumen");
+    let local = Uso { entrada: 1, cache_lectura: 45, cache_escritura: 0, salida: 308 };
+    usage::apunta("qwen3:0.6b", local, Para::Chat, "10").expect("apuntar");
+    let r = usage::resumen(30).expect("resumen");
+    assert_eq!(r.cache_lectura, antes.cache_lectura + 45);
+    assert!((r.total - antes.total).abs() < 1e-9, "un modelo local sumó dinero");
+    assert!((r.ahorro - antes.ahorro).abs() < 1e-9, "lo gratis no ahorra dinero");
 
     // ── HOY ES UN SUBCONJUNTO DEL MES ───────────────────────────────────────
     //
@@ -144,14 +193,14 @@ fn el_gasto_sobrevive_y_se_puede_desglosar() {
     // La extracción del JSON de Ollama se prueba en `chat.rs`, que es donde
     // vive y donde se llega a un `pub(crate)`.
     let antes = usage::resumen(30).expect("resumen").llamadas;
-    usage::apunta("qwen3:0.6b", 0, 0, Para::Reflexion, "").expect("apuntar");
+    usage::apunta("qwen3:0.6b", uso(0, 0), Para::Reflexion, "").expect("apuntar");
     assert_eq!(
         usage::resumen(30).expect("resumen").llamadas,
         antes,
         "una destilación de la que no se sabe el gasto dejó fila"
     );
 
-    usage::apunta("qwen3:0.6b", 412, 37, Para::Reflexion, "").expect("apuntar");
+    usage::apunta("qwen3:0.6b", uso(412, 37), Para::Reflexion, "").expect("apuntar");
     let r = usage::resumen(30).expect("resumen");
     assert_eq!(r.llamadas, antes + 1);
     let refl = r

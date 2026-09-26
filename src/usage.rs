@@ -100,7 +100,25 @@ pub fn ensure_schema() -> Result<(), String> {
              CREATE INDEX IF NOT EXISTS idx_token_usage_created
                  ON token_usage(created_at DESC);",
         )
-        .map_err(|e| format!("usage: esquema: {e}"))
+        .map_err(|e| format!("usage: esquema: {e}"))?;
+        // LAS DOS DE LA CACHÉ VAN POR `ALTER TABLE`, igual que en `memories`: en
+        // una base que ya existe —y ésta existe desde la V1, con casi mil filas—
+        // el `CREATE TABLE IF NOT EXISTS` no añade columnas. El error de columna
+        // repetida se traga a propósito: es lo que hace esto idempotente sin
+        // consultar antes el esquema.
+        //
+        // Y por qué dos columnas y no una: leer de la caché y escribir en ella
+        // cuestan distinto —una fracción del precio de entrada la primera, más
+        // que un token normal la segunda—, así que una sola cifra no permitiría
+        // recalcular nada. Las filas viejas se quedan en cero, que es lo que se
+        // sabía de ellas.
+        for col in [
+            "ALTER TABLE token_usage ADD COLUMN cache_read_tokens INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE token_usage ADD COLUMN cache_write_tokens INTEGER NOT NULL DEFAULT 0",
+        ] {
+            let _ = c.execute(col, []);
+        }
+        Ok(())
     })
 }
 
@@ -116,38 +134,43 @@ pub fn ensure_schema() -> Result<(), String> {
 /// sin inventarse un concepto que el shell nuevo no tiene.
 pub fn apunta(
     modelo: &str,
-    entrada: u32,
-    salida: u32,
+    uso: crate::cloud::Uso,
     para: Para,
     conversacion: &str,
 ) -> Result<(), String> {
     // NI UNA FILA POR NADA. Un turno que no gastó tokens —un reintento que falló
     // antes de salir, una respuesta servida de caché— no es gasto, y llenar la
     // tabla de ceros haría que «cuántas llamadas hice» dejara de significar algo.
-    if entrada == 0 && salida == 0 {
+    if uso.vacio() {
         return Ok(());
     }
     ensure_schema()?;
     // SIN PRECIO TAMBIÉN SE APUNTA. Un modelo que no está en el catálogo
     // —Ollama, uno nuevo— gasta cero dinero pero sí tokens, y borrar esas filas
     // dejaría el recuento de uso mintiendo. El coste va a cero, que es cierto.
-    let coste = crate::pricing::cost(modelo, entrada, salida).unwrap_or(0.0);
+    let coste = crate::pricing::cost_uso(modelo, uso).unwrap_or(0.0);
     let id = identificador();
     crate::with_db(|c| {
         c.execute(
             "INSERT INTO token_usage
                  (id, task_id, timestamp, model, input_tokens, output_tokens,
-                  total_cost, user, request_type)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '', ?8)",
+                  total_cost, user, request_type, cache_read_tokens, cache_write_tokens)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, '', ?8, ?9, ?10)",
             rusqlite::params![
                 id,
                 conversacion,
                 crate::audit::ahora_iso(),
                 modelo,
-                entrada as i64,
-                salida as i64,
+                // `input_tokens` sigue siendo la entrada ENTERA, como siempre:
+                // las dos columnas nuevas son un desglose de ella y no un extra.
+                // Sumarlas al total haría que el recuento de tokens del mes
+                // subiera solo por conectar la caché.
+                i64::from(uso.entrada_total()),
+                i64::from(uso.salida),
                 coste,
                 para.clave(),
+                i64::from(uso.cache_lectura),
+                i64::from(uso.cache_escritura),
             ],
         )
         .map_err(|e| format!("usage: apuntar: {e}"))?;
@@ -178,6 +201,12 @@ pub struct Resumen {
     pub llamadas: usize,
     pub entrada: u64,
     pub salida: u64,
+    /// Los tokens de entrada que salieron de la caché, dentro de `entrada`.
+    pub cache_lectura: u64,
+    /// Lo que esos tokens habrían costado a precio de entrada, menos lo que
+    /// costaron. Es el ahorro, y es lo único de esta pantalla que responde a
+    /// «¿sirve de algo la caché?».
+    pub ahorro: f64,
     /// `(modelo, coste, llamadas)`, el más caro primero.
     pub por_modelo: Vec<(String, f64, usize)>,
     /// `(para qué, coste, llamadas)`, el más caro primero.
@@ -207,7 +236,8 @@ pub fn resumen(dias: i64) -> Result<Resumen, String> {
         let mut r = Resumen::default();
         c.query_row(
             "SELECT COALESCE(SUM(total_cost), 0.0), COUNT(*),
-                    COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0)
+                    COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0),
+                    COALESCE(SUM(cache_read_tokens), 0)
              FROM token_usage WHERE created_at > ?1",
             [&desde],
             |f| {
@@ -215,6 +245,7 @@ pub fn resumen(dias: i64) -> Result<Resumen, String> {
                 r.llamadas = f.get::<_, i64>(1)? as usize;
                 r.entrada = f.get::<_, i64>(2)? as u64;
                 r.salida = f.get::<_, i64>(3)? as u64;
+                r.cache_lectura = f.get::<_, i64>(4)? as u64;
                 Ok(())
             },
         )
@@ -222,6 +253,28 @@ pub fn resumen(dias: i64) -> Result<Resumen, String> {
 
         r.por_modelo = agrupa(c, "model", &desde)?;
         r.por_para = agrupa(c, "request_type", &desde)?;
+        // EL AHORRO SE CALCULA POR MODELO, porque el descuento es de la casa y no
+        // del mes: lo que se leyó de caché con Opus no vale lo mismo que con
+        // Haiku. Se pregunta a la tabla por modelo y se tarifa cada tramo dos
+        // veces —a precio de entrada y a precio de caché— con la diferencia.
+        let mut st = c
+            .prepare(
+                "SELECT model, COALESCE(SUM(cache_read_tokens), 0)
+                 FROM token_usage WHERE created_at > ?1 GROUP BY model",
+            )
+            .map_err(|e| format!("usage: ahorro: {e}"))?;
+        let tramos: Vec<(String, u32)> = st
+            .query_map([&desde], |f| {
+                Ok((f.get::<_, String>(0)?, f.get::<_, i64>(1)?.clamp(0, i64::from(u32::MAX)) as u32))
+            })
+            .map_err(|e| format!("usage: ahorro: {e}"))?
+            .filter_map(|x| x.ok())
+            .collect();
+        r.ahorro = tramos.iter().filter(|(_, t)| *t > 0).filter_map(|(m, t)| {
+            let sin = crate::pricing::cost_uso(m, crate::cloud::Uso { entrada: *t, ..Default::default() })?;
+            let con = crate::pricing::cost_uso(m, crate::cloud::Uso { cache_lectura: *t, ..Default::default() })?;
+            Some(sin - con)
+        }).sum();
         Ok(r)
     })
 }
