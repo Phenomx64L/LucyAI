@@ -201,41 +201,125 @@ pub fn render_core_block(rows: &[CoreMemoryEntry]) -> String {
     out
 }
 
-/// Lee `memory_core` y devuelve el bloque renderizado. Cadena vacía si no hay
-/// filas o si la DB no está disponible — este bloque no debe poder tumbar un
-/// turno.
-pub fn render_core() -> String {
-    let rows_res: Result<Vec<CoreMemoryEntry>, String> = crate::with_db(|conn| {
-        // Sin `WHERE pinned = 1`: el decay se ocupa también de las no fijadas.
-        // Las fijadas puntúan 1.0 siempre, así que no les afecta.
-        let mut stmt = match conn.prepare(
-            "SELECT id, section, key, value, pinned, created_at, updated_at
-             FROM memory_core ORDER BY section, key",
-        ) {
-            Ok(s) => s,
-            Err(_) => return Ok(Vec::new()),
-        };
-        let rows: Vec<CoreMemoryEntry> = stmt
-            .query_map([], |r| {
-                let section: String = r.get(1)?;
-                let pinned: bool = r.get::<_, i64>(4)? != 0;
-                let updated_at: i64 = r.get(6)?;
-                Ok(CoreMemoryEntry {
-                    id: r.get(0)?,
-                    section: section.clone(),
-                    key: r.get(2)?,
-                    value: r.get(3)?,
-                    pinned,
-                    created_at: r.get(5)?,
-                    updated_at,
-                    decay_score: Some(compute_decay_score(updated_at, &section, pinned)),
-                })
+/// Las filas del núcleo, con su decaimiento ya calculado, en orden estable.
+///
+/// ES LA MISMA CONSULTA QUE USA EL PROMPT, y por eso vive aquí y no en la
+/// pantalla que las edita: dos consultas separadas son dos ideas de qué hay en el
+/// núcleo, y lo que ve el operador tiene que ser lo que ve el modelo.
+pub fn nucleo() -> Result<Vec<CoreMemoryEntry>, String> {
+    crate::with_db(lee_nucleo)
+}
+
+/// Escribe un hecho del núcleo. Si ya hay uno con esa sección y esa clave, lo
+/// SUSTITUYE y le pone la fecha de hoy.
+///
+/// ── EL DUEÑO ES EL OPERADOR ─────────────────────────────────────────────────
+///
+/// Esta tabla es lo único que Lucy afirma sin haberlo comprobado en el turno, así
+/// que quien la escribe no puede ser el modelo: una frase inventada aquí se
+/// repite en cada petición durante meses y nadie vuelve a preguntarse de dónde
+/// salió. El modelo PROPONE por donde ya proponía —una memoria recordada, con su
+/// confianza y su caducidad— y el operador la sube al núcleo si merece estar en
+/// todos los turnos.
+///
+/// Se sustituye en vez de acumular porque un hecho del núcleo es el valor ACTUAL
+/// de algo —el dominio, el servidor de ficheros, cómo quiere que se le hable—, y
+/// dos valores para la misma clave dejarían al modelo eligiendo uno.
+pub fn pon(seccion: &str, clave: &str, valor: &str, fijado: bool) -> Result<(), String> {
+    let (seccion, clave, valor) = (seccion.trim(), clave.trim(), valor.trim());
+    if seccion.is_empty() || clave.is_empty() || valor.is_empty() {
+        return Err("un hecho del núcleo necesita sección, clave y valor".into());
+    }
+    crate::with_db(|c| {
+        // Por (sección, clave) y no por id: el id lo pone quien escribe, y dos
+        // altas de la misma clave con ids distintos son justo la deriva que esta
+        // tabla no puede permitirse.
+        let filas = c
+            .execute(
+                "UPDATE memory_core
+                 SET value = ?3, pinned = ?4, updated_at = strftime('%s','now')
+                 WHERE section = ?1 AND key = ?2",
+                rusqlite::params![seccion, clave, valor, i64::from(fijado)],
+            )
+            .map_err(|e| format!("memory: actualizar: {e}"))?;
+        if filas == 0 {
+            c.execute(
+                "INSERT INTO memory_core (id, section, key, value, pinned)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                rusqlite::params![
+                    format!("{seccion}:{clave}"),
+                    seccion,
+                    clave,
+                    valor,
+                    i64::from(fijado)
+                ],
+            )
+            .map_err(|e| format!("memory: insertar: {e}"))?;
+        }
+        Ok(())
+    })
+}
+
+/// Borra un hecho del núcleo. Borrar de verdad y no marcar: lo que el operador
+/// quita del núcleo es lo que ya no quiere que Lucy afirme.
+pub fn quita(id: &str) -> Result<(), String> {
+    crate::with_db(|c| {
+        c.execute("DELETE FROM memory_core WHERE id = ?1", [id])
+            .map_err(|e| format!("memory: borrar: {e}"))?;
+        Ok(())
+    })
+}
+
+/// Fija o suelta un hecho. Fijado = no decae nunca; suelto = decae por la vida
+/// media de su sección y deja de inyectarse cuando envejece.
+pub fn fija(id: &str, fijado: bool) -> Result<(), String> {
+    crate::with_db(|c| {
+        c.execute(
+            "UPDATE memory_core SET pinned = ?2, updated_at = strftime('%s','now') WHERE id = ?1",
+            rusqlite::params![id, i64::from(fijado)],
+        )
+        .map_err(|e| format!("memory: fijar: {e}"))?;
+        Ok(())
+    })
+}
+
+/// La consulta, compartida por `nucleo` y por `render_core`.
+///
+/// Sin `WHERE pinned = 1`: el decaimiento se ocupa también de las no fijadas, y
+/// las fijadas puntúan 1.0 siempre, así que no les afecta.
+fn lee_nucleo(conn: &rusqlite::Connection) -> Result<Vec<CoreMemoryEntry>, String> {
+    let mut stmt = match conn.prepare(
+        "SELECT id, section, key, value, pinned, created_at, updated_at
+         FROM memory_core ORDER BY section, key",
+    ) {
+        Ok(s) => s,
+        Err(_) => return Ok(Vec::new()),
+    };
+    let rows: Vec<CoreMemoryEntry> = stmt
+        .query_map([], |r| {
+            let section: String = r.get(1)?;
+            let pinned: bool = r.get::<_, i64>(4)? != 0;
+            let updated_at: i64 = r.get(6)?;
+            Ok(CoreMemoryEntry {
+                id: r.get(0)?,
+                section: section.clone(),
+                key: r.get(2)?,
+                value: r.get(3)?,
+                pinned,
+                created_at: r.get(5)?,
+                updated_at,
+                decay_score: Some(compute_decay_score(updated_at, &section, pinned)),
             })
-            .map(|iter| iter.filter_map(|r| r.ok()).collect())
-            .unwrap_or_default();
-        Ok(rows)
-    });
-    render_core_block(&rows_res.unwrap_or_default())
+        })
+        .map(|iter| iter.filter_map(|r| r.ok()).collect())
+        .unwrap_or_default();
+    Ok(rows)
+}
+
+/// El bloque del núcleo listo para inyectar. Cadena vacía si no hay filas o si la
+/// DB no está disponible — este bloque no debe poder tumbar un turno.
+pub fn render_core() -> String {
+    render_core_block(&nucleo().unwrap_or_default())
 }
 
 #[cfg(test)]

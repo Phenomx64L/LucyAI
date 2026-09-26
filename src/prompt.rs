@@ -169,6 +169,13 @@ pub struct Ctx<'a> {
     /// haría que el modelo leyera «en producción avisa antes» con el mismo peso
     /// que «el servidor de impresión es SRV-04».
     pub principles: &'a str,
+    /// El bloque del NÚCLEO de memoria, ya renderizado por `memory::render_core`.
+    /// Vacío = el operador no ha puesto nada, y entonces la sección no sale.
+    ///
+    /// Viene hecho y no se construye aquí por lo mismo que las memorias: este
+    /// módulo no toca la base de datos, y así el prompt se puede probar entero
+    /// sin una.
+    pub nucleo: &'a str,
     /// Los patrones que Lucy sacó de su propio historial, ya formateados.
     /// Vacío = ninguno, que es lo normal en una instalación nueva.
     ///
@@ -215,6 +222,7 @@ impl Default for Ctx<'_> {
             skills: "",
             preset: "",
             memories: "",
+            nucleo: "",
             principles: "",
             insights: "",
             tono: Tono::Equilibrado,
@@ -853,6 +861,42 @@ impl Section for HostRouting {
     }
 }
 
+/// Lo que el operador ha puesto en el núcleo: los hechos que Lucy afirma en
+/// todos los turnos.
+///
+/// ── EL ÓRGANO QUE ESTABA SIN CONECTAR ───────────────────────────────────────
+///
+/// `memory::render_core` existía entero —con su decaimiento por sección, su tope
+/// de 6.000 caracteres, su nota de lo que se filtró por viejo y su orden
+/// determinista para no romper la caché— y no lo llamaba nadie. Lucy llegaba a
+/// cada turno sin saber el dominio, ni qué servidor es el que importa, ni cómo
+/// quiere el operador que se le hable, y lo volvía a preguntar.
+///
+/// ESTABLE A PROPÓSITO, y va antes de la marca de caché: el núcleo cambia cuando
+/// el operador lo edita, no turno a turno. El día que lo edita, la caché se
+/// invalida una vez y se vuelve a llenar, que es exactamente lo que tiene que
+/// pasar cuando cambia un hecho que Lucy va a afirmar.
+///
+/// El bloque llega con sus propios delimitadores y en inglés, como lo escribió la
+/// V1. Se inyecta tal cual en vez de volver a escribirlo en español: dos
+/// renderizadores del mismo dato es cómo la V1 y esto acabarían diciendo cosas
+/// distintas del mismo núcleo.
+struct Nucleo;
+impl Section for Nucleo {
+    fn name(&self) -> &'static str {
+        "Nucleo"
+    }
+    fn relevant(&self, c: &Ctx) -> bool {
+        !c.nucleo.trim().is_empty()
+    }
+    fn priority(&self) -> u32 {
+        18
+    }
+    fn render(&self, c: &Ctx) -> String {
+        c.nucleo.trim().to_string()
+    }
+}
+
 struct Memories;
 impl Section for Memories {
     fn name(&self) -> &'static str {
@@ -1008,6 +1052,7 @@ fn secciones() -> Vec<Box<dyn Section>> {
         Box::new(Skills),
         Box::new(Presupuesto),
         Box::new(HostRouting),
+        Box::new(Nucleo),
         Box::new(Memories),
         Box::new(Machine),
         Box::new(Services),
@@ -1659,6 +1704,53 @@ mod tests {
         // parta por ella: no habría segunda mitad.
         let p = build(&Ctx::default());
         assert!(!p.contains(CACHE_BOUNDARY));
+    }
+
+    #[test]
+    fn el_nucleo_entra_en_cada_turno_y_antes_de_la_marca_de_cache() {
+        let _s = serie();
+        // El órgano que estaba sin conectar: `memory::render_core` existía entero
+        // y no lo llamaba nadie, así que Lucy llegaba a cada turno sin saber el
+        // dominio ni cómo quiere el operador que se le hable.
+        let bloque = lucy_core_bloque();
+        // Con el equipo puesto, que es inestable: sin ninguna sección inestable no
+        // hay marca de caché que buscar.
+        let m = snap();
+        let p = build(&Ctx { nucleo: &bloque, machine: Some(&m), ..Default::default() });
+        assert!(p.contains("dominio = CONTOSO"), "el núcleo no viaja: {p}");
+
+        // ESTABLE: va ANTES de la marca, porque el núcleo cambia cuando el
+        // operador lo edita y no turno a turno. Detrás de la marca no lo cubriría
+        // la caché y se pagaría entero en cada petición.
+        let corte = p.find(CACHE_BOUNDARY).expect("falta la marca");
+        assert!(p.find("dominio = CONTOSO").unwrap() < corte, "el núcleo cayó fuera de la caché");
+
+        // Sin nada puesto, la sección no sale: un encabezado vacío enseña a
+        // saltárselo, y el día que traiga algo tampoco se mira.
+        let vacio = build(&Ctx::default());
+        assert!(!vacio.contains("CORE MEMORY"), "sale el encabezado del núcleo sin hechos");
+
+        // Y se puede apagar en caliente, como las demás, para aislar.
+        disable("Nucleo");
+        let apagado = build(&Ctx { nucleo: &bloque, ..Default::default() });
+        assert!(!apagado.contains("dominio = CONTOSO"));
+        enable("Nucleo");
+        assert!(build(&Ctx { nucleo: &bloque, ..Default::default() }).contains("dominio = CONTOSO"));
+    }
+
+    /// Un bloque de núcleo como el que devuelve `memory::render_core`, hecho con
+    /// su propio renderizador para que la forma sea la de verdad.
+    fn lucy_core_bloque() -> String {
+        crate::memory::render_core_block(&[crate::memory::CoreMemoryEntry {
+            id: "environment:dominio".into(),
+            section: "environment".into(),
+            key: "dominio".into(),
+            value: "CONTOSO".into(),
+            pinned: true,
+            created_at: 0,
+            updated_at: 0,
+            decay_score: Some(1.0),
+        }])
     }
 
     #[test]
