@@ -132,18 +132,24 @@ impl App {
                     // izquierda dice que el comando terminó; esta línea dice si el
                     // sistema se movió, y con qué se miró — que es lo que permite
                     // no creérselo.
+                    //
+                    // ETIQUETA SUELTA Y NO UNA FILA DE ALTURA FIJA, que es lo
+                    // que llevaba: `row` monta un `left_to_right`, donde una
+                    // etiqueta NO reflowa. Medido en el carril más estrecho que
+                    // permite la aplicación —252 px—: 291 px con un comando de 24
+                    // caracteres y 1.044 con uno de 200, o sea que se salía
+                    // siempre. Así reflowa igual que la línea del comando de
+                    // arriba, y cabe: 246 px.
                     if let Some(frase) = frase_efecto(&s.efecto, &s.comprobacion) {
                         ui.add_space(3.0);
-                        row(ui, 15.0, |ui| {
-                            ui.spacing_mut().item_spacing.x = 5.0;
-                            let c = match &s.efecto {
-                                lucy_core::verify::Efecto::Verificado => theme::acc(),
-                                _ => theme::amber(),
-                            };
-                            ui.label(
-                                egui::RichText::new(&frase).size(theme::FS_MICRO).color(c),
-                            );
-                        });
+                        ui.label(
+                            egui::RichText::new(&frase)
+                                .size(theme::FS_MICRO)
+                                .color(match &s.efecto {
+                                    lucy_core::verify::Efecto::Verificado => theme::acc(),
+                                    _ => theme::amber(),
+                                }),
+                        );
                     }
                     // Por qué ESTE paso no lo va a dar Lucy sola.
                     //

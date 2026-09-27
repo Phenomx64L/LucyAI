@@ -6042,6 +6042,12 @@ pub(crate) struct Salida {
 /// dudar de las dos.
 pub(crate) fn frase_efecto(e: &lucy_core::verify::Efecto, cmd: &str) -> Option<String> {
     use lucy_core::verify::Efecto;
+    // EL COMANDO, ACOTADO. Lo escribe el modelo y puede ser una línea entera de
+    // PowerShell: medido en el carril más estrecho que permite la aplicación
+    // —252 px—, la frase con el comando entero ocupa seis líneas de reflujo
+    // debajo del paso, y con este corte dos. El comando completo no se pierde: va
+    // en el carril de Ejecución, que es donde se audita.
+    let cmd = &recorta_visual(cmd, 48);
     Some(match e {
         Efecto::SinComprobar => return None,
         Efecto::Verificado => {
@@ -14403,6 +14409,42 @@ mod layout {
          -OutFile 'C:\\Users\\eleue\\Documents\\SysinternalsSuite.zip' -UseBasicParsing; \
          Expand-Archive -Path 'C:\\Users\\eleue\\Documents\\SysinternalsSuite.zip' \
          -DestinationPath 'C:\\Users\\eleue\\Documents\\Sysinternals' -Force";
+
+    #[test]
+    fn la_frase_del_efecto_cabe_en_el_carril_por_largo_que_sea_el_comando() {
+        // LA FRASE DEL EFECTO LLEVA DENTRO EL COMANDO DE LA COMPROBACION, que lo
+        // escribe el modelo y puede ser una linea entera de PowerShell. La
+        // primera version la pintaba en un `row` de altura fija —como el aviso de
+        // needs_human, que lleva un motivo corto y acotado— y eso es un
+        // `left_to_right`, donde una etiqueta NO reflowa: medido, 291 px en un
+        // carril de 252 con un comando de 24 caracteres y 1.044 px con uno de 200.
+        // Se salia SIEMPRE, incluso en el caso corto.
+        let w = WS_MIN - 28.0;
+        let frase = crate::frase_efecto(&lucy_core::verify::Efecto::SinCambio, COMANDO_LARGO)
+            .expect("«sin cambio» tiene frase");
+        let r = measure(w, |ui| {
+            ui.set_max_width(w);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                ui.label(egui::RichText::new("=").size(12.0));
+                ui.vertical(|ui| {
+                    ui.label(egui::RichText::new(&frase).size(theme::FS_MICRO));
+                });
+            });
+        });
+        assert!(
+            r.width() <= w + 1.0,
+            "la frase del efecto mide {:.0} px en un carril de {w:.0}: se sale por el borde",
+            r.width()
+        );
+        // Y EL COMANDO VA ACOTADO, que es la otra mitad: reflujo sin corte cabe
+        // —228 px— pero convierte el paso en un parrafo de seis lineas.
+        assert!(
+            frase.chars().count() < 100,
+            "la frase crece con el comando: {} caracteres",
+            frase.chars().count()
+        );
+    }
 
     #[test]
     fn el_texto_de_los_carriles_no_se_sale_del_carril() {
