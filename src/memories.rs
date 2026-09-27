@@ -642,6 +642,76 @@ pub fn ahora() -> i64 {
 /// mismo dato equivocado seis veces.
 pub const TECHO_CONFIRMACION: f64 = 0.95;
 
+/// Cuántas memorias enseñadas se recuerdan para saber si una «segunda deducción»
+/// es en realidad un eco.
+///
+/// Treinta y dos. El recuerdo mete cinco por turno, así que cubre los seis o
+/// siete últimos: el turno en el que se enseñó y los siguientes, que es donde el
+/// modelo puede repetir lo que acaba de leer. Más atrás la conversación ya es
+/// otra y volver a deducir lo mismo vuelve a ser una observación.
+///
+/// POR CUENTA Y NO POR RELOJ, y no es lo mismo: con un plazo, dos pestañas que se
+/// turnan dejarían pasar ecos por el medio —la segunda recarga no borra el reloj
+/// de la primera pero sí su turno—, y además un plazo no se puede probar sin
+/// hacer viajar el tiempo o abrir una puerta al reloj que solo usarían las
+/// pruebas.
+pub const ECOS_RECORDADOS: usize = 32;
+
+/// Lo máximo que vive una memoria que NADIE ha vuelto a deducir, en días, por
+/// mucho que se la recuerde.
+///
+/// El uso renueva el plazo —lo que se usa no se tira— pero no indefinidamente:
+/// una memoria equivocada que casa con lo que el operador pregunta todos los días
+/// se renovaba sola para siempre. Medio año es el punto en el que «esto lo dedujo
+/// Lucy una noche y nunca más» deja de ser una memoria y pasa a ser un rumor.
+pub const TECHO_SIN_CONFIRMAR_DIAS: i64 = 180;
+
+/// Lo que se le ha ENSEÑADO al modelo hace poco: id y cuándo.
+///
+/// ── LA PUERTA POR LA QUE UNA MEMORIA SE VOLVÍA INMORTAL ─────────────────────
+///
+/// `confirma` mueve la confianza cuando Lucy vuelve a deducir un hecho por su
+/// cuenta, y eso vale porque es una segunda observación del mundo. Pero si el
+/// hecho estaba EN EL PROMPT de ese mismo turno —lo puso `recall`—, lo que ha
+/// hecho el modelo es repetir lo que se le acababa de decir. Eso se guardaba como
+/// duplicado, confirmaba la memoria, y a las cuatro vueltas cruzaba el umbral y
+/// se quedaba SIN FECHA DE CADUCIDAD para siempre.
+///
+/// O sea que preguntar cuatro veces por algo convertía cualquier cosa que Lucy
+/// dedujera una noche en un hecho permanente. Recordar no es creer.
+static ENSENADAS: std::sync::Mutex<Option<std::collections::VecDeque<i64>>> =
+    std::sync::Mutex::new(None);
+
+/// Anota que estas memorias acaban de viajar en un prompt.
+fn ensenadas(ids: &[i64]) {
+    if ids.is_empty() {
+        return;
+    }
+    let mut g = ENSENADAS.lock().unwrap_or_else(|e| e.into_inner());
+    let cola = g.get_or_insert_with(std::collections::VecDeque::new);
+    for id in ids {
+        // La que se repite no ocupa dos sitios: se mueve al final. Sin esto, una
+        // memoria que entra en todos los turnos echaría de la cola a las demás.
+        if let Some(i) = cola.iter().position(|x| x == id) {
+            cola.remove(i);
+        }
+        cola.push_back(*id);
+    }
+    while cola.len() > ECOS_RECORDADOS {
+        cola.pop_front();
+    }
+}
+
+/// Si lo que llega como «Lucy volvió a deducir esto» es el eco de lo que se le
+/// acabó de enseñar.
+pub fn es_eco(id: i64) -> bool {
+    ENSENADAS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .is_some_and(|cola| cola.contains(&id))
+}
+
 /// Cuánto del hueco que falta cierra cada confirmación.
 ///
 /// RENDIMIENTOS DECRECIENTES, y por eso es una fracción del hueco y no una suma
@@ -683,6 +753,19 @@ pub fn confirma(id: i64) -> Option<(f64, f64)> {
 /// `with_db`, y pedir una segunda conexión al pool teniendo una prestada es cómo
 /// se llega a un interbloqueo el día que alguien baje el tamaño del pool.
 fn confirma_en(c: &rusqlite::Connection, id: i64) -> Option<(f64, f64)> {
+    // ── EL ECO NO CONFIRMA ──────────────────────────────────────────────────
+    //
+    // Si esta memoria viajó en un prompt hace un momento, que Lucy la «vuelva a
+    // deducir» no es una segunda observación: es la primera, repetida. Se cuenta
+    // el acceso —pasó por aquí— y se le renueva el plazo como a cualquier uso,
+    // pero la confianza no se mueve y la fecha de caducidad no se quita. Ver
+    // `ENSENADAS`.
+    if es_eco(id) {
+        // Sobre la conexión que YA se tiene: pedir otra al pool teniendo una
+        // prestada es el interbloqueo contra el que avisa esta misma función.
+        uso_en(c, &[id]);
+        return None;
+    }
     let antes: f64 = c
         .query_row("SELECT confidence FROM agent_memories WHERE id = ?1", [id], |r| r.get(0))
         .ok()?;
@@ -1273,6 +1356,24 @@ pub fn usadas(ids: &[i64]) {
     if ids.is_empty() {
         return;
     }
+    // Y SE ANOTA QUE SE LE ENSEÑARON: lo que Lucy «vuelva a deducir» de aquí a un
+    // rato es el eco de esto y no una confirmación. Va aquí y no en quien llama
+    // porque entrar en el prompt y haber sido enseñada son la misma cosa dicha
+    // dos veces, y separarlas es cómo el día que alguien inyecte memorias por
+    // otro camino se le olvida la mitad. Ver `ENSENADAS`.
+    ensenadas(ids);
+    let _ = crate::with_db(|c| {
+        uso_en(c, ids);
+        Ok(())
+    });
+}
+
+/// El acceso y el plazo de las memorias que acaban de viajar, sobre una conexión
+/// que ya se tiene.
+fn uso_en(c: &rusqlite::Connection, ids: &[i64]) {
+    if ids.is_empty() {
+        return;
+    }
     let lista = ids
         .iter()
         .map(|i| i.to_string())
@@ -1281,20 +1382,32 @@ pub fn usadas(ids: &[i64]) {
     // Un solo viaje para las ≤8. Los ids salen de `parse::<i64>`, no del texto
     // de nadie, así que interpolarlos no abre una inyección — y con `IN (?)` no
     // se puede pasar una lista de tamaño variable.
-    let _ = crate::with_db(|c| {
+    let _ = (|| {
         c.execute(
+            // EL PLAZO SE RENUEVA, PERO NO PARA SIEMPRE. Sin el techo, una
+            // memoria que casa con lo que el operador pregunta todos los días se
+            // renovaba sola indefinidamente sin que nadie la hubiese vuelto a
+            // deducir: el uso la hacía eterna. `min` con la fecha de nacimiento
+            // más el techo la deja morir medio año después de escribirse, y una
+            // que ya lo haya pasado se muere en este mismo `UPDATE`.
             &format!(
                 "UPDATE agent_memories
                  SET access_count = access_count + 1,
                      last_accessed_at = strftime('%s','now'),
-                     expires_at = CASE WHEN expires_at = 0 THEN 0 ELSE ?1 END
+                     expires_at = CASE
+                         WHEN expires_at = 0 THEN 0
+                         ELSE min(?1, created_at + ?2)
+                     END
                  WHERE id IN ({lista})"
             ),
-            rusqlite::params![ahora() + VIDA_AUTO_DIAS * 86_400],
+            rusqlite::params![
+                ahora() + VIDA_AUTO_DIAS * 86_400,
+                TECHO_SIN_CONFIRMAR_DIAS * 86_400
+            ],
         )
         .map_err(|e| format!("memories: uso: {e}"))?;
-        Ok(())
-    });
+        Ok::<(), String>(())
+    })();
 }
 
 /// Una memoria en una línea. Los saltos romperían la lista del prompt.

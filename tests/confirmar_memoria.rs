@@ -424,6 +424,120 @@ fn usar_no_le_pone_plazo_a_lo_que_no_caducaba() {
 }
 
 #[test]
+fn una_memoria_que_se_acaba_de_ensenar_no_se_confirma_a_si_misma() {
+    let _t = turno();
+    con_base();
+
+    // LA PUERTA POR LA QUE UNA MEMORIA SE VOLVÍA INMORTAL. `confirma` vale porque
+    // es una SEGUNDA observación: Lucy llegó otra vez por su cuenta al mismo
+    // sitio. Pero si el hecho viajaba en el prompt de ese turno —lo puso
+    // `recall`—, lo que el modelo ha hecho es repetir lo que se le acababa de
+    // decir. Contándolo como confirmación, cuatro preguntas sobre lo mismo
+    // cruzaban el umbral y le quitaban la fecha de caducidad para siempre.
+    let id = siembra("el firewall de DC-01 bloquea el 445");
+    let (n0, c0) = lee(id);
+
+    // Se le enseña, que es lo que hace `recall` al final.
+    lucy_core::memories::usadas(&[id]);
+    assert!(lucy_core::memories::es_eco(id), "no quedó anotada como enseñada");
+
+    // Y ahora «vuelve a deducirla».
+    assert!(lucy_core::memories::confirma(id).is_none(), "el eco se contó como confirmación");
+    let (n1, c1) = lee(id);
+    assert_eq!(c1, c0, "la confianza se movió con un eco: {c0} → {c1}");
+    assert!(n1 > n0, "el acceso sí se cuenta: pasó por aquí");
+}
+
+#[test]
+fn cuando_ya_no_es_de_las_ultimas_ensenadas_vuelve_a_poder_confirmarse() {
+    let _t = turno();
+    con_base();
+
+    // El eco no puede desactivar la confirmación para siempre: unos turnos más
+    // allá la conversación ya es otra, y volver a deducir lo mismo es otra vez una
+    // observación. Se le enseñan otras hasta que sale de la cola.
+    let id = siembra("el disco D: de SRV-02 se llena cada lunes");
+    let (_, c0) = lee(id);
+    lucy_core::memories::usadas(&[id]);
+    assert!(lucy_core::memories::es_eco(id));
+
+    let otras: Vec<i64> = (0..lucy_core::memories::ECOS_RECORDADOS)
+        .map(|i| siembra(&format!("otra memoria cualquiera {i}")))
+        .collect();
+    lucy_core::memories::usadas(&otras);
+    assert!(!lucy_core::memories::es_eco(id), "nunca sale de la cola de enseñadas");
+
+    let (antes, despues) = lucy_core::memories::confirma(id).expect("confirmar");
+    assert_eq!(antes, c0);
+    assert!(despues > antes, "fuera de la cola, la confirmación no movió nada");
+}
+
+#[test]
+fn una_memoria_que_entra_en_todos_los_turnos_no_echa_a_las_demas() {
+    let _t = turno();
+    con_base();
+
+    // La cola de enseñadas guarda las últimas treinta y dos. Si la que se repite
+    // ocupara un sitio nuevo cada vez, una memoria fijada —que entra en TODOS los
+    // turnos— vaciaría la cola de las demás en siete turnos, y entonces sus ecos
+    // volverían a contar como confirmaciones.
+    let vieja = siembra("la impresora de contabilidad es la HP del pasillo");
+    let insistente = siembra("el operador se llama Iván");
+    lucy_core::memories::usadas(&[vieja]);
+    for _ in 0..lucy_core::memories::ECOS_RECORDADOS {
+        lucy_core::memories::usadas(&[insistente]);
+    }
+    assert!(
+        lucy_core::memories::es_eco(vieja),
+        "una memoria que entra en todos los turnos echó a las demás de la cola"
+    );
+}
+
+#[test]
+fn usar_una_memoria_no_la_hace_eterna() {
+    let _t = turno();
+    con_base();
+
+    // La otra puerta: el plazo se renovaba en CADA recuerdo, sin tope. Una memoria
+    // equivocada que casa con lo que el operador pregunta todos los días se
+    // renovaba sola para siempre sin que nadie la hubiese vuelto a deducir.
+    let g = lucy_core::memories::save(
+        &lucy_core::memories::New::nueva(
+            "cuántos discos tiene el controlador",
+            "Se ejecutó:\n- Get-Disk\n\nDC-01 tiene dos discos, 240 GB y 2 TB.",
+        )
+        .con_tags(&["auto"]),
+    )
+    .expect("guardar");
+
+    // Se la envejece: nació hace doscientos días y nadie la volvió a deducir, pero
+    // se ha ido recordando, así que su plazo llegó hasta mañana.
+    let nacio = lucy_core::memories::ahora() - 200 * 86_400;
+    lucy_core::with_db(|c| {
+        c.execute(
+            "UPDATE agent_memories SET created_at = ?1, expires_at = ?2 WHERE id = ?3",
+            rusqlite::params![nacio, lucy_core::memories::ahora() + 86_400, g.id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    })
+    .expect("envejecer");
+
+    lucy_core::memories::usadas(&[g.id]);
+
+    let techo = nacio + lucy_core::memories::TECHO_SIN_CONFIRMAR_DIAS * 86_400;
+    assert!(
+        caducidad(g.id) <= techo,
+        "el uso le corrió el plazo por encima del techo: {} > {techo}",
+        caducidad(g.id)
+    );
+    assert!(
+        !lucy_core::memories::viva(g.id),
+        "medio año sin que nadie la vuelva a deducir y sigue viva por haberla mirado"
+    );
+}
+
+#[test]
 fn no_recuperar_nada_no_toca_la_base() {
     let _t = turno();
     con_base();
