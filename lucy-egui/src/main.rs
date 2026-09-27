@@ -6033,6 +6033,25 @@ pub(crate) struct Salida {
     pub(crate) mirada: Option<(String, String)>,
 }
 
+/// La línea del porqué de un paso, acotada y con su rótulo. `None` si el modelo
+/// no escribió ninguna.
+///
+/// APARTE Y NO ARMADA EN EL SITIO DONDE SE PINTA, y esto lo decidió una mutación
+/// que sobrevivió: la prueba de maquetación se armaba la frase ella misma —con el
+/// recorte puesto— así que medía su propia copia, y quitar el recorte de
+/// producción no la tiraba. Con la frase aquí, la prueba pinta la de verdad.
+pub(crate) fn frase_porque(porque: &str) -> Option<String> {
+    let p = porque.trim();
+    if p.is_empty() {
+        return None;
+    }
+    // ACOTADO A 120, con el texto entero en el globo de ayuda. Es prosa del
+    // modelo y una línea suya de 400 caracteres convierte el paso en un párrafo
+    // de seis líneas en un carril de 252 px: el operador deja de ver el comando
+    // que va a aprobar, que es lo que esta línea viene a servir.
+    Some(i18n::trf("Por qué: {porque}", &[("porque", &recorta_visual(p, 120))]))
+}
+
 /// Cómo se le dice al operador el efecto de un paso, con el comando que lo
 /// midió dentro. `None` cuando no hay nada que decir, que es el caso normal.
 ///
@@ -10549,6 +10568,11 @@ impl App {
         // que devuelve es el del recorrido de `extract_tags`, o sea el de este
         // mismo bucle: ver `tags::comprobaciones`.
         let comprobaciones = tags::comprobaciones(reply);
+        // Y el porqué de cada uno, que mira al otro lado: el `<WHY>` va DELANTE de
+        // su `<EXECUTE>` porque es como se escribe —se dice qué se va a hacer y
+        // luego se hace—. Mismo índice, misma regla, un solo cuerpo: ver
+        // `tags::pegadas`.
+        let porques = tags::porques(reply);
         // Cuál de los `<EXECUTE…>` va tocando. Se cuenta aparte y no con el
         // índice del bucle porque entre medias hay etiquetas de todo tipo, y los
         // pasos bloqueados GASTAN índice: `comprobaciones` los cuenta también, y
@@ -10823,6 +10847,17 @@ impl App {
                         .find(|(i, _)| *i == n_exec)
                         .map(|(_, c)| c.clone())
                         .unwrap_or_default();
+                    // Por qué Lucy propone este paso. Va a los TRES pasos que
+                    // pueden nacer aquí y no solo al pendiente: en el bloqueado
+                    // por el guardrail, donde el operador lee «Bloqueado — firma
+                    // de ataque», la razón es lo único que dice qué pretendía
+                    // Lucy, y es lo que distingue una intención torpe de una que
+                    // hay que mirar de cerca.
+                    let porque = porques
+                        .iter()
+                        .find(|(i, _)| *i == n_exec)
+                        .map(|(_, c)| c.clone())
+                        .unwrap_or_default();
                     n_exec += 1;
                     // El paso guarda el script que se va a correr DE VERDAD, no
                     // el contenido crudo de la etiqueta. Antes eran lo mismo y
@@ -10857,6 +10892,7 @@ impl App {
                                         status: StepStatus::Error,
                                         detail: script,
                                         host,
+                                        porque,
                                         ..Default::default()
                                     })
                                 }
@@ -10911,6 +10947,7 @@ impl App {
                                         // viaja, porque aquí todavía no ha
                                         // pasado nada que comprobar.
                                         comprobacion,
+                                        porque,
                                         ..Default::default()
                                     })
                                 }
@@ -10924,6 +10961,7 @@ impl App {
                             status: StepStatus::Error,
                             detail: t.content,
                             host,
+                            porque,
                             ..Default::default()
                         }),
                     };
@@ -14411,38 +14449,58 @@ mod layout {
          -DestinationPath 'C:\\Users\\eleue\\Documents\\Sysinternals' -Force";
 
     #[test]
-    fn la_frase_del_efecto_cabe_en_el_carril_por_largo_que_sea_el_comando() {
-        // LA FRASE DEL EFECTO LLEVA DENTRO EL COMANDO DE LA COMPROBACION, que lo
-        // escribe el modelo y puede ser una linea entera de PowerShell. La
-        // primera version la pintaba en un `row` de altura fija —como el aviso de
-        // needs_human, que lleva un motivo corto y acotado— y eso es un
-        // `left_to_right`, donde una etiqueta NO reflowa: medido, 291 px en un
-        // carril de 252 con un comando de 24 caracteres y 1.044 px con uno de 200.
-        // Se salia SIEMPRE, incluso en el caso corto.
+    fn la_fila_de_un_paso_cabe_en_el_carril_con_todo_lo_que_lleva() {
+        // UNA SOLA PRUEBA PARA LA FILA ENTERA, y es a proposito. La fila del paso
+        // ha pasado de tener dos piezas a tener cinco —etiqueta, porque, comando,
+        // efecto y el aviso de fallos— y cada una llego con la tentacion de
+        // clonar esta prueba para medirse sola. Clonada, la segunda mide una fila
+        // que ya no existe: lo que se sale del carril es la SUMA.
+        //
+        // LO QUE ESTO ATRAPO. La frase del efecto se pintaba en un `row` de
+        // altura fija —copiando el aviso de needs_human, que lleva un motivo
+        // corto y acotado por el nucleo— y `row` monta un `left_to_right`, donde
+        // una etiqueta NO reflowa: medido, 291 px en un carril de 252 con un
+        // comando de 24 caracteres y 1.044 px con uno de 200. Se salia SIEMPRE,
+        // incluso en el caso corto: la forma estaba mal, no el tamaño.
         let w = WS_MIN - 28.0;
         let frase = crate::frase_efecto(&lucy_core::verify::Efecto::SinCambio, COMANDO_LARGO)
             .expect("«sin cambio» tiene frase");
+        // El porque es prosa del modelo: se acota al pintarlo y el texto entero
+        // queda en el globo de ayuda. LA FRASE DE PRODUCCION y no una copia — eso
+        // fue una mutacion que sobrevivio.
+        let porque = crate::frase_porque(COMANDO_LARGO).expect("un porque con texto tiene frase");
         let r = measure(w, |ui| {
             ui.set_max_width(w);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                ui.label(egui::RichText::new("=").size(12.0));
+                ui.label(egui::RichText::new("○").size(12.0));
                 ui.vertical(|ui| {
+                    ui.label(egui::RichText::new("Ejecutar en SRV-DC01").size(theme::FS_FOOTNOTE));
+                    ui.label(egui::RichText::new(&porque).size(theme::FS_MICRO));
+                    ui.label(
+                        egui::RichText::new(COMANDO_LARGO).size(theme::FS_CAPTION).monospace(),
+                    );
                     ui.label(egui::RichText::new(&frase).size(theme::FS_MICRO));
                 });
             });
         });
         assert!(
             r.width() <= w + 1.0,
-            "la frase del efecto mide {:.0} px en un carril de {w:.0}: se sale por el borde",
+            "la fila de un paso mide {:.0} px en un carril de {w:.0}: se sale por el borde",
             r.width()
         );
-        // Y EL COMANDO VA ACOTADO, que es la otra mitad: reflujo sin corte cabe
-        // —228 px— pero convierte el paso en un parrafo de seis lineas.
+        // Y LAS DOS PIEZAS DE PROSA VAN ACOTADAS, que es la otra mitad: reflujo
+        // sin corte cabe —228 px— pero convierte el paso en un parrafo de seis
+        // lineas, y el operador deja de ver el comando que va a aprobar.
         assert!(
             frase.chars().count() < 100,
-            "la frase crece con el comando: {} caracteres",
+            "la frase del efecto crece con el comando: {} caracteres",
             frase.chars().count()
+        );
+        assert!(
+            porque.chars().count() < 140,
+            "el porque crece con lo que escriba el modelo: {} caracteres",
+            porque.chars().count()
         );
     }
 
@@ -19049,16 +19107,20 @@ mod el_turno_cabe_en_su_modelo {
     }
 }
 
-/// Comprobar que un cambio OCURRIO, y no solo que el comando salio con cero.
+/// Lo que lleva un paso ademas del comando: POR QUE se propone y QUE EFECTO tuvo.
 ///
-/// Ver `lucy_core::verify`: el nucleo sabe validar una comprobacion y comparar
-/// dos miradas, y eso esta probado ejecutado alli. Lo que se vigila aqui es el
-/// CABLEADO —que la comprobacion se corra, en el orden bueno, y que su resultado
-/// llegue a los tres sitios donde hace falta— porque sin maquina que tocar no hay
-/// paso que observar: un `Start-Service` de verdad en la suite seria una suite
-/// que cambia el equipo de quien la ejecute.
+/// Las dos cosas juntas y en el mismo modulo porque son la misma pieza vista por
+/// sus dos extremos —una se empareja con el `<EXECUTE>` que la sigue y la otra con
+/// el que la precede, en la misma pasada de `absorb_tags`, y las dos se pintan en
+/// la misma fila del plan—, asi que separarlas costaria una tercera copia de
+/// `cuerpo_de` para no ganar nada.
+///
+/// Lo probado EJECUTADO esta en el nucleo: `tags::porques` y `tags::comprobaciones`
+/// emparejan, y `verify` valida y compara. Lo que se vigila aqui es el CABLEADO,
+/// porque sin maquina que tocar no hay paso que observar: un `Start-Service` de
+/// verdad en la suite seria una suite que cambia el equipo de quien la ejecute.
 #[cfg(test)]
-mod comprobar_un_cambio {
+mod lo_que_lleva_un_paso {
     use lucy_core::verify::Efecto;
 
     /// El cuerpo de un metodo de `App` en `main.rs`, como en los demas guardias.
@@ -19075,6 +19137,57 @@ mod comprobar_un_cambio {
             Some(i) => tras[..i].to_string(),
             None => tras.to_string(),
         }
+    }
+
+    #[test]
+    fn cada_execute_se_lleva_su_porque_y_lo_reciben_los_tres_pasos() {
+        let c = cuerpo_de("fn absorb_tags(&mut self, uid: usize, reply: &str) {");
+        assert!(c.contains("tags::porques(reply)"), "los porques no se emparejan");
+        // A LOS TRES PASOS QUE PUEDEN NACER AQUI, no solo al pendiente. En el
+        // bloqueado por el guardrail —donde se lee «Bloqueado — firma de ataque»—
+        // la razon es lo unico que dice que pretendia Lucy, y es lo que distingue
+        // una intencion torpe de una que hay que mirar de cerca. Se cuenta sobre
+        // el fuente sin comentarios: `cuerpo_de` no los quita y esta guardia
+        // habla de `porque` en los suyos.
+        let p = crate::fuente_sin_pruebas::produccion(include_str!("main.rs"));
+        let cuerpo = p
+            .split("fn absorb_tags(&mut self, uid: usize, reply: &str) {")
+            .nth(1)
+            .expect("ya no hay absorb_tags");
+        let cuerpo = &cuerpo[..cuerpo.find("\n    fn ").unwrap_or(cuerpo.len())];
+        assert_eq!(
+            cuerpo.matches("porque,").count(),
+            3,
+            "el porque no llega a los tres pasos que pueden nacer aqui"
+        );
+        // Y se resuelve ANTES de decidir que hacer con el paso, en la misma
+        // pasada que la comprobacion: dentro de las ramas seria tres busquedas y
+        // tres sitios donde olvidarse de una.
+        let busca = cuerpo.find("let porque = porques").expect("ya no se busca el porque");
+        let cuenta = cuerpo.find("n_exec += 1").expect("ya no se cuenta el indice");
+        let script = cuerpo.find("shell::tag_to_script").expect("ya no hay tag_to_script");
+        assert!(busca < cuenta, "el porque se busca con el indice ya gastado");
+        assert!(cuenta < script, "un paso bloqueado no gasta indice");
+    }
+
+    #[test]
+    fn el_porque_se_pinta_encima_del_comando_porque_debajo_se_lee_tarde() {
+        // EL SITIO ES LA DECISION. Debajo del comando esta todo lo que ya se
+        // midio —el efecto, el motivo de la pausa, los fallos anteriores— y el
+        // boton: una razon metida ahi se lee como un resultado, y se lee DESPUES
+        // de pulsar, que es cuando ya no sirve.
+        let p = crate::fuente_sin_pruebas::produccion(include_str!("vista_workspace.rs"));
+        let porque = p.find("frase_porque(&s.porque)").expect("el porque no se pinta");
+        let comando = p.find("if !s.detail.is_empty()").expect("ya no se pinta el comando");
+        let efecto = p.find("frase_efecto(&s.efecto").expect("ya no se pinta el efecto");
+        assert!(porque < comando, "el porque se pinta debajo del comando");
+        assert!(comando < efecto, "el efecto dejo de ir debajo del comando");
+        // Etiqueta suelta y NUNCA un `row`: es prosa del modelo, de largo
+        // desconocido, y `row` monta un `left_to_right` donde no reflowa.
+        let bloque = &p[porque..comando];
+        assert!(!bloque.contains("row("), "el porque vuelve a una fila de altura fija");
+        // El texto entero queda a mano aunque se pinte acotado.
+        assert!(bloque.contains("on_hover_text(&s.porque)"), "el porque acotado no se puede leer entero");
     }
 
     #[test]

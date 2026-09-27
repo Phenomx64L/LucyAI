@@ -2658,6 +2658,13 @@ pub const FRASES: &[Frase] = &[
         "Mit SCHLÜSSEL, nicht mit Passwort: Das Vertrauen wird vorher hergestellt. Hinterlege deinen öffentlichen Schlüssel auf dem Server (`~/.ssh/authorized_keys`) oder halte den privaten im `ssh-agent` geladen.",
     ),
     f!(
+        "Por qué: {porque}",
+        "Why: {porque}",
+        "Porquê: {porque}",
+        "Pourquoi : {porque}",
+        "Warum: {porque}",
+    ),
+    f!(
         "PowerShell · PTY",
         "PowerShell · PTY",
         "PowerShell · PTY",

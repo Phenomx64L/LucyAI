@@ -117,6 +117,27 @@ impl App {
                                 theme::txt()
                             }),
                     );
+                    // ── POR QUÉ ESTE PASO, ENTRE LA ETIQUETA Y EL COMANDO ──
+                    //
+                    // ARRIBA DEL COMANDO Y NO DEBAJO, y el sitio es la decisión.
+                    // Debajo está todo lo que ya se midió —el efecto, el motivo
+                    // de la pausa, los fallos anteriores— y el botón; una razón
+                    // metida ahí se lee como un resultado, y además se lee
+                    // DESPUÉS de pulsar, que es cuando ya no sirve. Vale el mismo
+                    // argumento que ya está escrito para el aviso de fallos.
+                    //
+                    // Etiqueta suelta, nunca un `row`: es prosa del modelo, de
+                    // largo desconocido. Ver la nota de la frase del efecto —291
+                    // px en un carril de 252—. Y en gris neutro, no en ámbar: es
+                    // lo que Lucy pretende, no un aviso.
+                    if let Some(frase) = frase_porque(&s.porque) {
+                        ui.label(
+                            egui::RichText::new(&frase)
+                                .size(theme::FS_MICRO)
+                                .color(theme::txt3()),
+                        )
+                        .on_hover_text(&s.porque);
+                    }
                     if !s.detail.is_empty() {
                         // El comando ENTERO y en monoespaciada. Es lo que se va
                         // a correr en la máquina, y aprobar algo recortado con
