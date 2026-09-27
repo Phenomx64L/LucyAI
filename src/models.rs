@@ -79,7 +79,6 @@ const OPENAI: &[ModelOption] = &[
     m("gpt-5.6-terra", "◇", "GPT-5.6 Terra — Equilibrio inteligencia/costo"),
     m("gpt-5.6-luna", "◯", "GPT-5.6 Luna — Cargas sensibles al costo"),
     m("gpt-5.5", "▫", "GPT-5.5 — Legado"),
-    m("gpt-5.5-instant", "▫", "GPT-5.5 Instant — Legado"),
     m("gpt-5.4-mini", "▫", "GPT-5.4 Mini — Legado"),
     m("gpt-5.4-nano", "▫", "GPT-5.4 Nano — Legado"),
     m("gpt-5.3-codex", "▫", "GPT-5.3 Codex — Legado"),
@@ -97,16 +96,33 @@ const DEEPSEEK: &[ModelOption] = &[
     m("deepseek-v4-pro", "◆", "DeepSeek V4 Pro — Razonamiento más fuerte"),
 ];
 
+/// Los modelos alojados por NVIDIA.
+///
+/// ── SIETE SE QUITARON EL 27 DE SEPTIEMBRE DE 2026 ───────────────────────────
+///
+/// Estaban ofrecidos y ya no responden: `build.nvidia.com` los marcaba
+/// `isDeprecated` con la fecha pasada —los dos Llama 70B el 25/08/2026, Mistral
+/// 7B el 17/04/2026, Phi-3.5 Mini el 15/04/2026, Nemotron 4 340B el
+/// 02/04/2025— y a Llama 3.1 405B y Mistral Large 2 ya no les queda ni página.
+/// Un modelo retirado en el selector no falla al elegirlo: falla con un 404 en
+/// mitad de la primera orden.
+///
+/// Con Nemotron 4 340B se va además el único modelo del catálogo cuya ventana
+/// —4.096 tokens— no daba ni para el prompt de sistema. Ver la prueba
+/// `ningun_modelo_del_catalogo_se_queda_sin_sitio_para_el_sistema`.
+///
+/// Los seis nuevos se comprobaron ese mismo día, uno a uno, leyendo el HTML de
+/// su ficha: `isDeprecated: false` y la ventana del bloque «Specifications».
 const NVIDIA: &[ModelOption] = &[
-    m("meta/llama-3.1-70b-instruct", "◇", "Llama 3.1 70B — Potencia Equilibrada"),
-    m("meta/llama-3.3-70b-instruct", "◇", "Llama 3.3 70B — Llama más Reciente"),
-    m("meta/llama-3.1-405b-instruct", "◆", "Llama 3.1 405B — Máxima Inteligencia"),
+    m("nvidia/nemotron-3-ultra-550b-a55b", "◆", "Nemotron 3 Ultra 550B — NVIDIA Máximo"),
     m("nvidia/nemotron-3-super-120b-a12b", "◆", "Nemotron 3 Super 120B — NVIDIA Flagship"),
-    m("nvidia/nemotron-4-340b-instruct", "◆", "Nemotron 4 340B — NVIDIA Máximo"),
-    m("mistralai/mistral-large-2-instruct", "◇", "Mistral Large 2 — Código y Razonamiento"),
-    m("mistralai/mistral-7b-instruct-v0.3", "◯", "Mistral 7B — Rápido y Ligero"),
+    m("nvidia/nemotron-3.5-lightning-30b-a3b", "▸", "Nemotron 3.5 Lightning 30B — Rápido y Ligero"),
+    m("moonshotai/kimi-k3", "◇", "Kimi K3 — 1M de contexto en NVIDIA"),
+    m("z-ai/glm-5-3", "◇", "GLM 5.3 — 1M de contexto en NVIDIA"),
+    m("deepseek-ai/deepseek-v4.1-flash", "◐", "DeepSeek V4.1 Flash — 1M de contexto en NVIDIA"),
+    m("poolside/laguna-xs-2.1", "⌬", "Laguna XS 2.1 — Código y Razonamiento"),
+    m("openai/gpt-oss-20b", "◯", "GPT-OSS 20B — Abierto y ligero"),
     m("google/gemma-4-31b-it", "◇", "Gemma 4 31B (NIM) — Google vía NVIDIA"),
-    m("microsoft/phi-3.5-mini-instruct", "◯", "Phi-3.5 Mini — Rápido y Eficiente"),
     m("nvidia-custom", "✎", "Modelo NVIDIA Personalizado — escribe owner/model"),
 ];
 
@@ -173,13 +189,12 @@ const VENTANAS: &[(&str, u32)] = &[
     // OpenAI — las páginas de modelo de la API. Las de GPT-4o no se volvieron a
     // consultar: son los 128K que publica desde su lanzamiento.
     //
-    // GPT-5.5 INSTANT NO EXISTE EN LA API, y no es que le falte la ventana: el
-    // 25 de septiembre de 2026, la lista de modelos de la API no lo trae, y su
-    // página da 404. Lo que sí trae es `chat-latest`, «Latest Instant model used
-    // in ChatGPT», que es un alias móvil y hoy ya no apunta a Instant. Así que
-    // `gpt-5.5-instant` no es una ventana desconocida: es un id que devuelve 404
-    // cuando el operador lo elige. Queda fuera de la tabla y en el catálogo,
-    // porque quitar un modelo del catálogo es una decisión del operador.
+    // GPT-5.5 INSTANT SE QUITÓ DEL CATÁLOGO el 27 de septiembre de 2026: no
+    // existe en la API. La lista de modelos no lo trae y su página da 404. Lo que
+    // sí existe es `chat-latest`, «Latest Instant model used in ChatGPT», que es
+    // un alias móvil y ya no apunta a Instant, así que tampoco sirve para fijar
+    // un modelo. No era una ventana desconocida: era un id que devolvía 404 en
+    // mitad de la primera orden.
     ("gpt-5.6-sol", 1_050_000),
     ("gpt-5.6-terra", 1_050_000),
     ("gpt-5.6-luna", 1_050_000),
@@ -195,45 +210,21 @@ const VENTANAS: &[(&str, u32)] = &[
     // DeepSeek — el anuncio de la V4 en su documentación.
     ("deepseek-v4-flash", 1_000_000),
     ("deepseek-v4-pro", 1_000_000),
-    // NVIDIA NIM. Las dos que importan de verdad son las pequeñas: Nemotron 4
-    // 340B, entrenado a 4.096 según su ficha, y Mistral 7B v0.3, cuyo
-    // `max_position_embeddings` es 32.768 en su `config.json`. Las de Llama,
-    // Mistral Large y Phi son las 128K de la ficha del modelo.
-    //
-    // NVIDIA NO PUBLICA lo que aguanta su alojamiento: ni la referencia de la
-    // API ni la documentación de NIM dan un `max_model_len` del servidor. Lo
-    // único propio del alojamiento es el bloque «Specifications» de
-    // build.nvidia.com, que solo existe en cuatro de los nueve y repite la
-    // ventana de la ficha. De ahí salen los 131.072 de los dos Llama 70B, el
-    // 1.048.576 de Nemotron 3 Super y los 262.144 de Gemma 4. Si un alojamiento
-    // aguanta menos, lo recoge `cloud::es_desbordamiento`.
-    //
-    // Y SIETE DE LOS NUEVE ESTÁN DEPRECADOS O YA NO TIENEN PÁGINA. Comprobado
-    // en build.nvidia.com el 25 de septiembre de 2026, leyendo el HTML:
-    //
-    //   llama-3.1-70b-instruct     isDeprecated, «deprecated on 08/25/2026»
-    //   llama-3.3-70b-instruct     isDeprecated, «deprecated on 08/25/2026»
-    //   mistral-7b-instruct-v0.3   isDeprecated, «deprecated on 04/17/2026»
-    //   phi-3.5-mini-instruct      «deprecated on 04/15/2026»
-    //   nemotron-4-340b-instruct   «deprecated on 04/02/2025»
-    //   llama-3.1-405b-instruct    su página ya no existe
-    //   mistral-large-2-instruct   su página ya no existe
-    //   nemotron-3-super-120b      activa
-    //   gemma-4-31b-it             activa
-    //
-    // Las fechas ya pasaron todas, así que esos ids probablemente contestan 404
-    // en `integrate.api.nvidia.com` — con una clave se confirmaría en un
-    // segundo, y sin ella no. Se quedan porque el catálogo es del operador; las
-    // ventanas siguen siendo las correctas para el día en que se retiren.
-    ("meta/llama-3.1-70b-instruct", 131_072),
-    ("meta/llama-3.3-70b-instruct", 131_072),
-    ("meta/llama-3.1-405b-instruct", 131_072),
+    // NVIDIA NIM. NVIDIA no publica lo que aguanta su alojamiento —ni la
+    // referencia de la API ni la documentación de NIM dan un `max_model_len` del
+    // servidor—, así que estas cifras salen del bloque «Specifications» de la
+    // ficha de cada modelo en build.nvidia.com, leído del HTML el 27 de
+    // septiembre de 2026 junto con su bandera de deprecación. Si un alojamiento
+    // aguanta menos que su ficha, lo recoge `cloud::es_desbordamiento`.
+    ("nvidia/nemotron-3-ultra-550b-a55b", 1_048_576),
     ("nvidia/nemotron-3-super-120b-a12b", 1_048_576),
-    ("nvidia/nemotron-4-340b-instruct", 4_096),
-    ("mistralai/mistral-large-2-instruct", 131_072),
-    ("mistralai/mistral-7b-instruct-v0.3", 32_768),
+    ("nvidia/nemotron-3.5-lightning-30b-a3b", 1_048_576),
+    ("moonshotai/kimi-k3", 1_048_576),
+    ("z-ai/glm-5-3", 1_048_576),
+    ("deepseek-ai/deepseek-v4.1-flash", 1_048_576),
+    ("poolside/laguna-xs-2.1", 262_144),
+    ("openai/gpt-oss-20b", 131_072),
     ("google/gemma-4-31b-it", 262_144),
-    ("microsoft/phi-3.5-mini-instruct", 131_072),
 ];
 
 /// La ventana de un modelo del catálogo, en tokens. `None` = no se sabe.
@@ -334,7 +325,7 @@ mod tests {
         // desconocido y se le da una historia pequeña sin que nadie lo decida;
         // una fila de la tabla que no está en el catálogo es una cifra que ya
         // nadie revisa. Las dos cosas fallan aquí, con el nombre.
-        const SIN_FICHA: &[&str] = &["gpt-5.5-instant", "nvidia-custom", "local-custom"];
+        const SIN_FICHA: &[&str] = &["nvidia-custom", "local-custom"];
         for g in GROUPS {
             for o in g.options {
                 let base = o.id.split_once("::").map_or(o.id, |(b, _)| b);
@@ -354,13 +345,44 @@ mod tests {
     }
 
     #[test]
+    fn los_modelos_retirados_no_vuelven_por_la_puerta_de_atras() {
+        // Siete de NVIDIA que su propia ficha marcaba deprecados con la fecha ya
+        // pasada, y un id de OpenAI que devuelve 404. Un id retirado no falla al
+        // ofrecerlo: falla en mitad de la primera orden, cuando el operador ya
+        // escribió lo que queria. Si alguien los recupera de un diff viejo o de
+        // una captura, esto lo dice antes de que llegue a una pantalla.
+        const RETIRADOS: &[&str] = &[
+            "meta/llama-3.1-70b-instruct",
+            "meta/llama-3.3-70b-instruct",
+            "meta/llama-3.1-405b-instruct",
+            "nvidia/nemotron-4-340b-instruct",
+            "mistralai/mistral-large-2-instruct",
+            "mistralai/mistral-7b-instruct-v0.3",
+            "microsoft/phi-3.5-mini-instruct",
+            "gpt-5.5-instant",
+        ];
+        for id in RETIRADOS {
+            assert!(find(id).is_none(), "{id} volvio al catalogo, y ya no responde");
+            assert!(ventana(id).is_none(), "{id} sigue en la tabla de ventanas");
+        }
+        // Y el que los sustituye si esta: sin esto, la prueba pasaria con el
+        // grupo de NVIDIA vacio.
+        assert!(find("nvidia/nemotron-3-ultra-550b-a55b").is_some());
+        assert!(find("openai/gpt-oss-20b").is_some());
+    }
+
+    #[test]
     fn las_ventanas_que_importan_son_las_de_la_ficha() {
-        // Solo las pequeñas cambian lo que se manda. Estas dos son las que
-        // fallaban con el tope fijo: Nemotron 4 340B entrenado a 4.096, y el
-        // `max_position_embeddings` de Mistral 7B v0.3.
-        assert_eq!(ventana("nvidia/nemotron-4-340b-instruct"), Some(4_096));
-        assert_eq!(ventana("mistralai/mistral-7b-instruct-v0.3"), Some(32_768));
+        // Las pequeñas son las que cambian lo que se manda: con el tope fijo de
+        // 40.000 caracteres, un modelo de 128K va sobrado y uno de 200K también,
+        // pero por debajo de unos 45.000 tokens el presupuesto lo manda la
+        // ventana. Éstas son las más pequeñas que quedan en el catálogo.
+        assert_eq!(ventana("openai/gpt-oss-20b"), Some(131_072));
+        assert_eq!(ventana("gpt-4o-mini"), Some(128_000));
         assert_eq!(ventana("claude-haiku-4-5"), Some(200_000));
+        // Y la de NVIDIA sale de su propio bloque «Specifications», no de un
+        // millón redondo.
+        assert_eq!(ventana("nvidia/nemotron-3-super-120b-a12b"), Some(1_048_576));
         // Y el nivel de esfuerzo no la cambia.
         assert_eq!(ventana("claude-opus-5::xhigh"), ventana("claude-opus-5"));
         assert_eq!(ventana("un-modelo-que-no-existe"), None);

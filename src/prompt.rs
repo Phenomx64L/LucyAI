@@ -1799,7 +1799,7 @@ mod tests {
         //     llevando el prompt entero.
         assert!(model_is_weak("gpt-5.6-luna"), "◯ económico sí es flojo");
         assert!(model_is_weak("gemini-3.5-flash-lite"));
-        assert!(model_is_weak("mistralai/mistral-7b-instruct-v0.3"));
+        assert!(model_is_weak("openai/gpt-oss-20b"));
 
         // Lo de arriba del catálogo, intacto.
         assert!(!model_is_weak("claude-opus-5"));

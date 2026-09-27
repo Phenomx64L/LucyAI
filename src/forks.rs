@@ -627,7 +627,7 @@ mod tests {
         let mut vistas: Vec<Vec<Turn>> = Vec::new();
         let r = corre_con(
             "revisa los registros de la aplicacion",
-            "mistralai/mistral-7b-instruct-v0.3",
+            "mistral:7b",
             "PC-PRUEBA",
             &std::sync::atomic::AtomicBool::new(false),
             &mut Gasto::default(),
@@ -670,7 +670,7 @@ mod tests {
         let mut lanzados = 0;
         let r = corre_con(
             "mira el log",
-            "mistralai/mistral-7b-instruct-v0.3",
+            "mistral:7b",
             "PC-PRUEBA",
             &stop,
             &mut Gasto::default(),

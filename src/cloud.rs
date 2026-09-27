@@ -1210,7 +1210,10 @@ mod tests {
         assert_eq!(provider_of("gpt-5.6-sol"), Provider::OpenAi);
         assert_eq!(provider_of("grok-4.5"), Provider::Xai);
         assert_eq!(provider_of("deepseek-v4-pro"), Provider::DeepSeek);
-        assert_eq!(provider_of("meta/llama-3.3-70b-instruct"), Provider::Nvidia);
+        assert_eq!(provider_of("nvidia/nemotron-3-super-120b-a12b"), Provider::Nvidia);
+        // Un id de otra casa alojado por NVIDIA va a NVIDIA: lo dice el grupo del
+        // catálogo y no el prefijo, que aquí diría OpenAI.
+        assert_eq!(provider_of("openai/gpt-oss-20b"), Provider::Nvidia);
         // Un id que no está en el catálogo es un modelo descubierto en la
         // máquina: los de Ollama dependen de qué haya instalado.
         assert_eq!(provider_of("qwen3:4b"), Provider::Ollama);
@@ -2094,7 +2097,7 @@ mod desbordamiento {
         assert_eq!(ventana_de_con("qwen3:4b", |_| None), None);
         // A la nube no se le pregunta a Ollama: la ventana es la de su ficha.
         assert_eq!(ventana_de_con("claude-opus-5::high", |_| panic!("a Ollama no")), Some(1_000_000));
-        assert_eq!(ventana_de_con("nvidia/nemotron-4-340b-instruct", |_| panic!("a Ollama no")), Some(4_096));
+        assert_eq!(ventana_de_con("openai/gpt-oss-20b", |_| panic!("a Ollama no")), Some(131_072));
     }
 
     #[test]

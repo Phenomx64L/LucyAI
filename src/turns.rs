@@ -1193,19 +1193,20 @@ mod cada_modelo_con_su_ventana {
     }
 
     #[test]
-    fn solo_nemotron_4_no_aguanta_ni_el_sistema() {
-        // Un hallazgo, no un arreglo: con 4.096 tokens, el prompt de sistema
-        // completo y la reserva para contestar se comen la ventana contados a la
-        // baja. Si esta lista crece, hay otro modelo en el catálogo que no puede
-        // trabajar con Lucy.
-        let mut sin_sitio: Vec<&str> = GROUPS
+    fn ningun_modelo_del_catalogo_se_queda_sin_sitio_para_el_sistema() {
+        // Lo encontró esta prueba cuando la lista traía UNO: Nemotron 4 340B, con
+        // 4.096 tokens, no aguantaba el prompt de sistema completo contado a la
+        // baja, y recortar historia no lo arregla. Se quitó del catálogo el 27 de
+        // septiembre de 2026 —estaba deprecado en NVIDIA desde 2025—, así que hoy
+        // la lista está vacía. Si vuelve a crecer, hay un modelo ofrecido que no
+        // puede trabajar con Lucy.
+        let sin_sitio: Vec<&str> = GROUPS
             .iter()
             .flat_map(|g| g.options)
             .filter(|o| ventana(o.id).is_some_and(|v| presupuesto(Some(v), SISTEMA) == 0))
             .map(|o| o.id)
             .collect();
-        sin_sitio.dedup();
-        assert_eq!(sin_sitio, ["nvidia/nemotron-4-340b-instruct"]);
+        assert!(sin_sitio.is_empty(), "no les cabe ni el sistema: {sin_sitio:?}");
     }
 
     #[test]
@@ -1239,7 +1240,7 @@ mod cada_modelo_con_su_ventana {
         assert!(grande.historia > MAX_HISTORY_CHARS * 20, "{grande:?}");
         // Pero la ventana sigue mandando: en uno pequeño sale lo mismo que en el chat.
         assert_eq!(
-            Medidas::para_tarea("mistralai/mistral-7b-instruct-v0.3", Some(32_768), SISTEMA),
+            Medidas::para_tarea("mistral:7b", Some(32_768), SISTEMA),
             Medidas::para(Some(32_768), SISTEMA)
         );
     }

@@ -33,7 +33,6 @@ pub const PRICES: &[(&str, f64, f64)] = &[
     ("gpt-5.6-terra", 0.0025, 0.015),
     ("gpt-5.6-luna", 0.001, 0.006),
     ("gpt-5.5", 0.005, 0.020),
-    ("gpt-5.5-instant", 0.002, 0.008),
     ("gpt-5.4-mini", 0.00020, 0.00080),
     ("gpt-5.4-nano", 0.00010, 0.00040),
     ("gpt-5.3-codex", 0.005, 0.020),
@@ -332,7 +331,7 @@ mod tests {
         assert_eq!(multiplicadores("gpt-5.5"), (0.1, 1.0));
         assert_eq!(multiplicadores("gemini-3.5-flash"), (0.1, 1.0));
         // Y lo que no se sabe se cobra como entrada normal: un techo.
-        assert_eq!(multiplicadores("meta/llama-3.3-70b-instruct"), (1.0, 1.0));
+        assert_eq!(multiplicadores("nvidia/nemotron-3-super-120b-a12b"), (1.0, 1.0));
     }
 
     #[test]
@@ -362,7 +361,7 @@ mod tests {
             assert_ne!(cost(id, 1000, 1000), Some(0.0), "{id} sale gratis");
         }
         // Los de NVIDIA van por id con barra y caen al respaldo.
-        assert!(cost("meta/llama-3.3-70b-instruct", 1000, 0).is_some_and(|c| c > 0.0));
+        assert!(cost("nvidia/nemotron-3-super-120b-a12b", 1000, 0).is_some_and(|c| c > 0.0));
         // Pero un modelo de Ollama con barra NO es de NVIDIA: los nombres de
         // Ollama la llevan, y el respaldo se elegía solo por eso. Con el
         // recuento del chat local, un modelo gratis cobraba céntimos por turno.
