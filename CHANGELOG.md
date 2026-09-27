@@ -23,11 +23,13 @@ este trabajo había metido y sacado antes de publicar nada; ésas no se listan
 aquí, porque nadie que instale la 2.1.1 las ha tenido. Cada arreglo tiene una
 prueba, y cada prueba se ha visto fallar deshaciendo su arreglo.
 
-Y tres cosas nuevas, las tres de lo mismo: piezas que estaban construidas y nadie
-usaba. El **núcleo de memoria** —lo que Lucy da por sabido en todos los turnos—
-tenía su tabla, su decaimiento y su renderizador, y cero filas porque no había
-forma de escribir una. Los **avisos del vigilante** se registraban y no había
-dónde leerlos. Y el **catálogo de modelos** ofrecía ocho que ya no responden.
+Y cuatro cosas nuevas. Tres son de lo mismo: piezas que estaban construidas y
+nadie usaba. El **núcleo de memoria** —lo que Lucy da por sabido en todos los
+turnos— tenía su tabla, su decaimiento y su renderizador, y cero filas porque no
+había forma de escribir una. Los **avisos del vigilante** se registraban y no
+había dónde leerlos. Y el **catálogo de modelos** ofrecía ocho que ya no
+responden. La cuarta no estaba: **Lucy ya sabe cuánto contexto lleva gastado**, y
+el operador lo ve en la barra.
 
 ### Feat — el núcleo de memoria tiene dueño, y por fin lo lee alguien
 
@@ -50,6 +52,25 @@ memoria tiene un botón para subirla al núcleo. Ese botón es la decisión.
 
 El bloque entra en la parte estable del prompt, así que la caché lo cubre hasta
 que el operador lo edite.
+
+### Feat — Lucy sabe cuánto contexto lleva, y el operador lo ve
+
+Cuando una conversación se llena, el recorte entraba en juego y **no cambiaba nada
+en la pantalla**: los turnos viejos dejaban de viajar, Lucy seguía contestando con
+lo que le quedaba, y el operador se enteraba —si se enteraba— porque las respuestas
+empezaban a ignorar lo de antes. Y ése es justo el momento de resumir o abrir otra
+pestaña, que es una decisión suya.
+
+Ahora, en la barra: **«ventana 42 %»**, desde la mitad para arriba — por debajo es
+ruido. En ámbar cuando pasa del 85 % o cuando ya se ha quedado algo fuera, y al
+pasar el ratón dice cuántos turnos no cupieron. El porcentaje es un techo a
+propósito: se cuenta con la misma medida prudente con que se decide qué cabe, así
+que nunca promete más sitio del que hay.
+
+Y Lucy también lo sabe: cada turno lleva una línea con lo que se midió en el
+anterior — cuánta ventana iba ocupada y cuántos turnos se quedaron fuera. La del
+turno en curso no puede ser, porque el presupuesto depende del tamaño de ese mismo
+prompt; para decidir que toca resumir, la del anterior basta.
 
 ### Feat — una bandeja de avisos, y «marcar leído» solo marca lo que se ha visto
 
