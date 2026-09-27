@@ -591,6 +591,16 @@ impl Section for Actions {
              hacer de un tirón: una sola lectura sale más barata leyéndola.\n\
              Esas y ninguna más: lo que pidas con otro nombre no lo va a cumplir \
              nadie, y te quedarás esperando un resultado que no llega.\n\
+             POR QUÉ CADA PASO. Arriba se te pide decir en una línea qué vas a \
+             hacer antes de cada paso. Enciérrala en <WHY>…</WHY> y esa misma línea \
+             se pinta PEGADA al paso en el panel, que es lo que el operador tiene \
+             delante cuando decide aprobarlo — hasta ahora veía el comando y nada \
+             más. No es texto de más: es la línea que ya escribías, marcada, y se \
+             sigue leyendo igual en la conversación.\n\
+             Va DELANTE de su <EXECUTE> y dice qué BUSCAS, no lo que el comando \
+             hace —eso ya se lee en el comando—: «para saber si el servicio se cae \
+             al arrancar o más tarde», no «arranca el spooler». Una línea; si no \
+             cabe en una, es que son dos pasos.\n\
              CÓMO SE COMPRUEBA UN CAMBIO. Que un comando salga con cero no es que \
              haya cambiado algo: `Stop-Service` sobre un servicio ya parado sale \
              con cero, y `Set-ItemProperty` sobre la rama equivocada también. \
@@ -646,9 +656,9 @@ impl Section for Actions {
                 "\nIMPORTANTE: los comandos NO se ejecutan solos. Aparecen en el panel de \
                  Plan como pasos PENDIENTES con un botón de Ejecutar, y solo corren cuando \
                  el operador lo pulsa. Cuando lo haga, la salida literal te volverá en el \
-                 turno siguiente para que la resumas. Así que propón el comando y explica \
-                 qué hace, pero NUNCA digas que ya lo ejecutaste ni des por hecho su \
-                 salida: todavía no ha corrido.",
+                 turno siguiente para que la resumas. Así que propón el comando con su \
+                 <WHY> delante, pero NUNCA digas que ya lo ejecutaste ni des por hecho \
+                 su salida: todavía no ha corrido.",
             );
         }
         // ── RETIRAR LO QUE YA NO TIENE SENTIDO ──────────────────────────────
@@ -1758,6 +1768,30 @@ mod tests {
         // parta por ella: no habría segunda mitad.
         let p = build(&Ctx::default());
         assert!(!p.contains(CACHE_BOUNDARY));
+    }
+
+    #[test]
+    fn se_le_pide_el_porque_de_cada_paso_y_se_le_dice_donde_acaba() {
+        let _s = serie();
+        // La etiqueta sin la instrucción no la usaría nadie. Y lo que hay que
+        // decirle es DÓNDE acaba —pegada al paso, delante de quien pulsa— porque
+        // es lo que distingue «explica qué hace» de esto: la explicación en prosa
+        // ya existía y se quedaba en la conversación.
+        let p = build(&Ctx::default());
+        assert!(p.contains("<WHY>"), "no se le dice que existe");
+        assert!(p.contains("DELANTE de su <EXECUTE>"), "no se le dice dónde va");
+        assert!(p.contains("PEGADA al paso"), "no se le dice para qué sirve");
+        assert!(p.contains("qué BUSCAS"), "no se le dice qué escribir dentro");
+        // Y NO SE LE PIDE LA EXPLICACIÓN DOS VECES. `Ctx::default()` trae
+        // `can_execute: false` y `auto: false`, o sea la rama del modo manual —la
+        // del operador pulsando el botón, que es justo donde esto importa—, y esa
+        // rama le pedía «propón el comando y explica qué hace»: la explicación en
+        // prosa, que se queda en la conversación. Ahora apunta a la etiqueta.
+        assert!(
+            !p.contains("explica qué hace"),
+            "se le sigue pidiendo la explicación en prosa además de en la etiqueta"
+        );
+        assert!(p.contains("con su <WHY> delante"), "la rama manual no apunta a la etiqueta");
     }
 
     #[test]

@@ -42,6 +42,17 @@ pub struct PlanStep {
     /// Duración, una vez terminado.
     pub ms: Option<u64>,
     pub ts: u64,
+    /// Por qué Lucy propone este paso, en una línea, tal como lo escribió en su
+    /// `<WHY>`. Vacío = no lo escribió.
+    ///
+    /// ── LO QUE SE APROBABA A CIEGAS ─────────────────────────────────────────
+    ///
+    /// El panel del plan enseña la etiqueta, el comando entero y las medidas que
+    /// ya se tomaron. El razonamiento se iba por otro lado —al carril de trazas y
+    /// a la conversación—, así que el operador que pulsa el botón tenía delante el
+    /// comando y nada que dijera qué se busca con él. Y ése es el instante en que
+    /// hace falta: después de pulsar ya ha corrido.
+    pub porque: String,
     /// El comando de solo lectura con el que se comprueba que el cambio ocurrió,
     /// tal como lo escribió el modelo en su `<VERIFY>`. Vacío = no lo escribió.
     pub comprobacion: String,

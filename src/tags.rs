@@ -56,6 +56,19 @@ pub enum TagKind {
     /// despues para comparar. Tiene que ser de solo lectura; lo mira
     /// `verify::comprobacion_valida`.
     Verify,
+    /// Por que Lucy propone ESTE paso, en una linea.
+    ///
+    /// ── NO ES TEXTO NUEVO: ES LA LINEA QUE YA ESCRIBIA, MARCADA ─────────────
+    ///
+    /// El prompt le pide desde siempre «di en una linea que vas a hacer antes de
+    /// cada paso, para que el operador siga tu razonamiento en vivo» (la seccion
+    /// `Style`). Esa linea ya viajaba y ya se pintaba en la conversacion; lo que
+    /// no hacia era llegar al PASO, que es lo que el operador tiene delante
+    /// cuando pulsa el boton. Encerrarla en la etiqueta no añade una frase: le
+    /// pone un nombre a la que ya estaba, y por eso esta etiqueta —al contrario
+    /// que las demas— NO desaparece de la conversacion: se le quitan las marcas y
+    /// el texto se queda donde estaba.
+    Why,
     /// Lucy retira los pasos que ella misma dejo pendientes.
     ///
     /// ── POR QUE LO DECIDE ELLA Y NO EL ARNES ─────────────────────────────
@@ -93,6 +106,7 @@ impl TagKind {
             Self::Remember => "REMEMBER",
             Self::FileContent => "FILECONTENT",
             Self::Verify => "VERIFY",
+            Self::Why => "WHY",
             Self::Cancel => "CANCEL",
         }
     }
@@ -347,6 +361,8 @@ pub fn extract_tags(text: &str) -> Vec<Tag> {
         // operador lee por que un paso no llego a correr.
         (TagKind::Cancel, true),
         (TagKind::Verify, true),
+        // El cuerpo es una linea de prosa: se recorta como las demas.
+        (TagKind::Why, true),
         // FILECONTENT NO se recorta: es el contenido literal de un fichero que
         // se va a escribir, y quitarle los espacios de los extremos cambiaría
         // el fichero. El original tampoco lo recorta.
@@ -422,7 +438,7 @@ pub fn detect_code_gen_intent(text: &str) -> bool {
 }
 
 /// Todas las etiquetas que hay que quitar de lo que ve el operador.
-const HIDDEN: [&str; 13] = [
+const HIDDEN: [&str; 14] = [
     "execute_remote", // ANTES que `execute`: ver la nota de abajo.
     "execute_cmd",
     "execute_wmic",
@@ -438,6 +454,13 @@ const HIDDEN: [&str; 13] = [
     // que ver es su RESULTADO —si el cambio ocurrio—, no el comando con el que
     // se miro, que ya sale en el carril del paso.
     "verify",
+    // EL PORQUE SI SE QUEDA, Y ESTA EN ESTA LISTA IGUAL. Se recorta la etiqueta y
+    // se deja el texto —ver el `swaps` de `clean_display_with`—, porque es la
+    // linea que el modelo ya escribia antes de cada paso y quitarla dejaria la
+    // conversacion narrando menos que antes. Esta aqui porque el que decide que
+    // hacer con cada etiqueta es ese bucle, y lo que no pasa por el sale crudo,
+    // con sus picos, en medio de la respuesta.
+    "why",
     "thought",
 ];
 
@@ -516,6 +539,14 @@ pub fn clean_display_with(text: &str, code_gen: bool) -> Cleaned {
             if name == "thought" {
                 thoughts.push((start, text[body_start..inner_end].trim().to_string()));
             }
+            // EL PORQUE SE QUEDA EN LA CONVERSACION, sin sus marcas. Es la unica
+            // de las catorce que se cambia por su contenido en vez de
+            // desaparecer: la linea de «que voy a hacer ahora» la pide el prompt
+            // desde siempre y el operador la lee en vivo. Marcarla sirve para que
+            // ADEMAS llegue al paso, no para esconderla.
+            if name == "why" {
+                swaps.push((start, text[body_start..inner_end].trim().to_string()));
+            }
             if name.starts_with("execute") {
                 commands += 1;
                 if code_gen {
@@ -579,6 +610,40 @@ pub fn parse_tool(content: &str) -> (String, String) {
 /// comprobación suelta al principio del texto, sin ningún `<EXECUTE>` delante, no
 /// se sabe a qué paso iría: se descarta en vez de adivinar.
 pub fn comprobaciones(text: &str) -> Vec<(usize, String)> {
+    pegadas(text, "verify", Pegada::AlDeAntes)
+}
+
+/// Con qué `<EXECUTE>` va cada `<WHY>`: el que lo SIGUE en el texto.
+///
+/// Al revés que la comprobación, y por la misma razón: es como se escribe. Se
+/// dice qué se va a hacer y luego se hace, así que el porqué mira hacia delante.
+///
+/// Devuelve `(índice del execute, línea)` con el mismo índice que
+/// `comprobaciones` — el del recorrido de `extract_tags`—, y un porqué suelto que
+/// no tenga ningún `<EXECUTE>` detrás se descarta: no se sabe de qué paso habla.
+pub fn porques(text: &str) -> Vec<(usize, String)> {
+    pegadas(text, "why", Pegada::AlDeDespues)
+}
+
+/// Hacia dónde mira una etiqueta que se pega a un paso.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pegada {
+    /// El paso está ANTES: la comprobación, que se escribe después del cambio.
+    AlDeAntes,
+    /// El paso está DESPUÉS: el porqué, que se escribe antes del comando.
+    AlDeDespues,
+}
+
+/// La regla de emparejado, UNA sola vez para las dos etiquetas.
+///
+/// Estaba escrita dentro de `comprobaciones`, y copiarla para el porqué habría
+/// dejado dos copias del trozo delicado —el que reproduce el orden de
+/// `extract_tags`— con dos sitios donde arreglar el mismo fallo.
+///
+/// Gana la MÁS CERCANA cuando hay varias para el mismo paso: dos
+/// comprobaciones detrás de un cambio, o dos porqués delante, son un descuido del
+/// modelo, y la de al lado es la que hablaba de ese paso.
+fn pegadas(text: &str, etiqueta: &str, lado: Pegada) -> Vec<(usize, String)> {
     if text.is_empty() {
         return Vec::new();
     }
@@ -606,25 +671,43 @@ pub fn comprobaciones(text: &str) -> Vec<(usize, String)> {
         }
     }
 
-    let mut out = Vec::new();
-    for f in scan(text, &low, "verify") {
+    let mut out: Vec<(usize, String)> = Vec::new();
+    for f in scan(text, &low, etiqueta) {
         if !f.attrs.is_empty() {
             continue;
         }
-        let cmd = f.body.trim();
-        if cmd.is_empty() {
+        let cuerpo = f.body.trim();
+        if cuerpo.is_empty() {
             continue;
         }
-        // El que empieza MÁS TARDE de los que empiezan antes que esta
-        // comprobación: el paso al que se le pegó. Por posición y no por orden de
-        // la lista, que ya no va ordenada.
-        if let Some((i, _)) = execs
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| **p < f.start)
-            .max_by_key(|(_, p)| **p)
-        {
-            out.push((i, cmd.to_string()));
+        // El paso de al lado, mirando hacia donde diga `lado`. Por POSICIÓN y no
+        // por orden de la lista, que no va ordenada: lleva los locales por
+        // posición y los remotos detrás, como `extract_tags`.
+        let vecino = match lado {
+            Pegada::AlDeAntes => execs
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| **p < f.start)
+                .max_by_key(|(_, p)| **p),
+            Pegada::AlDeDespues => execs
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| **p > f.start)
+                .min_by_key(|(_, p)| **p),
+        };
+        if let Some((i, _)) = vecino {
+            // ── LA DE AL LADO GANA, Y NO ES LA MISMA POR LOS DOS LADOS ───────
+            //
+            // `scan` las devuelve en el orden del TEXTO, así que de dos etiquetas
+            // que caen en el mismo paso la de al lado es la última cuando el paso
+            // va detrás —el porqué— y la primera cuando va delante —la
+            // comprobación—. Sustituir siempre dejaba pegada precisamente la más
+            // lejana de las dos.
+            match (out.iter_mut().find(|(j, _)| *j == i), lado) {
+                (Some(hueco), Pegada::AlDeDespues) => hueco.1 = cuerpo.to_string(),
+                (Some(_), Pegada::AlDeAntes) => {}
+                (None, _) => out.push((i, cuerpo.to_string())),
+            }
         }
     }
     out
@@ -1124,5 +1207,88 @@ mod comprobaciones_de_un_cambio {
         assert_eq!(v.len(), 1);
         assert_eq!(v[0].content, "Get-Service A");
         assert_eq!(TagKind::Verify.name(), "VERIFY");
+    }
+}
+
+#[cfg(test)]
+mod el_porque_de_un_paso {
+    use super::*;
+
+    #[test]
+    fn cada_porque_va_con_el_execute_que_le_sigue() {
+        // Al reves que la comprobacion, y por la misma razon: es como se escribe.
+        // Se dice que se va a hacer y LUEGO se hace.
+        let t = "Voy a arrancar el spooler.\n\
+                 <WHY>para que la cola de impresion vuelva a salir</WHY>\n\
+                 <EXECUTE>Start-Service Spooler</EXECUTE>\n\
+                 <WHY>para ver si se queda arrancado o se cae solo</WHY>\n\
+                 <EXECUTE>Get-Service Spooler</EXECUTE>";
+        assert_eq!(
+            porques(t),
+            vec![
+                (0, "para que la cola de impresion vuelva a salir".to_string()),
+                (1, "para ver si se queda arrancado o se cae solo".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn un_porque_suelto_no_se_le_cuelga_a_nadie() {
+        // Sin ningun `<EXECUTE>` detras no se sabe de que paso habla. Pegarselo al
+        // de ANTES seria explicar un comando con el motivo del siguiente, que es
+        // peor que no explicarlo: lo que el operador aprueba es el comando, y una
+        // razon equivocada al lado le hace aprobar otra cosa de la que cree.
+        assert!(porques("<WHY>para ver el estado</WHY>").is_empty());
+        assert!(porques("<EXECUTE>Start-Service A</EXECUTE><WHY>para arrancarlo</WHY>").is_empty());
+        assert!(porques("<WHY>   </WHY><EXECUTE>x</EXECUTE>").is_empty());
+        assert!(porques("").is_empty());
+    }
+
+    #[test]
+    fn de_dos_razones_para_el_mismo_paso_gana_la_de_al_lado() {
+        // Dos porques seguidos son un descuido del modelo —empieza una frase, la
+        // corrige y escribe otra—. La de al lado del comando es la que hablaba de
+        // ese comando; quedarse con la primera dejaria pegada la que abandono.
+        let t = "<WHY>primera idea</WHY> pensandolo mejor <WHY>la buena</WHY>\
+                 <EXECUTE>Start-Service A</EXECUTE>";
+        assert_eq!(porques(t), vec![(0, "la buena".to_string())]);
+
+        // Y la misma regla por el otro lado: de dos comprobaciones detras de un
+        // cambio, la de al lado.
+        let t = "<EXECUTE>Start-Service A</EXECUTE><VERIFY>Get-Service A</VERIFY>\
+                 <VERIFY>Get-Process spoolsv</VERIFY>";
+        assert_eq!(comprobaciones(t), vec![(0, "Get-Service A".to_string())]);
+    }
+
+    #[test]
+    fn el_porque_se_queda_en_la_conversacion_y_solo_pierde_sus_marcas() {
+        // LA DIFERENCIA CON TODAS LAS DEMAS. La comprobacion desaparece de la
+        // conversacion; el porque NO, porque es la linea que el prompt ya le pedia
+        // escribir antes de cada paso —«para que el operador siga tu razonamiento
+        // en vivo»—. Marcarla sirve para que ADEMAS llegue al paso; esconderla
+        // dejaria la conversacion narrando menos que antes de existir la etiqueta.
+        let c = clean_display(
+            "<WHY>para que la cola de impresion vuelva</WHY>\n\
+             <EXECUTE>Start-Service Spooler</EXECUTE>\n\
+             <VERIFY>Get-Service Spooler</VERIFY>\nListo.",
+        );
+        assert!(c.text.contains("para que la cola de impresion vuelva"), "{}", c.text);
+        assert!(!c.text.contains("WHY"), "las marcas se ven: {}", c.text);
+        assert!(!c.text.contains("<"), "queda un pico suelto: {}", c.text);
+        // La comprobacion sigue sin pintarse, que es lo de antes.
+        assert!(!c.text.contains("Get-Service"), "{}", c.text);
+        assert!(c.text.contains("Listo."));
+    }
+
+    #[test]
+    fn la_etiqueta_del_porque_se_extrae_como_las_demas() {
+        let t = extract_tags("<WHY>una razon</WHY><EXECUTE>x</EXECUTE>");
+        let v: Vec<&Tag> = t.iter().filter(|x| x.kind == TagKind::Why).collect();
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].content, "una razon");
+        assert_eq!(TagKind::Why.name(), "WHY");
+        // Y NO es una peticion de ejecutar nada: de eso cuelgan el guardrail, el
+        // presupuesto de pasos y la confirmacion de lo destructivo.
+        assert!(!TagKind::Why.is_execute());
     }
 }
