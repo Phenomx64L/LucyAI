@@ -79,7 +79,7 @@ fn el_registro_de_avisos() {
 
     // ── VISTO ES DEL OPERADOR, NO DEL SISTEMA ───────────────────────────────
     let id = v[0].id;
-    notify::marca_visto(Some(id)).expect("marcar");
+    notify::marca_vistos(&[id]).expect("marcar");
     assert_eq!(notify::cuantos_sin_ver(), 0);
     // Y sigue estando: marcarlo visto no lo borra.
     assert!(notify::ultimo_de("disco:C:").is_some());
@@ -106,7 +106,25 @@ fn el_registro_de_avisos() {
     assert_eq!(notify::prune(0).expect("podar"), 0);
     assert_eq!(notify::prune(-5).expect("podar"), 0);
 
-    // ── MARCAR TODOS ────────────────────────────────────────────────────────
-    notify::marca_visto(None).expect("marcar todos");
+    // ── SOLO SE MARCA LO QUE SE HA ENSEÑADO ─────────────────────────────────
+    //
+    // Ya no hay «marcar todos»: el botón que lo llamaba ponía el contador a cero
+    // sin haber enseñado un solo aviso, y con el globo de Windows perdido eso era
+    // borrar la única memoria de lo que se dijo. Se marca lo que la bandeja tiene
+    // pintado, y lo que no entró en la pantalla sigue pendiente.
+    notify::envia(&Aviso::nuevo("Otro sin ver", "tampoco lo ha leído nadie").con_clave("y"));
+    let pendientes = notify::sin_ver(50);
+    assert_eq!(pendientes.len(), 2, "no hay dos pendientes que marcar");
+
+    // Solo el primero, que es lo que haría una bandeja que enseña uno.
+    notify::marca_vistos(&[pendientes[0].id]).expect("marcar");
+    assert_eq!(notify::cuantos_sin_ver(), 1, "marcó más de lo que se le dio");
+
+    // Y una lista vacía no marca nada: la bandeja sin nada pintado no puede
+    // vaciar la base por pulsar el botón.
+    notify::marca_vistos(&[]).expect("marcar nada");
+    assert_eq!(notify::cuantos_sin_ver(), 1);
+
+    notify::marca_vistos(&[pendientes[1].id]).expect("marcar");
     assert_eq!(notify::cuantos_sin_ver(), 0);
 }

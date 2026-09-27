@@ -329,15 +329,38 @@ pub fn cuantos_sin_ver() -> usize {
     .unwrap_or(0)
 }
 
-/// Marca uno como visto. `None` = todos.
-pub fn marca_visto(id: Option<i64>) -> Result<(), String> {
+/// Marca como vistos los avisos de `ids` — los que se le han ENSEÑADO.
+///
+/// ── POR QUÉ POR LISTA Y NO «TODOS» ──────────────────────────────────────────
+///
+/// Antes esto aceptaba `None` con el sentido de «todos», y el único botón que lo
+/// llamaba decía «Marcar leídos» al lado de un CONTADOR: el operador veía un
+/// número y lo ponía a cero sin haber leído ninguno. El vigilante detecta un
+/// disco lleno, el globo de Windows se va de la pantalla —y Windows no dice si
+/// se entregó, está medido en la cabecera de este módulo— y el registro, que era
+/// la única memoria de lo que se dijo, se vaciaba con una pulsación.
+///
+/// Pasar la lista obliga a que quien marca sepa QUÉ marca. La bandeja marca lo
+/// que tiene pintado: con veinte en pantalla y doscientos en la base, se van los
+/// veinte que se leyeron y los otros ciento ochenta siguen pendientes.
+///
+/// No borra: visto es del operador, y el aviso sigue en el registro para que la
+/// poda decida por antigüedad.
+pub fn marca_vistos(ids: &[i64]) -> Result<(), String> {
+    // El corte por lista vacía es para no ir a la base por nada, y no un guardia:
+    // SQLite acepta `IN ()` como extensión y no casa con ninguna fila, así que sin
+    // esta línea tampoco marcaría de más. Por eso no hay prueba que lo distinga.
+    if ids.is_empty() {
+        return Ok(());
+    }
     ensure_schema()?;
+    // Los ids salen de `Registrado`, no del texto de nadie, así que interpolarlos
+    // no abre una inyección — y con `IN (?)` no se puede pasar una lista de
+    // tamaño variable.
+    let lista = ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
     crate::with_db(|c| {
-        match id {
-            Some(i) => c.execute("UPDATE avisos SET visto = 1 WHERE id = ?1", [i]),
-            None => c.execute("UPDATE avisos SET visto = 1 WHERE visto = 0", []),
-        }
-        .map_err(|e| format!("notify: marcar visto: {e}"))?;
+        c.execute(&format!("UPDATE avisos SET visto = 1 WHERE id IN ({lista})"), [])
+            .map_err(|e| format!("notify: marcar visto: {e}"))?;
         Ok(())
     })
 }
