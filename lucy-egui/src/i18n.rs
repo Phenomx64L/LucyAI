@@ -412,6 +412,13 @@ pub const FRASES: &[Frase] = &[
         "192.168.1.10 oder server.firma.local",
     ),
     f!(
+        "1M de contexto en NVIDIA",
+        "1M context on NVIDIA",
+        "1M de contexto na NVIDIA",
+        "1M de contexte sur NVIDIA",
+        "1M Kontext auf NVIDIA",
+    ),
+    f!(
         "1M de contexto, menor costo",
         "1M context, lower cost",
         "1M de contexto, menor custo",
@@ -419,6 +426,13 @@ pub const FRASES: &[Frase] = &[
         "1M Kontext, geringere Kosten",
     ),
     f!("AVISOS", "WARNINGS", "AVISOS", "AVERTISSEMENTS", "WARNUNGEN"),
+    f!(
+        "Abierto y ligero",
+        "Open and lightweight",
+        "Aberto e leve",
+        "Ouvert et léger",
+        "Offen und leichtgewichtig",
+    ),
     f!(
         "Abre Lucy al menos una vez para crear la DB, o corre desde el mismo usuario.",
         "Open Lucy at least once to create the DB, or run as the same user.",
@@ -1914,13 +1928,6 @@ pub const FRASES: &[Frase] = &[
         "Einsatzbereit auf {equipo}",
     ),
     f!(
-        "Llama más Reciente",
-        "Latest Llama",
-        "Llama mais Recente",
-        "Llama le plus récent",
-        "Neuestes Llama",
-    ),
-    f!(
         "Lleva {n} pasadas sin sacar nada, desde {cuando}",
         "It has gone {n} passes without producing anything, since {cuando}",
         "Leva {n} passagens sem produzir nada, desde {cuando}",
@@ -2164,13 +2171,6 @@ pub const FRASES: &[Frase] = &[
         "Modo privacidade: nada sai desta máquina. Só modelos locais do Ollama. Desliga-se com /privacy.",
         "Mode confidentialité : rien ne sort de cette machine. Uniquement des modèles locaux d'Ollama. Se désactive avec /privacy.",
         "Datenschutzmodus: Nichts verlässt diesen Rechner. Nur lokale Ollama-Modelle. Aus mit /privacy.",
-    ),
-    f!(
-        "Máxima Inteligencia",
-        "Maximum Intelligence",
-        "Inteligência Máxima",
-        "Intelligence maximale",
-        "Maximale Intelligenz",
     ),
     f!(
         "N/S {serie}",
@@ -2607,13 +2607,6 @@ pub const FRASES: &[Frase] = &[
         "Por CHAVE, não por palavra-passe: a confiança estabelece-se antes. Autoriza a tua chave pública no servidor (`~/.ssh/authorized_keys`) ou tem a privada carregada no `ssh-agent`.",
         "Par CLÉ, pas par mot de passe : la confiance s'établit avant. Autorise ta clé publique sur le serveur (`~/.ssh/authorized_keys`) ou garde la privée chargée dans `ssh-agent`.",
         "Mit SCHLÜSSEL, nicht mit Passwort: Das Vertrauen wird vorher hergestellt. Hinterlege deinen öffentlichen Schlüssel auf dem Server (`~/.ssh/authorized_keys`) oder halte den privaten im `ssh-agent` geladen.",
-    ),
-    f!(
-        "Potencia Equilibrada",
-        "Balanced Power",
-        "Potência Equilibrada",
-        "Puissance équilibrée",
-        "Ausgewogene Leistung",
     ),
     f!(
         "PowerShell · PTY",
