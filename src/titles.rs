@@ -301,6 +301,10 @@ fn nube(orden: &str, modelo: &str) -> Result<(String, u32, u32), String> {
         match rx.recv_timeout(limite) {
             Ok(ChatEvent::Token(t)) => texto.push_str(&t),
             Ok(ChatEvent::Usage(u)) => (ent, sal) = (u.entrada_total(), u.salida),
+            // El informe de contexto no viene del proveedor y aquí no lo mira
+            // nadie: estos dos mandan un prompt de dos líneas que cabe en
+            // cualquier ventana, y el operador no ve este turno.
+            Ok(ChatEvent::Contexto(_)) => {}
             // Igual que el plazo, y por el mismo motivo escrito abajo: un título
             // a medias sigue diciendo de qué va la conversación.
             Ok(ChatEvent::Corte(_)) => {}

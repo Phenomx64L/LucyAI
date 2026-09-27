@@ -169,6 +169,10 @@ pub struct Ctx<'a> {
     /// haría que el modelo leyera «en producción avisa antes» con el mismo peso
     /// que «el servidor de impresión es SRV-04».
     pub principles: &'a str,
+    /// Lo que se midió al mandar el turno ANTERIOR: cuánto de la ventana iba
+    /// ocupado y qué se quedó fuera, ya en una frase. Vacío = no hay medida
+    /// todavía, y entonces la sección no sale. Ver la sección `Contexto`.
+    pub contexto: &'a str,
     /// El bloque del NÚCLEO de memoria, ya renderizado por `memory::render_core`.
     /// Vacío = el operador no ha puesto nada, y entonces la sección no sale.
     ///
@@ -222,6 +226,7 @@ impl Default for Ctx<'_> {
             skills: "",
             preset: "",
             memories: "",
+            contexto: "",
             nucleo: "",
             principles: "",
             insights: "",
@@ -921,6 +926,39 @@ impl Section for Memories {
     }
 }
 
+/// Cuánto contexto lleva gastado, y qué se le cayó.
+///
+/// ── PROPIOCEPCIÓN, Y ES DEL TURNO ANTERIOR A PROPÓSITO ──────────────────────
+///
+/// La medida solo existe DESPUÉS de armar la petición —el presupuesto depende del
+/// tamaño de este prompt—, así que meter la de este turno aquí sería una pescadilla
+/// que se muerde la cola. Lo que entra es lo que se midió al mandar el turno
+/// anterior, y es suficiente para lo que tiene que decidir: si la conversación
+/// está perdiendo turnos, lo que toca es resumir o abrir otra, y eso no cambia
+/// entre un turno y el siguiente.
+///
+/// Sin esto, Lucy no tenía forma de saberlo. La marca de omisión le dice que falta
+/// algo en el hueco donde falta, pero no cuánto le queda de ventana ni cuántas
+/// veces ha pasado ya.
+struct Contexto;
+impl Section for Contexto {
+    fn name(&self) -> &'static str {
+        "Contexto"
+    }
+    fn relevant(&self, c: &Ctx) -> bool {
+        !c.contexto.trim().is_empty()
+    }
+    fn priority(&self) -> u32 {
+        67
+    }
+    fn stable(&self) -> bool {
+        false
+    }
+    fn render(&self, c: &Ctx) -> String {
+        format!("TU CONTEXTO\n{}", c.contexto.trim())
+    }
+}
+
 struct Machine;
 impl Section for Machine {
     fn name(&self) -> &'static str {
@@ -1054,6 +1092,7 @@ fn secciones() -> Vec<Box<dyn Section>> {
         Box::new(HostRouting),
         Box::new(Nucleo),
         Box::new(Memories),
+        Box::new(Contexto),
         Box::new(Machine),
         Box::new(Services),
         Box::new(Log),
@@ -1704,6 +1743,27 @@ mod tests {
         // parta por ella: no habría segunda mitad.
         let p = build(&Ctx::default());
         assert!(!p.contains(CACHE_BOUNDARY));
+    }
+
+    #[test]
+    fn lo_que_lucy_sabe_de_su_propio_contexto_entra_y_va_despues_de_la_marca() {
+        let _s = serie();
+        // Propiocepción: sin esto, Lucy no sabía cuánto contexto llevaba gastado.
+        let p = build(&Ctx {
+            contexto: "Llevas el 78 % de tu ventana. En el turno anterior se omitieron 3 turnos.",
+            ..Default::default()
+        });
+        assert!(p.contains("TU CONTEXTO"), "{p}");
+        assert!(p.contains("78 %"));
+
+        // INESTABLE: cambia en cada turno, así que va DESPUÉS de la marca. Delante
+        // invalidaría la caché del prompt entero en cada petición, que es lo
+        // contrario de lo que cuesta dinero.
+        let corte = p.find(CACHE_BOUNDARY).expect("falta la marca");
+        assert!(p.find("TU CONTEXTO").unwrap() > corte, "el contexto rompe la caché");
+
+        // Sin medida todavía —el primer turno— la sección no sale.
+        assert!(!build(&Ctx::default()).contains("TU CONTEXTO"));
     }
 
     #[test]

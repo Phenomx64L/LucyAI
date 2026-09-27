@@ -315,7 +315,7 @@ pub fn manda_ajustado_con<I: IntoIterator<Item = ChatEvent>>(
     parado: impl Fn() -> bool,
 ) {
     let m = crate::turns::Medidas::para_modelo(modelo, ventana, sistema.chars().count());
-    manda_con_medidas(m, modelo, sistema, conv, lanza, manda, parado);
+    manda_con_medidas(m, Destino { modelo, ventana }, sistema, conv, lanza, manda, parado);
 }
 
 /// Lo mismo para una TAREA: sin el tope de bolsillo de la conversación. Ver
@@ -330,12 +330,22 @@ pub fn manda_tarea_con<I: IntoIterator<Item = ChatEvent>>(
     parado: impl Fn() -> bool,
 ) {
     let m = crate::turns::Medidas::para_tarea(modelo, ventana, sistema.chars().count());
-    manda_con_medidas(m, modelo, sistema, conv, lanza, manda, parado);
+    manda_con_medidas(m, Destino { modelo, ventana }, sistema, conv, lanza, manda, parado);
+}
+
+/// A quién se le manda: el id y la ventana que se le supone.
+///
+/// Los dos juntos porque siempre viajan juntos y separados eran el argumento
+/// número ocho: el id decide la densidad con que se cuenta y la ventana, lo que
+/// cabe.
+struct Destino<'a> {
+    modelo: &'a str,
+    ventana: Option<u32>,
 }
 
 fn manda_con_medidas<I: IntoIterator<Item = ChatEvent>>(
     m: crate::turns::Medidas,
-    modelo: &str,
+    a: Destino<'_>,
     sistema: &str,
     conv: &[Turn],
     mut lanza: impl FnMut(Vec<Turn>) -> I,
@@ -344,10 +354,15 @@ fn manda_con_medidas<I: IntoIterator<Item = ChatEvent>>(
 ) {
     // Lo que se mandó en el intento en curso; `None` si llevaba imágenes.
     let enviado = std::cell::Cell::new(None::<usize>);
+    // El informe del intento en curso, esperando a que haya a quién dárselo. Se
+    // manda con el PRIMER evento y no aquí mismo porque quien recibe es `manda`,
+    // que lo tiene el otro cierre: dos cierres no pueden tener lo mismo prestado.
+    let informe = std::cell::Cell::new(None::<crate::turns::Recorte>);
     con_reintento(
         m,
         |m| {
-            let turns = crate::turns::prepara(sistema, conv, m);
+            let (turns, rec) = crate::turns::prepara_con_informe(sistema, conv, m, a.ventana);
+            informe.set(Some(rec));
             enviado.set(
                 turns
                     .iter()
@@ -357,11 +372,18 @@ fn manda_con_medidas<I: IntoIterator<Item = ChatEvent>>(
             lanza(turns)
         },
         |ev| {
+            // PRIMERO EL INFORME: si el turno acaba en un error, el operador se
+            // queda igual con la medida de lo que se intentó mandar.
+            if let Some(rec) = informe.take() {
+                if !manda(ChatEvent::Contexto(rec)) {
+                    return false;
+                }
+            }
             if let (ChatEvent::Usage(u), Some(chars)) = (&ev, enviado.get()) {
                 // La entrada ENTERA: lo cacheado son tokens del prompt igual que
                 // los demás, y lo que se mide aquí es cuántos tokens hace un
                 // carácter, no lo que cuestan.
-                crate::turns::anota_densidad(modelo, chars, u.entrada_total());
+                crate::turns::anota_densidad(a.modelo, chars, u.entrada_total());
             }
             manda(ev)
         },
@@ -2133,6 +2155,43 @@ mod desbordamiento {
         assert!(mandados[1] < mandados[0], "{mandados:?}");
         // Y lo segundo, contado a 0,8, cabe con su reserva.
         assert!(mandados[1] * 10 / 8 + 4_096 <= 32_768, "{mandados:?}");
+    }
+
+    #[test]
+    fn el_informe_del_contexto_llega_antes_que_lo_que_diga_el_proveedor() {
+        // Quien pinta el turno tiene que poder decirlo desde el primer momento, y
+        // sobre todo si el turno acaba en un error: la medida es de lo que se
+        // INTENTÓ mandar, así que sigue valiendo.
+        let conv = vec![Turn::orden("x".repeat(80_000))];
+        let mut llegado = Vec::new();
+        manda_ajustado_con(
+            "prueba-informe",
+            Some(32_768),
+            "sistema",
+            &conv,
+            |_| vec![ChatEvent::Token("hola".into()), ChatEvent::Done],
+            |ev| {
+                llegado.push(ev);
+                true
+            },
+            || false,
+        );
+        match llegado.first() {
+            Some(ChatEvent::Contexto(r)) => {
+                assert!(r.ultimo_recortado, "un turno de 80.000 en una ventana de 32K no se recortó");
+                assert_eq!(r.ventana, Some(32_768));
+                assert!(r.porcentaje().is_some_and(|p| p > 0 && p <= 100), "{:?}", r.porcentaje());
+            }
+            otro => panic!("el informe no llegó primero: {otro:?}"),
+        }
+        assert!(matches!(llegado.get(1), Some(ChatEvent::Token(_))), "{llegado:?}");
+        // Uno por intento y no uno por evento: el shell escribiría una medida por
+        // token.
+        assert_eq!(
+            llegado.iter().filter(|e| matches!(e, ChatEvent::Contexto(_))).count(),
+            1,
+            "{llegado:?}"
+        );
     }
 
     #[test]

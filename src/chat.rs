@@ -260,6 +260,12 @@ pub enum ChatEvent {
     /// campo de `Done` porque no todos los mandan, y un `Done` que llevara
     /// ceros obligatorios haría indistinguible "no lo dijo" de "salió gratis".
     Usage(crate::cloud::Uso),
+    /// Lo que se le mandó y lo que se quedó fuera, medido justo antes de mandar.
+    ///
+    /// NO VIENE DEL PROVEEDOR: lo calcula Lucy. Va por el mismo canal porque llega
+    /// en el mismo momento y a la misma pestaña, y quien lo consume es el que
+    /// pinta el turno. Ver `turns::Recorte`.
+    Contexto(crate::turns::Recorte),
     /// La respuesta acabó por un motivo que NO es «terminé de hablar».
     ///
     /// ── LA PIEZA QUE FALTABA, Y SE CALCULABA DESDE SIEMPRE ──────────────────

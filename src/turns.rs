@@ -287,6 +287,50 @@ impl Medidas {
     }
 }
 
+/// Lo que se mandó y lo que se quedó fuera, para que se pueda decir.
+///
+/// ── POR QUÉ HACE FALTA CONTARLO ─────────────────────────────────────────────
+///
+/// `fit` recorta y sigue, y hasta aquí nadie sabía cuánto. El modelo se enteraba
+/// a medias —la marca de omisión le dice que falta algo— y el operador no se
+/// enteraba en absoluto: una conversación larga empieza a perder turnos sin que
+/// cambie nada en la pantalla. Y es justo el momento en el que hay que abrir otra
+/// pestaña o resumir, que es una decisión del operador y no de Lucy.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Recorte {
+    /// Caracteres que viajan, sistema incluido.
+    pub chars: usize,
+    /// La ventana del modelo, si se sabe.
+    pub ventana: Option<u32>,
+    /// Cuántos turnos de la conversación no viajaron.
+    pub omitidos: usize,
+    /// Si al último turno se le quitó texto para que cupiera.
+    pub ultimo_recortado: bool,
+}
+
+impl Recorte {
+    /// Qué parte de la ventana se está usando, en tanto por ciento. `None` si no
+    /// se sabe cuál es la ventana.
+    ///
+    /// Se cuenta a 1,25 caracteres por token —lo mismo con que se decide el
+    /// presupuesto, ver `CPT_PRUDENTE`—, así que es un techo: la cifra que se
+    /// enseña nunca es menor que la de verdad. Prometer menos y pasarse sería
+    /// peor que al revés.
+    pub fn porcentaje(self) -> Option<u8> {
+        let v = self.ventana? as usize;
+        if v == 0 {
+            return None;
+        }
+        let tokens = self.chars * CPT_DEN_PARA_TOKENS / CPT_NUM_PARA_TOKENS;
+        Some(((tokens * 100 / v).min(100)) as u8)
+    }
+}
+
+/// Los mismos 1,25 caracteres por token de `CPT_PRUDENTE`, al revés: de
+/// caracteres a tokens. Aparte y con nombre para que no haya un 4/5 suelto.
+const CPT_NUM_PARA_TOKENS: usize = 5;
+const CPT_DEN_PARA_TOKENS: usize = 4;
+
 /// La conversación lista para un modelo: el último turno recortado si no cabe
 /// —con el texto completo en disco y un `readlines` para pedir el resto—, y la
 /// historia ajustada con `fit`.
@@ -294,17 +338,42 @@ pub fn prepara(sistema: &str, conv: &[Turn], m: Medidas) -> Vec<Turn> {
     prepara_en(crate::salidas::carpeta().as_deref(), sistema, conv, m)
 }
 
+/// Igual, y además cuenta lo que se quedó fuera. Ver `Recorte`.
+pub fn prepara_con_informe(
+    sistema: &str,
+    conv: &[Turn],
+    m: Medidas,
+    ventana: Option<u32>,
+) -> (Vec<Turn>, Recorte) {
+    informe_en(crate::salidas::carpeta().as_deref(), sistema, conv, m, ventana)
+}
+
 /// Igual, guardando en `dir`, o sin guardar si es `None`.
 pub fn prepara_en(dir: Option<&std::path::Path>, sistema: &str, conv: &[Turn], m: Medidas) -> Vec<Turn> {
+    informe_en(dir, sistema, conv, m, None).0
+}
+
+/// El cuerpo de las dos, con el informe.
+fn informe_en(
+    dir: Option<&std::path::Path>,
+    sistema: &str,
+    conv: &[Turn],
+    m: Medidas,
+    ventana: Option<u32>,
+) -> (Vec<Turn>, Recorte) {
     let mut conv = conv.to_vec();
+    let mut ultimo_recortado = false;
     if let Some(u) = conv.last_mut() {
         // Las imágenes del último también ocupan, y no se recortan.
         let cabe = m.ultimo.saturating_sub(u.images.len() * IMAGE_COST_CHARS).max(crate::salidas::LIMITE_MINIMO);
         if u.text.chars().count() > cabe {
             u.text = crate::salidas::recorta_a_en(dir, "ultimo-turno", &u.text, cabe).texto;
+            ultimo_recortado = true;
         }
     }
-    fit(sistema, &conv, m.historia)
+    let (v, omitidos) = fit_con_informe(sistema, &conv, m.historia);
+    let chars: usize = v.iter().map(weight).sum();
+    (v, Recorte { chars, ventana, omitidos, ultimo_recortado })
 }
 
 /// Lo que "ocupa" una imagen en el presupuesto de la historia.
@@ -452,6 +521,16 @@ fn inicio_del_bloque(history: &[Turn], i: usize) -> usize {
 /// SI CABE, SALE IDÉNTICA Y SIN MARCA. Es lo que protege el prefijo que usa la
 /// caché: una historia que cabe no puede cambiar ni un byte entre vueltas.
 pub fn fit(system: &str, history: &[Turn], max_chars: usize) -> Vec<Turn> {
+    fit_con_informe(system, history, max_chars).0
+}
+
+/// Igual, y además cuántos turnos de la conversación se quedaron fuera.
+///
+/// La cuenta sale de donde ya estaba —`fit` lista los omitidos para poner la
+/// marca— y se devuelve porque el que manda tiene que poder decirlo: el modelo lo
+/// lee en la marca, pero el operador no tenía forma de enterarse de que su
+/// conversación ha empezado a perder turnos. Ver `Recorte`.
+pub fn fit_con_informe(system: &str, history: &[Turn], max_chars: usize) -> (Vec<Turn>, usize) {
     let mut v = Vec::with_capacity(history.len() + 2);
     if !system.is_empty() {
         v.push(Turn::system(system));
@@ -459,7 +538,7 @@ pub fn fit(system: &str, history: &[Turn], max_chars: usize) -> Vec<Turn> {
     let total: usize = history.iter().map(weight).sum();
     if total <= max_chars {
         v.extend(history.iter().cloned());
-        return v;
+        return (v, 0);
     }
 
     // Las órdenes se reservan ANTES de llenar la cola: si no, la cola se comería
@@ -477,6 +556,7 @@ pub fn fit(system: &str, history: &[Turn], max_chars: usize) -> Vec<Turn> {
     }
 
     let omitidos: Vec<usize> = (0..history.len()).filter(|k| !kept.contains_key(k)).collect();
+    let cuantos_omitidos = omitidos.len();
     let usado: usize = kept.values().map(weight).sum();
     let marca = marca_de_omision(history, &omitidos).filter(|m| usado + weight(m) <= max_chars);
     // En el HUECO, que es donde falta algo: justo antes del primer turno que
@@ -492,7 +572,7 @@ pub fn fit(system: &str, history: &[Turn], max_chars: usize) -> Vec<Turn> {
         }
         v.push(t);
     }
-    v
+    (v, cuantos_omitidos)
 }
 
 /// Las órdenes que no se sueltan, ya recortadas a su tope, con su índice.
@@ -1230,6 +1310,43 @@ mod cada_modelo_con_su_ventana {
         assert!(orden.text.chars().count() <= 3_000, "{}", orden.text.chars().count());
         // La última salida sigue ahí: es la regla del último turno.
         assert!(v.last().unwrap().text.starts_with('t'));
+    }
+
+    #[test]
+    fn el_informe_cuenta_lo_que_se_quedo_fuera() {
+        // Sin esto, una conversación larga empieza a perder turnos sin que cambie
+        // nada en la pantalla, y justo ése es el momento de resumir o abrir otra
+        // — que es una decisión del operador y no de Lucy.
+        let corta = vec![Turn::orden("mira el spooler"), Turn::assistant("Está parado.")];
+        let (_, r) = prepara_con_informe("sistema", &corta, Medidas::para(Some(200_000), SISTEMA), Some(200_000));
+        assert_eq!(r.omitidos, 0, "una conversación que cabe no pierde nada");
+        assert!(!r.ultimo_recortado);
+        assert!(r.chars > 0);
+
+        // Y una que no cabe: la peor de la casa contra una ventana de 16K.
+        let (_, r) = prepara_con_informe(
+            &"s".repeat(SISTEMA),
+            &la_peor(),
+            Medidas::para(Some(16_384), SISTEMA),
+            Some(16_384),
+        );
+        assert!(r.omitidos > 0, "no cuenta los turnos que dejó fuera");
+        assert!(r.ultimo_recortado, "al último se le quitó texto y no lo dice");
+    }
+
+    #[test]
+    fn el_porcentaje_de_ventana_es_un_techo_y_no_pasa_de_cien() {
+        // Se cuenta a 1,25 caracteres por token, lo mismo con que se decide el
+        // presupuesto: la cifra que se enseña nunca es menor que la de verdad.
+        // Prometer menos y pasarse sería peor que al revés.
+        let r = |chars, ventana| Recorte { chars, ventana, ..Recorte::default() };
+        assert_eq!(r(40_000, Some(32_768)).porcentaje(), Some(97));
+        assert_eq!(r(4_000, Some(1_000_000)).porcentaje(), Some(0));
+        // Sin ventana conocida no se inventa un porcentaje.
+        assert_eq!(r(40_000, None).porcentaje(), None);
+        // Y no pasa de cien aunque la cuenta se pase: en la nube eso acaba en un
+        // 400, y enseñar «130 %» sería enseñar la cuenta y no el estado.
+        assert_eq!(r(1_000_000, Some(4_096)).porcentaje(), Some(100));
     }
 
     #[test]

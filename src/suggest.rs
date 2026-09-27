@@ -503,6 +503,10 @@ fn nube(ctx: &str, modelo: &str) -> Result<(Vec<Chip>, u32, u32, String), String
         match rx.recv_timeout(limite) {
             Ok(ChatEvent::Token(t)) => texto.push_str(&t),
             Ok(ChatEvent::Usage(u)) => (ent, sal) = (u.entrada_total(), u.salida),
+            // El informe de contexto no viene del proveedor y aquí no lo mira
+            // nadie: estos dos mandan un prompt de dos líneas que cabe en
+            // cualquier ventana, y el operador no ve este turno.
+            Ok(ChatEvent::Contexto(_)) => {}
             // Un corte aquí no se dice: `parse` ya tira la última línea si vino
             // a medias, y lo que se pedía era una lista de atajos — con cinco de
             // seis se sigue pudiendo pintar la pantalla. Avisar de que una
