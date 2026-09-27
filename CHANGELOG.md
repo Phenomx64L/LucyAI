@@ -23,11 +23,11 @@ este trabajo había metido y sacado antes de publicar nada; ésas no se listan
 aquí, porque nadie que instale la 2.1.1 las ha tenido. Cada arreglo tiene una
 prueba, y cada prueba se ha visto fallar deshaciendo su arreglo.
 
-Y dos cosas nuevas, las dos de lo mismo: piezas que estaban construidas y nadie
+Y tres cosas nuevas, las tres de lo mismo: piezas que estaban construidas y nadie
 usaba. El **núcleo de memoria** —lo que Lucy da por sabido en todos los turnos—
 tenía su tabla, su decaimiento y su renderizador, y cero filas porque no había
-forma de escribir una. Y el **catálogo de modelos** ofrecía ocho que ya no
-responden.
+forma de escribir una. Los **avisos del vigilante** se registraban y no había
+dónde leerlos. Y el **catálogo de modelos** ofrecía ocho que ya no responden.
 
 ### Feat — el núcleo de memoria tiene dueño, y por fin lo lee alguien
 
@@ -50,6 +50,26 @@ memoria tiene un botón para subirla al núcleo. Ese botón es la decisión.
 
 El bloque entra en la parte estable del prompt, así que la caché lo cubre hasta
 que el operador lo edite.
+
+### Feat — una bandeja de avisos, y «marcar leído» solo marca lo que se ha visto
+
+El vigilante detecta un disco lleno, lanza el globo de Windows y el globo se va de
+la pantalla. **Windows no dice si se entregó** —está medido: con un identificador
+inexistente, la API no lanza, se declara «Enabled», vuelve limpia y el aviso no
+llega a ninguna parte—, así que el registro era la única memoria de lo que se
+dijo. Y en Configuración había un contador con un botón «Marcar leídos» que lo
+ponía a cero: se borraba esa memoria sin haber enseñado un solo aviso.
+
+Ahora los avisos **se abren y se leen**: nivel con su color, título, equipo,
+cuerpo y cuándo fue, veinte como máximo — pintar doscientos es la forma de que
+nadie lea ninguno. Cada uno se marca por su cuenta, y el botón de marcar existe
+solo para **los que se ven**: con la bandeja cerrada no se puede pulsar, y con
+doscientos pendientes y veinte en pantalla los otros ciento ochenta siguen
+pendientes. El aviso que se quedó en el registro porque el globo falló lleva el
+motivo debajo: es justo el que el operador no ha visto de ninguna otra forma.
+
+El hueco de la barra de estado abre la bandeja **abierta**. Dejarlo a un clic más
+es lo que convierte «hay algo» en «ya lo miraré».
 
 ### Feat — el catálogo: fuera ocho modelos que ya no responden
 
