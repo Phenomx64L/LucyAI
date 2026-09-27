@@ -21,6 +21,11 @@ impl App {
     pub(crate) fn mem_carga(&mut self, t: MemTab) {
         match t {
             MemTab::Memorias => {}
+            MemTab::Nucleo => {
+                if self.nucleo_l.is_none() {
+                    self.nucleo_l = Some(lucy_core::memory::nucleo());
+                }
+            }
             MemTab::Cristales => {
                 if self.cristales.is_none() {
                     self.cristales = Some(lucy_core::crystals::list(100));
@@ -162,6 +167,11 @@ impl App {
         let confirmado = self.mem_confirm;
         let mut armar: Option<i64> = None;
         let mut borrar_id: Option<i64> = None;
+        // ASÍ PROPONE EL MODELO. Una memoria la escribe Lucy con `<REMEMBER>` y
+        // caduca; un hecho del núcleo lo afirma en todos los turnos y no caduca
+        // si se fija. El salto de lo uno a lo otro es una decisión del operador, y
+        // este botón es esa decisión.
+        let mut al_nucleo: Option<(String, String)> = None;
         let mut fijar: Option<(i64, bool)> = None;
         // La etiqueta que se acaba de pulsar, para filtrar por ella. Fuera del
         // bucle porque cambiar el filtro dentro sería reordenar la lista que se
@@ -389,6 +399,25 @@ impl App {
                                                     armar = Some(m.id);
                                                 }
                                             }
+                                            if ui
+                                                .add(egui::Button::new(
+                                                    egui::RichText::new(i18n::tr("⬆ núcleo"))
+                                                        .small(),
+                                                ))
+                                                .on_hover_text(i18n::tr(
+                                                    "súbelo al núcleo: entrará en todos los turnos",
+                                                ))
+                                                .clicked()
+                                            {
+                                                al_nucleo = Some((
+                                                    if m.title.trim().is_empty() {
+                                                        m.content.chars().take(48).collect()
+                                                    } else {
+                                                        m.title.clone()
+                                                    },
+                                                    m.content.clone(),
+                                                ));
+                                            }
                                             ui.label(
                                                 egui::RichText::new(rel_time(m.created_at))
                                                     .small()
@@ -429,6 +458,18 @@ impl App {
         }
 
         // Fuera del préstamo de `self.mems`.
+        if let Some((clave, valor)) = al_nucleo {
+            // En `context`, que es la sección de vida media más corta: lo que
+            // sube de una memoria es lo que está pasando ahora, y si sigue siendo
+            // verdad dentro de dos meses el operador ya lo habrá movido o fijado.
+            match lucy_core::memory::pon("context", &clave, &valor, true) {
+                Ok(()) => {
+                    self.nucleo_l = None;
+                    self.mem_tab = MemTab::Nucleo;
+                }
+                Err(e) => self.nucleo_l = Some(Err(e)),
+            }
+        }
         if let Some(t) = nuevo_filtro {
             self.mem_search = t;
             // El filtro por texto ya casa contra las etiquetas, así que no hace
@@ -452,6 +493,217 @@ impl App {
         }
         if pedir_semantica {
             self.run_semantic_search();
+        }
+    }
+
+    /// El NÚCLEO de memoria: lo que Lucy da por sabido en todos los turnos.
+    ///
+    /// ── POR QUÉ ESTA PANTALLA EXISTE ────────────────────────────────────────
+    ///
+    /// `memory_core` estaba entera —decaimiento por sección, tope de caracteres,
+    /// render determinista para no romper la caché— y con CERO filas, porque no
+    /// había forma de escribir una desde ninguna cara. Lucy llegaba a cada turno
+    /// sin saber el dominio ni cómo quiere el operador que se le hable, y lo
+    /// volvía a preguntar.
+    ///
+    /// EL DUEÑO ES EL OPERADOR, y es la decisión de fondo: esto es lo único que
+    /// Lucy afirma sin haberlo comprobado en el turno, así que una frase inventada
+    /// aquí se repite en cada petición durante meses. El modelo propone por donde
+    /// ya proponía —una memoria recordada, con su confianza y su caducidad— y de
+    /// ahí se sube con el botón de la pestaña de al lado.
+    pub(crate) fn mem_tab_nucleo(&mut self, ui: &mut egui::Ui) {
+        ui.label(
+            egui::RichText::new(i18n::tr(
+                "Lo que Lucy da por sabido en todos los turnos. Lo escribe el operador: el \
+                 modelo solo propone, recordando.",
+            ))
+            .size(theme::FS_CAPTION)
+            .color(theme::faint()),
+        );
+        ui.add_space(4.0);
+
+        // ── AÑADIR ──────────────────────────────────────────────────────────
+        let mut recargar = false;
+        ui.horizontal(|ui| {
+            let ancho = ((ui.available_width() - 110.0) / 3.0).max(60.0);
+            ui.add(
+                egui::TextEdit::singleline(&mut self.nuc_nuevo.0)
+                    .hint_text(i18n::tr("sección"))
+                    .desired_width(ancho),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut self.nuc_nuevo.1)
+                    .hint_text(i18n::tr("clave"))
+                    .desired_width(ancho),
+            );
+            let te = ui.add(
+                egui::TextEdit::singleline(&mut self.nuc_nuevo.2)
+                    .hint_text(i18n::tr("valor"))
+                    .desired_width(ancho),
+            );
+            let enter = te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if ui.button(i18n::tr("＋ Añadir")).clicked() || enter {
+                let (s, k, v) = &self.nuc_nuevo;
+                match lucy_core::memory::pon(s, k, v, true) {
+                    Ok(()) => {
+                        self.nuc_nuevo = (String::new(), String::new(), String::new());
+                        recargar = true;
+                    }
+                    // El error se enseña donde se mira la lista: es donde está el
+                    // hueco que acaba de quedar sin llenar.
+                    Err(e) => self.nucleo_l = Some(Err(e)),
+                }
+            }
+            if ui.button(i18n::tr("↻ Recargar")).clicked() {
+                recargar = true;
+            }
+        });
+        ui.add_space(4.0);
+
+        // ── LA LISTA, POR SECCIONES ─────────────────────────────────────────
+        //
+        // Las acciones se apuntan y se cumplen FUERA del préstamo de la lista:
+        // editar una fila mientras se recorre es lo que no deja recargarla.
+        let mut guardar: Option<(String, String, String, bool)> = None;
+        let mut fijar: Option<(String, bool)> = None;
+        let mut borrar: Option<String> = None;
+        let mut armar: Option<String> = None;
+        let armado = self.nuc_confirm.clone();
+        match &self.nucleo_l {
+            None => {}
+            Some(Err(e)) => {
+                ui.colored_label(theme::red(), format!("⚠ {e}"));
+                if ui.button(i18n::tr("↻ Reintentar")).clicked() {
+                    recargar = true;
+                }
+            }
+            Some(Ok(v)) if v.is_empty() => {
+                ui.label(
+                    egui::RichText::new(i18n::tr(
+                        "Todavía no hay nada en el núcleo. Pon aquí lo que Lucy tenga que \
+                         saber siempre, o súbelo desde una memoria.",
+                    ))
+                    .color(theme::txt3()),
+                );
+            }
+            Some(Ok(v)) => {
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    let mut seccion_actual = String::new();
+                    for f in v {
+                        if f.section != seccion_actual {
+                            seccion_actual = f.section.clone();
+                            ui.add_space(6.0);
+                            ui.label(
+                                egui::RichText::new(format!("[{}]", f.section))
+                                    .small()
+                                    .color(theme::faint()),
+                            );
+                        }
+                        ui.horizontal(|ui| {
+                            // FIJADO ES LO QUE DECIDE SI CADUCA, y por eso se ve
+                            // aquí: un hecho suelto deja de inyectarse cuando
+                            // envejece, sin decir nada, y es justo lo que el
+                            // operador tiene que poder distinguir de un olvido.
+                            let pin = if f.pinned { "📌" } else { "◦" };
+                            if ui
+                                .button(egui::RichText::new(pin).small())
+                                .on_hover_text(i18n::tr(if f.pinned {
+                                    "fijado · no caduca"
+                                } else {
+                                    "caduca por su sección"
+                                }))
+                                .clicked()
+                            {
+                                fijar = Some((f.id.clone(), !f.pinned));
+                            }
+                            ui.label(egui::RichText::new(&f.key).strong());
+                            let valor = self
+                                .nuc_edit
+                                .get(&f.id)
+                                .cloned()
+                                .unwrap_or_else(|| f.value.clone());
+                            let mut buf = valor;
+                            let te = ui.add(
+                                egui::TextEdit::singleline(&mut buf)
+                                    .desired_width(ui.available_width() - 70.0),
+                            );
+                            let enter = te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                            if te.changed() {
+                                self.nuc_edit.insert(f.id.clone(), buf.clone());
+                            }
+                            // Se guarda al pulsar Enter o al salir del campo: un
+                            // botón por fila sería otra cosa que aprender, y un
+                            // guardado por tecla escribiría en la base a cada
+                            // letra.
+                            if (enter || te.lost_focus()) && buf.trim() != f.value {
+                                guardar =
+                                    Some((f.section.clone(), f.key.clone(), buf.clone(), f.pinned));
+                            }
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let armada = armado.as_deref() == Some(f.id.as_str());
+                                    let b = if armada {
+                                        egui::Button::new(
+                                            egui::RichText::new(i18n::tr("¿borrar?"))
+                                                .color(theme::red())
+                                                .small(),
+                                        )
+                                    } else {
+                                        egui::Button::new(egui::RichText::new("🗑").small())
+                                    };
+                                    if ui.add(b).clicked() {
+                                        if armada {
+                                            borrar = Some(f.id.clone());
+                                        } else {
+                                            armar = Some(f.id.clone());
+                                        }
+                                    }
+                                    // Lo que el decaimiento dice de este hecho, en
+                                    // una palabra. Es la diferencia entre «Lucy
+                                    // no lo sabe» y «Lucy ya no se lo cree».
+                                    ui.label(
+                                        egui::RichText::new(lucy_core::memory::decay_label(
+                                            f.decay_score.unwrap_or(1.0),
+                                        ))
+                                        .small()
+                                        .weak(),
+                                    );
+                                },
+                            );
+                        });
+                    }
+                });
+            }
+        }
+
+        if let Some((s, k, v, fijado)) = guardar {
+            match lucy_core::memory::pon(&s, &k, &v, fijado) {
+                Ok(()) => {
+                    self.nuc_edit.clear();
+                    recargar = true;
+                }
+                Err(e) => self.nucleo_l = Some(Err(e)),
+            }
+        }
+        if let Some((id, on)) = fijar {
+            match lucy_core::memory::fija(&id, on) {
+                Ok(()) => recargar = true,
+                Err(e) => self.nucleo_l = Some(Err(e)),
+            }
+        }
+        if let Some(id) = armar {
+            self.nuc_confirm = Some(id);
+        }
+        if let Some(id) = borrar {
+            self.nuc_confirm = None;
+            match lucy_core::memory::quita(&id) {
+                Ok(()) => recargar = true,
+                Err(e) => self.nucleo_l = Some(Err(e)),
+            }
+        }
+        if recargar {
+            self.nucleo_l = Some(lucy_core::memory::nucleo());
         }
     }
 

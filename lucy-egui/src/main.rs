@@ -276,6 +276,7 @@ enum View {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MemTab {
     Memorias,
+    Nucleo,
     Cristales,
     Insights,
     Documentos,
@@ -581,6 +582,13 @@ struct PromptInput {
     /// Los patrones que Lucy sacó de su propio historial. Misma razón que los
     /// principios para leerse aquí: es una consulta de una tabla pequeña.
     insights: String,
+    /// El bloque del NÚCLEO de memoria, ya renderizado. Lo que Lucy da por sabido
+    /// en todos los turnos: el dominio, los servidores que importan, cómo quiere
+    /// el operador que se le hable.
+    ///
+    /// Se lee aquí, como los principios y los patrones, y por lo mismo: es una
+    /// tabla de unas pocas filas y el decaimiento es aritmética.
+    nucleo: String,
     /// Cuánto se extiende Lucy al contestar. Viaja con el prompt porque es el
     /// prompt lo que cambia — no hay ninguna lógica del shell que dependa de él.
     tono: lucy_core::prompt::Tono,
@@ -630,6 +638,10 @@ impl PromptInput {
             // preguntar, un patrón entra siempre porque su valor está justo en
             // los turnos donde a nadie se le habría ocurrido buscarlo.
             insights: &self.insights,
+            // NO DEPENDE DE LA PREGUNTA, como los principios: es lo que Lucy da
+            // por sabido. Y va en la parte ESTABLE del prompt, así que la caché
+            // lo cubre hasta que el operador lo edite.
+            nucleo: &self.nucleo,
             tono: self.tono,
             presupuesto: self.presupuesto,
             // EL MISMO QUE LA INTERFAZ. Se lee del global —que es atómico, y
@@ -5466,6 +5478,15 @@ struct App {
     insights_desc: usize,
     docs_l: Option<Result<Vec<lucy_core::docs::Documento>, String>>,
     principios_l: Option<Result<Vec<lucy_core::principles::Principio>, String>>,
+    /// Los hechos del núcleo, tal como los ve el prompt. `None` = hay que leerlos.
+    nucleo_l: Option<Result<Vec<lucy_core::memory::CoreMemoryEntry>, String>>,
+    /// Lo que se está escribiendo para añadir un hecho: sección, clave y valor.
+    nuc_nuevo: (String, String, String),
+    /// El valor que se está editando, por id. Se guarda al salir del campo.
+    nuc_edit: std::collections::HashMap<String, String>,
+    /// El borrado armado del núcleo. Aparte de `mem_confirm` porque los ids de
+    /// esta tabla son texto y los de las memorias números.
+    nuc_confirm: Option<String>,
     /// Lo último que se sabe de cada trabajo de mantenimiento: (job, cuándo,
     /// nota). Cacheado por lo mismo: `ultima()` es una consulta.
     /// Por trabajo: cuándo corrió y qué dejó dicho, más la racha en blanco
@@ -6280,6 +6301,12 @@ impl App {
         };
         Self {
             view: View::TerminalIa,
+            // El nucleo se lee al entrar en su pestaña, no al arrancar: son unas
+            // pocas filas, pero nadie las mira hasta que abre esa pantalla.
+            nucleo_l: None,
+            nuc_nuevo: (String::new(), String::new(), String::new()),
+            nuc_edit: std::collections::HashMap::new(),
+            nuc_confirm: None,
             // Vacio al arrancar: un cobro pendiente no sobrevive al proceso, y
             // no deberia — el hilo que lo iba a mandar se fue con el.
             cobros: Vec::new(),
@@ -11278,6 +11305,7 @@ impl App {
             hosts: prompt::hosts_block(&self.remote_hosts),
             skills_cat: lucy_core::skills::catalog(&self.skills),
             principles: lucy_core::principles::render(None),
+            nucleo: lucy_core::memory::render_core(),
             // LO QUE LUCY GENERALIZÓ, DE VUELTA A LA CONVERSACIÓN. Se destilaban
             // a diario con el modelo local y acababan en filas que solo se veían
             // abriendo una pestaña: el único sitio donde Lucy saca conclusiones
@@ -14012,6 +14040,7 @@ impl App {
             ui.add_space(8.0);
             for (t, nombre) in [
                 (MemTab::Memorias, "Memorias"),
+                (MemTab::Nucleo, "Núcleo"),
                 (MemTab::Cristales, "Cristales"),
                 (MemTab::Insights, "Patrones"),
                 (MemTab::Documentos, "Documentos"),
@@ -14036,6 +14065,7 @@ impl App {
                         MemTab::Principios => self.principios_l = None,
                         MemTab::Mantenimiento => self.mant_info = None,
                         MemTab::Memorias => self.mems = load_memories(),
+                        MemTab::Nucleo => self.nucleo_l = None,
                     }
                     // Y el borrado armado se desarma: era de otra lista.
                     self.mem_confirm = None;
@@ -14047,6 +14077,7 @@ impl App {
         self.mem_carga(self.mem_tab);
         match self.mem_tab {
             MemTab::Memorias => self.mem_tab_memorias(ui),
+            MemTab::Nucleo => self.mem_tab_nucleo(ui),
             MemTab::Cristales => self.mem_tab_cristales(ui),
             MemTab::Insights => self.mem_tab_insights(ui),
             MemTab::Documentos => self.mem_tab_documentos(ui),
@@ -18203,6 +18234,21 @@ mod la_pestana_que_habla {
         // porque el dato ya no esta no vigila nada.
         assert!(cuerpo.contains("self.tabs[ti].auto"), "ya no se manda el modo");
         assert!(cuerpo.contains("self.tabs[ti].loops"), "ya no se manda el presupuesto");
+    }
+
+    #[test]
+    fn el_nucleo_de_memoria_viaja_en_cada_turno() {
+        // `memory::render_core` existia entero y no lo llamaba NADIE: Lucy llegaba
+        // a cada turno sin saber el dominio ni como quiere el operador que se le
+        // hable, y lo volvia a preguntar. Se mira el fuente porque sin base de
+        // datos y sin proveedor no hay turno que observar, y el bloque en si se
+        // prueba ejecutado en el nucleo.
+        let cuerpo = cuerpo_de("fn prompt_input(&self, ti: usize) -> PromptInput {");
+        assert!(
+            cuerpo.contains("lucy_core::memory::render_core()"),
+            "el nucleo de memoria no se lee al armar el prompt:
+{cuerpo}"
+        );
     }
 
     #[test]

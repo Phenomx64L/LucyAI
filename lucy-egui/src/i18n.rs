@@ -1942,6 +1942,13 @@ pub const FRASES: &[Frase] = &[
         "Das Aufgenommene speist die Erinnerung und pdf_search. Geheimnisse werden beim Einlesen geschwärzt.",
     ),
     f!(
+        "Lo que Lucy da por sabido en todos los turnos. Lo escribe el operador: el modelo solo propone, recordando.",
+        "What Lucy takes as given in every turn. The operator writes it; the model only proposes, by remembering.",
+        "O que a Lucy dá por sabido em todos os turnos. Escreve-o o operador: o modelo só propõe, ao recordar.",
+        "Ce que Lucy tient pour acquis à chaque tour. C'est l'opérateur qui l'écrit ; le modèle ne fait que proposer, en se souvenant.",
+        "Was Lucy in jedem Zug als gegeben ansieht. Der Betreiber schreibt es; das Modell schlägt nur vor, indem es sich erinnert.",
+    ),
+    f!(
         "Lo que Lucy recuerda: hechos sueltos, sesiones destiladas, manuales que le has \
          dado y los principios que le has puesto. Casi todo se escribe solo. Entra aquí \
          cuando repita algo viejo o no encuentre lo que ya le contaste. Buscar por \
@@ -2472,6 +2479,13 @@ pub const FRASES: &[Frase] = &[
         "Nunca correu nesta base — vai correr na próxima verificação.",
         "N'a jamais tourné sur cette base — tournera à la prochaine vérification.",
         "Ist in dieser Datenbank noch nie gelaufen — läuft bei der nächsten Prüfung.",
+    ),
+    f!(
+        "Núcleo",
+        "Core",
+        "Núcleo",
+        "Noyau",
+        "Kern",
     ),
     f!("Núcleos", "Cores", "Núcleos", "Cœurs", "Kerne"),
     f!(
@@ -3045,6 +3059,13 @@ pub const FRASES: &[Frase] = &[
     f!("Tema", "Theme", "Tema", "Thème", "Design"),
     f!("Terminales", "Terminals", "Terminais", "Terminaux", "Terminals"),
     f!(
+        "Todavía no hay nada en el núcleo. Pon aquí lo que Lucy tenga que saber siempre, o súbelo desde una memoria.",
+        "The core is empty. Put here what Lucy must always know, or promote it from a memory.",
+        "O núcleo está vazio. Ponha aqui o que a Lucy tem de saber sempre, ou promova-o a partir de uma memória.",
+        "Le noyau est vide. Mettez ici ce que Lucy doit toujours savoir, ou promouvez-le depuis un souvenir.",
+        "Der Kern ist leer. Trage hier ein, was Lucy immer wissen muss, oder hole es aus einer Erinnerung.",
+    ),
+    f!(
         "Todavía no hay ninguno.",
         "There aren't any yet.",
         "Ainda não há nenhum.",
@@ -3408,6 +3429,13 @@ pub const FRASES: &[Frase] = &[
         "suche in {ruta}…",
     ),
     f!(
+        "caduca por su sección",
+        "expires with its section",
+        "caduca pela sua secção",
+        "expire avec sa section",
+        "verfällt mit seinem Abschnitt",
+    ),
+    f!(
         "caducó hace {d}d",
         "expired {d}d ago",
         "caducou há {d}d",
@@ -3415,6 +3443,7 @@ pub const FRASES: &[Frase] = &[
         "vor {d}d verfallen",
     ),
     f!("cambió", "changed", "mudou", "modifié", "geändert"),
+    f!("clave", "key", "chave", "clé", "Schlüssel"),
     f!(
         "comandos encadenados sin aprobar, por orden",
         "chained commands without approval, one after another",
@@ -3559,6 +3588,13 @@ pub const FRASES: &[Frase] = &[
         "fehlgeschlagen: {e}",
     ),
     f!("fecha ilegible", "unreadable date", "data ilegível", "date illisible", "Datum unlesbar"),
+    f!(
+        "fijado · no caduca",
+        "pinned · never expires",
+        "fixado · não caduca",
+        "épinglé · n'expire jamais",
+        "angeheftet · verfällt nie",
+    ),
     f!(
         "fijo, sin seguir a Windows",
         "fixed, does not follow Windows",
@@ -3727,6 +3763,13 @@ pub const FRASES: &[Frase] = &[
         "voll in ~{dias} Tagen",
     ),
     f!(
+        "sección",
+        "section",
+        "secção",
+        "section",
+        "Abschnitt",
+    ),
+    f!(
         "si se deja vacío usa el usuario de Windows, que es una cuenta y no un nombre",
         "if left empty it uses the Windows user, which is an account and not a name",
         "se ficar vazio usa o utilizador do Windows, que é uma conta e não um nome",
@@ -3794,6 +3837,13 @@ pub const FRASES: &[Frase] = &[
         "steigt um {pts} Pkt./Tag",
     ),
     f!(
+        "súbelo al núcleo: entrará en todos los turnos",
+        "promote it to the core: it will be in every turn",
+        "promova-o ao núcleo: entrará em todos os turnos",
+        "promouvoir vers le noyau : présent à chaque tour",
+        "in den Kern heben: dann in jedem Zug dabei",
+    ),
+    f!(
         "todavía no hay bastante para una tendencia",
         "not enough yet for a trend",
         "ainda não chega para uma tendência",
@@ -3823,6 +3873,13 @@ pub const FRASES: &[Frase] = &[
         "vazio = ssh-agent ou ~/.ssh/id_ed25519",
         "vide = ssh-agent ou ~/.ssh/id_ed25519",
         "leer = ssh-agent oder ~/.ssh/id_ed25519",
+    ),
+    f!(
+        "valor",
+        "value",
+        "valor",
+        "valeur",
+        "Wert",
     ),
     f!(
         "vencido: correrá en la próxima comprobación",
@@ -4327,6 +4384,13 @@ pub const FRASES: &[Frase] = &[
         "✓ Alle automatischen Dienste laufen",
     ),
     f!("⟳  Escanear", "⟳  Scan", "⟳  Analisar", "⟳  Analyser", "⟳  Scannen"),
+    f!(
+        "⬆ núcleo",
+        "⬆ core",
+        "⬆ núcleo",
+        "⬆ noyau",
+        "⬆ Kern",
+    ),
     f!("＋ Añadir", "＋ Add", "＋ Adicionar", "＋ Ajouter", "＋ Hinzufügen"),
     // ── Compliance ──────────────────────────────────────────────────────────
     f!(
