@@ -5928,12 +5928,12 @@ struct App {
     /// Cuándo se guardó la última muestra, en epoch.
     hist_guardado: i64,
     /// Un comando aprobado que se está ejecutando: el id de su paso del plan y
-    /// el canal por el que llegará `(salida, error, ok, ms)`.
+    /// el canal por el que llegará su `Salida`.
     ///
     /// Uno cada vez. Dos comandos a la vez sobre la misma máquina es lo que
     /// convierte un diagnóstico en una carrera, y no hay ninguna prisa que lo
     /// justifique cuando cada uno lo aprueba una persona.
-    exec_rx: Option<(usize, String, std::sync::mpsc::Receiver<(String, String, bool, u64)>)>,
+    exec_rx: Option<(usize, String, std::sync::mpsc::Receiver<Salida>)>,
     /// QUIÉN DECIDIÓ el comando que está en vuelo: `"ai"` si lo aprobó una
     /// persona con el botón, `"auto"` si lo lanzó el bucle solo.
     ///
@@ -6002,6 +6002,56 @@ struct App {
     /// de alguien; "nativa" no puede significar "gasta más parada que el
     /// WebView trabajando".
     last_activity: Instant,
+}
+
+/// Lo que vuelve del hilo que corrió un paso del plan.
+///
+/// UNA ESTRUCTURA Y NO UNA TUPLA desde que lleva la comprobación: con seis
+/// campos, `let (out, err, ok, ms, efecto, mirada) = …` en el `try_recv` de
+/// `pump_exec` no se lee, y el orden de los cuatro primeros se acertaba de
+/// memoria.
+pub(crate) struct Salida {
+    /// Lo que el comando escribió por la salida estándar.
+    pub(crate) out: String,
+    /// Y por la de error. Van juntos al carril: PowerShell escribe avisos por
+    /// stderr en comandos que funcionan.
+    pub(crate) err: String,
+    /// Si salió con cero. Que es TODO lo que dice —ver `efecto`—.
+    pub(crate) ok: bool,
+    /// Lo que tardó EL COMANDO. La comprobación corre en el mismo hilo y no
+    /// entra en la cuenta: lo que el operador aprobó es el paso, no la mirada.
+    pub(crate) ms: u64,
+    /// Qué se sabe del efecto del paso. Ver `lucy_core::verify`.
+    pub(crate) efecto: lucy_core::verify::Efecto,
+    /// Lo que vio la comprobación, antes y después. `None` si no había ninguna
+    /// que correr.
+    ///
+    /// AL CARRIL DEL OPERADOR Y NO AL MODELO, y ésa es la decisión. Las dos
+    /// salidas son lo único que hace falsable un «verificado»: quien lo lee
+    /// puede mirarlas y no creerse la palabra. Al modelo le va la palabra sola,
+    /// que no lleva dentro la cadena de conexión que la mirada pudo ver.
+    pub(crate) mirada: Option<(String, String)>,
+}
+
+/// Cómo se le dice al operador el efecto de un paso, con el comando que lo
+/// midió dentro. `None` cuando no hay nada que decir, que es el caso normal.
+///
+/// AQUÍ Y NO EN CADA SITIO porque se dice en dos: la fila del plan —donde está el
+/// paso— y el carril de trazas —donde está la cronología—. Escrita dos veces, una
+/// de las dos se queda vieja, y dos frases distintas para el mismo hecho hacen
+/// dudar de las dos.
+pub(crate) fn frase_efecto(e: &lucy_core::verify::Efecto, cmd: &str) -> Option<String> {
+    use lucy_core::verify::Efecto;
+    Some(match e {
+        Efecto::SinComprobar => return None,
+        Efecto::Verificado => {
+            i18n::trf("verificado: «{cmd}» ya no dice lo mismo", &[("cmd", cmd)])
+        }
+        Efecto::SinCambio => {
+            i18n::trf("sin cambio: «{cmd}» dice lo mismo que antes", &[("cmd", cmd)])
+        }
+        Efecto::NoComprobable(m) => i18n::trf("no se pudo comprobar: {motivo}", &[("motivo", m)]),
+    })
 }
 
 /// Clave del modelo elegido en el almacén de eframe.
@@ -10485,6 +10535,20 @@ impl App {
             .find(|t| t.kind == TagKind::FileContent)
             .map(|t| t.content.clone());
 
+        // ── CADA COMPROBACIÓN, CON EL PASO QUE COMPRUEBA ─────────────────────
+        //
+        // `<VERIFY>` va SUELTO en el texto, detrás del `<EXECUTE>` del que habla
+        // —es como se escribe—, así que el emparejado se hace por posición aquí y
+        // no dentro del bucle, que ya no ve dónde estaba cada etiqueta. El índice
+        // que devuelve es el del recorrido de `extract_tags`, o sea el de este
+        // mismo bucle: ver `tags::comprobaciones`.
+        let comprobaciones = tags::comprobaciones(reply);
+        // Cuál de los `<EXECUTE…>` va tocando. Se cuenta aparte y no con el
+        // índice del bucle porque entre medias hay etiquetas de todo tipo, y los
+        // pasos bloqueados GASTAN índice: `comprobaciones` los cuenta también, y
+        // descontarlos aquí correría el emparejado una posición.
+        let mut n_exec = 0usize;
+
         // ── LUCY RETIRA SUS PROPIOS PASOS, Y ESTO VA ANTES DEL BUCLE ─────────
         //
         // Un turno puede dejar varios `<EXECUTE>` en cola, y si el primero falla,
@@ -10745,6 +10809,15 @@ impl App {
                 }
                 k if k.is_execute() => {
                     let host = t.attrs.get("target").cloned().unwrap_or_default();
+                    // La comprobación de ESTE paso, si el modelo escribió una.
+                    // Vacía es lo normal: no todo cambio se puede comprobar con
+                    // un comando, y el prompt le pide no inventarse una.
+                    let comprobacion = comprobaciones
+                        .iter()
+                        .find(|(i, _)| *i == n_exec)
+                        .map(|(_, c)| c.clone())
+                        .unwrap_or_default();
+                    n_exec += 1;
                     // El paso guarda el script que se va a correr DE VERDAD, no
                     // el contenido crudo de la etiqueta. Antes eran lo mismo y
                     // por eso `<EXECUTE_REG>query HKLM\…` acababa en PowerShell,
@@ -10827,6 +10900,11 @@ impl App {
                                         // automático es lo que para la cadena
                                         // justo en el paso que merecía pararla.
                                         needs_human: motivo,
+                                        // Se guarda en el paso y se corre al
+                                        // ejecutarlo: ver `run_step`. Aquí solo
+                                        // viaja, porque aquí todavía no ha
+                                        // pasado nada que comprobar.
+                                        comprobacion,
                                         ..Default::default()
                                     })
                                 }
@@ -11531,6 +11609,11 @@ impl App {
         use lucy_core::agent::StepStatus;
         self.exec_origen = origen;
         self.tabs[ti].ws.plan_update(&id, StepStatus::Running, None);
+        // Y EL VEREDICTO DEL INTENTO ANTERIOR SE BORRA. El reintento elevado es
+        // el caso real: el paso ya falló una vez y su comprobación dijo «sin
+        // cambio», y dejar eso pintado mientras la segunda vuelta corre es
+        // enseñar una medida que ya no es de nadie.
+        self.tabs[ti].ws.plan_efecto(&id, lucy_core::verify::Efecto::SinComprobar);
         // El carril de salida se abre solo si el paso es de la pestaña que se
         // está mirando. Antes esto corría siempre sobre la activa; ahora que el
         // bucle puede lanzar un paso de una terminal de fondo, cambiarle el
@@ -11546,7 +11629,12 @@ impl App {
         // Por eso un destino que no se resuelve NO se ejecuta en ninguna parte.
         // El modelo puede inventarse un id, y «no conozco ese equipo» es una
         // respuesta; correrlo aquí, no.
-        let destino = self.tabs[ti].ws.plan.iter().find(|s| s.id == id).map(|s| s.host.clone());
+        // El destino y la comprobación salen del paso en la MISMA pasada: son
+        // los dos datos que el hilo necesita y que aquí ya no se vuelven a mirar.
+        let (destino, comprobacion) = match self.tabs[ti].ws.plan.iter().find(|s| s.id == id) {
+            Some(s) => (Some(s.host.clone()), s.comprobacion.clone()),
+            None => (None, String::new()),
+        };
         let remoto = match destino.as_deref().filter(|h| !h.is_empty()) {
             None => None,
             Some(h) => match self.remote_hosts.iter().find(|x| x.id == h || x.name == h) {
@@ -11592,24 +11680,86 @@ impl App {
 
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
+            use lucy_core::verify::Efecto;
+            /// Salida y error en un solo texto, que es lo que se compara.
+            ///
+            /// JUNTOS Y NO SOLO LA SALIDA: el «antes» de una clave del registro
+            /// que todavía no existe está entero en stderr —«no existe»—, y es
+            /// precisamente su desaparición la que dice que el paso la creó.
+            fn junta(out: &str, err: &str) -> String {
+                let (o, e) = (out.trim_end(), err.trim());
+                if e.is_empty() {
+                    o.to_string()
+                } else {
+                    format!("{o}\n{e}")
+                }
+            }
+            // La contraseña, UNA VEZ. La comprobación va a la MISMA máquina que
+            // el cambio —comprobarlo en otra sería medir la equivocada— así que
+            // el equipo y su credencial se resuelven antes de mirar nada.
+            let remoto = remoto.map(|h| {
+                let pw = lucy_core::hosts::password(&h.id).unwrap_or_default();
+                (h, pw)
+            });
+            // ── LA MIRADA: AQUÍ O EN EL EQUIPO DEL PASO, NUNCA ELEVADA ───────
+            //
+            // Por el camino normal aunque el cambio vaya elevado: `run_elevated`
+            // levanta un proceso con UAC, y la comprobación corre DOS VECES, así
+            // que serían dos ventanas de Windows más por cada paso aprobado. Lo
+            // que solo se pueda ver con permisos de administrador se queda sin
+            // comprobar y se dice —«no se pudo comprobar»— en vez de enseñarle al
+            // operador a aceptar tres UAC seguidos sin leerlos.
+            let mira = |cmd: &str| -> (String, bool) {
+                match match &remoto {
+                    Some((h, pw)) => lucy_core::hosts::run_remote(h, pw, cmd),
+                    None => lucy_core::shell::run_powershell_utf8(cmd),
+                } {
+                    Ok((o, e, ok)) => (junta(&o, &e), ok),
+                    Err(e) => (e, false),
+                }
+            };
+            // ANTES DEL CAMBIO, y solo si la comprobación puede correr sola: la
+            // valida `verify` con el mismo criterio de solo lectura con el que el
+            // automático decide qué puede ejecutar sin que nadie lo lea. Una
+            // comprobación que cambie algo no se corre: se dice por qué no.
+            let antes = match comprobacion.trim() {
+                "" => Ok(None),
+                c => lucy_core::verify::comprobacion_valida(c).map(|()| Some(mira(c))),
+            };
+
             let t0 = Instant::now();
             // Elevado va por otro camino entero: proceso nuevo, UAC, y la
             // salida por fichero. Ver `lucy_core::elevate`.
-            let r = if let Some(h) = remoto {
-                let pw = lucy_core::hosts::password(&h.id).unwrap_or_default();
-                lucy_core::hosts::run_remote(&h, &pw, &cmd)
+            let r = if let Some((h, pw)) = &remoto {
+                lucy_core::hosts::run_remote(h, pw, &cmd)
             } else if elevated {
                 lucy_core::elevate::run_elevated(&cmd).map(|(o, ok)| (o, String::new(), ok))
             } else {
                 lucy_core::shell::run_powershell_utf8(&cmd)
             };
+            // EL RELOJ ES DEL COMANDO. La comprobación corre en este mismo hilo,
+            // antes y después, y meterla en `ms` haría que el paso pareciera
+            // tardar el triple en el carril y en la auditoría.
             let ms = t0.elapsed().as_millis() as u64;
+
+            // Y DESPUÉS DEL CAMBIO, aunque el comando haya fallado: un paso que
+            // falla a medias deja el sistema cambiado, y eso es exactamente lo
+            // que hay que saber antes de volver a intentarlo.
+            let (efecto, mirada) = match antes {
+                Err(e) => (Efecto::NoComprobable(e), None),
+                Ok(None) => (Efecto::SinComprobar, None),
+                Ok(Some((a, ok_a))) => {
+                    let (d, ok_d) = mira(comprobacion.trim());
+                    let e = lucy_core::verify::efecto_con((&a, ok_a), (&d, ok_d));
+                    (e, Some((a, d)))
+                }
+            };
             let _ = tx.send(match r {
-                Ok((out, err, ok)) => (out, err, ok, ms),
+                Ok((out, err, ok)) => Salida { out, err, ok, ms, efecto, mirada },
                 // Que PowerShell no arranque también es un resultado, y el
                 // operador tiene que verlo: si no, el paso se queda "en curso"
                 // para siempre sin explicación.
-                Err(e) => (String::new(), e, false, ms),
+                Err(e) => Salida { out: String::new(), err: e, ok: false, ms, efecto, mirada },
             });
         });
         self.exec_rx = Some((self.tabs[ti].uid, id, rx));
@@ -18854,5 +19004,147 @@ mod el_turno_cabe_en_su_modelo {
         let mira = c.find("cloud::allowed(").expect("ya no se mira la privacidad");
         let monta = c.find("pi.build(").expect("ya no se monta el prompt aqui");
         assert!(mira < monta, "el prompt se monta antes de saber si puede salir");
+    }
+}
+
+/// Comprobar que un cambio OCURRIO, y no solo que el comando salio con cero.
+///
+/// Ver `lucy_core::verify`: el nucleo sabe validar una comprobacion y comparar
+/// dos miradas, y eso esta probado ejecutado alli. Lo que se vigila aqui es el
+/// CABLEADO —que la comprobacion se corra, en el orden bueno, y que su resultado
+/// llegue a los tres sitios donde hace falta— porque sin maquina que tocar no hay
+/// paso que observar: un `Start-Service` de verdad en la suite seria una suite
+/// que cambia el equipo de quien la ejecute.
+#[cfg(test)]
+mod comprobar_un_cambio {
+    use lucy_core::verify::Efecto;
+
+    /// El cuerpo de un metodo de `App` en `main.rs`, como en los demas guardias.
+    fn cuerpo_de(firma: &str) -> String {
+        let fuente = include_str!("main.rs");
+        let ancla = format!("\n    {firma}\n");
+        assert_eq!(
+            fuente.matches(&ancla).count(),
+            1,
+            "la firma {firma:?} ya no esta donde el guardia la busca"
+        );
+        let tras = fuente.split(&ancla).nth(1).unwrap();
+        match tras.find("\n    fn ") {
+            Some(i) => tras[..i].to_string(),
+            None => tras.to_string(),
+        }
+    }
+
+    #[test]
+    fn cada_efecto_se_dice_en_una_frase_con_el_comando_dentro() {
+        // La frase se pinta en el plan y se escribe en el carril, y lleva DENTRO
+        // el comando con el que se midio: sin el, «verificado» es una palabra que
+        // el operador no puede desmentir.
+        assert!(crate::frase_efecto(&Efecto::SinComprobar, "Get-Service Spooler").is_none());
+
+        let f = crate::frase_efecto(&Efecto::Verificado, "Get-Service Spooler").unwrap();
+        assert!(f.contains("Get-Service Spooler"), "{f}");
+        assert!(f.contains("verificado"), "{f}");
+
+        let f = crate::frase_efecto(&Efecto::SinCambio, "Get-Service Spooler").unwrap();
+        assert!(f.contains("Get-Service Spooler"), "{f}");
+        assert!(f.contains("sin cambio"), "{f}");
+
+        // Y el motivo entero cuando no se pudo: es lo unico que dice que arreglar.
+        let f = crate::frase_efecto(
+            &Efecto::NoComprobable("no es de solo lectura".into()),
+            "Stop-Service Spooler",
+        )
+        .unwrap();
+        assert!(f.contains("no es de solo lectura"), "{f}");
+    }
+
+    #[test]
+    fn la_mirada_va_antes_y_despues_del_cambio_y_nunca_pasa_por_uac() {
+        let c = cuerpo_de(
+            "fn run_step(&mut self, ti: usize, id: String, cmd: String, elevated: bool, origen: &'static str) {",
+        );
+        // EL ORDEN ES TODO. Mirar despues las dos veces daria «sin cambio»
+        // siempre, y mirar antes las dos veces, «verificado» de cualquier cosa.
+        let antes = c.find("let antes = match comprobacion.trim()").expect("no se mira ANTES");
+        let cambio = c.find("let t0 = Instant::now();").expect("ya no se corre el comando");
+        let despues = c.find("mira(comprobacion.trim())").expect("no se mira DESPUES");
+        assert!(antes < cambio, "la mirada de antes va despues del cambio");
+        assert!(cambio < despues, "la mirada de despues va antes del cambio");
+        // Y el reloj es del COMANDO: con la mirada dentro, un paso pareceria
+        // tardar el triple en el carril y en la auditoria.
+        let reloj = c.find("let ms = t0.elapsed()").expect("ya no se mide el comando");
+        assert!(reloj < despues, "la mirada de despues entra en el reloj del paso");
+
+        // Y UN PASO QUE VUELVE A CORRER NO ARRASTRA EL VEREDICTO DEL INTENTO
+        // ANTERIOR: el reintento elevado es el caso.
+        assert!(
+            c.contains("plan_efecto(&id, lucy_core::verify::Efecto::SinComprobar)"),
+            "un reintento arrastra el efecto del intento anterior"
+        );
+
+        // Una comprobacion que cambie algo NO se corre: la valida el nucleo con
+        // el mismo criterio de solo lectura del automatico.
+        assert!(
+            c.contains("verify::comprobacion_valida("),
+            "la comprobacion se corre sin validar, dos veces y sin que nadie la apruebe"
+        );
+
+        // LA MIRADA NUNCA PASA POR UAC. `run_elevated` levanta un proceso nuevo
+        // con su ventana de Windows, y esto corre dos veces por paso: serian tres
+        // UAC seguidos, que es como se ensena a aceptarlos sin leerlos.
+        let i = c.find("let mira = |cmd: &str|").expect("ya no hay mirada");
+        let mira = &c[i..][..c[i..].find("\n            };").expect("la mirada no cierra")];
+        assert!(mira.contains("shell::run_powershell_utf8"), "la mirada no mira en este equipo");
+        assert!(mira.contains("hosts::run_remote"), "la mirada no va al equipo del paso");
+        assert!(!mira.contains("elevate::"), "la mirada pasaria por UAC, y corre dos veces");
+    }
+
+    #[test]
+    fn cada_execute_se_lleva_su_comprobacion_y_los_bloqueados_gastan_indice() {
+        let c = cuerpo_de("fn absorb_tags(&mut self, uid: usize, reply: &str) {");
+        assert!(c.contains("tags::comprobaciones(reply)"), "las comprobaciones no se emparejan");
+        assert!(c.contains("comprobacion,"), "el paso no nace con su comprobacion");
+        // EL INDICE SE CUENTA UNA VEZ Y ANTES DE DECIDIR QUE HACER CON EL PASO.
+        // `tags::comprobaciones` cuenta TODOS los `<EXECUTE…>`, incluido el que el
+        // guardrail bloquea; contarlo solo en la rama que ejecuta correria el
+        // emparejado una posicion y la comprobacion se pegaria al paso de al lado.
+        assert_eq!(c.matches("n_exec += 1").count(), 1, "el indice se cuenta en dos sitios");
+        let cuenta = c.find("n_exec += 1").unwrap();
+        let script = c.find("shell::tag_to_script").expect("ya no hay tag_to_script");
+        assert!(cuenta < script, "un paso bloqueado no gasta indice");
+    }
+
+    #[test]
+    fn el_efecto_llega_al_paso_al_carril_y_al_turno_que_vuelve() {
+        let fuente = crate::fuente_sin_pruebas::produccion(include_str!("bombas.rs"));
+        let i = fuente.find("pub(crate) fn pump_exec(&mut self) {").expect("ya no hay pump_exec");
+        let c = &fuente[i..];
+        let c = &c[..c.find("\n    pub(crate) fn ").unwrap_or(c.len())];
+
+        assert!(c.contains("plan_efecto(&id, efecto.clone())"), "el efecto no llega al paso");
+        assert!(c.contains("frase_efecto(&efecto, &comprobacion)"), "el efecto no llega al carril");
+        // Y AL MODELO, QUE ES LA MITAD QUE CIERRA EL CIRCULO: sin esta frase
+        // recibe «salio con cero» y de ahi concluye «hecho».
+        //
+        // EN TODOS LOS CAMINOS QUE LE HABLAN, y ahi se cayo la primera version de
+        // esta guardia: buscaba `{comprobado}` en el cuerpo entero, y la rama del
+        // guardrail —que tambien manda turno— se lo daba por la otra. Quitarlo del
+        // camino normal, el que corre SIEMPRE, no la tiraba.
+        let mut manda = 0;
+        for trozo in c.split("self.send_raw(ti, format!(").skip(1) {
+            let arg = &trozo[..trozo.find("));").unwrap_or(trozo.len())];
+            manda += 1;
+            assert!(arg.contains("{comprobado}"), "este turno no dice si el cambio se ve:\n{arg}");
+            // PERO SOLO LA PALABRA. Lo que la mirada vio se queda en el carril del
+            // operador: un `Get-Content web.config` de comprobacion imprime la
+            // cadena de conexion, y de ahi al proveedor de nube hay una
+            // interpolacion.
+            assert!(
+                !arg.contains("antes") && !arg.contains("despues") && !arg.contains("mirada"),
+                "lo que vio la comprobacion viaja al proveedor:\n{arg}"
+            );
+        }
+        assert_eq!(manda, 2, "los caminos que le hablan ya no son dos: revisar la guardia");
     }
 }

@@ -421,12 +421,13 @@ impl App {
     /// Recoge el resultado de un comando aprobado.
     pub(crate) fn pump_exec(&mut self) {
         use lucy_core::agent::{ExecEntry, StepStatus};
+        use lucy_core::verify::Efecto;
         // El resultado vuelve a LA PESTAÑA que lo pidió, no a la que esté
         // delante. Con dos órdenes en marcha, mandarlo a la activa imprimía la
         // salida de una en la conversación de la otra — que es lo que pasaba.
         let Some((uid, id, rx)) = &self.exec_rx else { return };
         let (uid, id) = (*uid, id.clone());
-        let (out, err, ok, ms) = match rx.try_recv() {
+        let Salida { out, err, ok, ms, efecto, mirada } = match rx.try_recv() {
             Ok(v) => v,
             Err(std::sync::mpsc::TryRecvError::Empty) => return,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -521,14 +522,14 @@ impl App {
         // los pasos remotos, así que el carril que sirve para auditar no permitía
         // saber en qué máquina pasó nada. Se resuelve antes del `exec_push`
         // porque dentro el workspace ya está prestado.
-        let destino = self
-            .tabs[ti]
-            .ws
-            .plan
-            .iter()
-            .find(|s| s.id == id)
-            .map(|s| s.host.clone())
-            .unwrap_or_default();
+        //
+        // Y CON QUÉ SE COMPROBÓ, en la misma pasada: la frase del efecto lleva
+        // dentro el comando que lo midió, y sin él «verificado» es una palabra
+        // que nadie puede desmentir.
+        let (destino, comprobacion) = match self.tabs[ti].ws.plan.iter().find(|s| s.id == id) {
+            Some(s) => (s.host.clone(), s.comprobacion.clone()),
+            None => (String::new(), String::new()),
+        };
         let motor =
             if destino.is_empty() { "PS".to_string() } else { format!("PS · {destino}") };
         // QUIÉN LO DECIDIÓ, no solo que lo propuso Lucy. Aquí se escribía `"ai"`
@@ -554,12 +555,78 @@ impl App {
             if ok { StepStatus::Done } else { StepStatus::Error },
             Some(ms),
         );
+        // ── Y QUÉ EFECTO TUVO, QUE NO ES LO MISMO QUE CÓMO SALIÓ ────────────
+        //
+        // `Done` quiere decir «PowerShell devolvió cero», y eso pasa igual cuando
+        // el cambio ocurrió, cuando el servicio ya estaba como se quería y cuando
+        // se tocó la rama equivocada del registro. Lo que distingue las tres es
+        // esto: ver `lucy_core::verify`.
+        self.tabs[ti].ws.plan_efecto(&id, efecto.clone());
+        // LAS DOS SALIDAS DE LA COMPROBACIÓN, EN EL CARRIL DEL OPERADOR. Son lo
+        // único que hace falsable un «verificado»: con ellas delante se puede ver
+        // QUÉ cambió en vez de creerse la palabra. Y van aquí y no al hilo del
+        // modelo porque este carril es del operador y no viaja en ningún prompt,
+        // igual que el volcado crudo de arriba.
+        if let Some((antes, despues)) = mirada {
+            self.tabs[ti].ws.exec_push(ExecEntry {
+                id: String::new(),
+                cmd: comprobacion.clone(),
+                output: i18n::trf(
+                    "ANTES\n{antes}\n\nDESPUÉS\n{despues}",
+                    &[("antes", antes.trim()), ("despues", despues.trim())],
+                ),
+                ok: !matches!(efecto, Efecto::NoComprobable(_)),
+                // SIN MILISEGUNDOS: los del paso son los del comando, y poner
+                // aquí los de la mirada invitaría a sumarlos.
+                ms: None,
+                engine: if destino.is_empty() {
+                    i18n::tr("comprobación").to_string()
+                } else {
+                    format!("{destino} · {}", i18n::tr("comprobación"))
+                },
+                code: None,
+                ts: 0,
+            });
+        }
+        // Y EN LA CRONOLOGÍA, detrás del «Comando terminado» que la precede: ahí
+        // se lee qué pasó y en qué orden.
+        if let Some(frase) = frase_efecto(&efecto, &comprobacion) {
+            self.tabs[ti].ws.trace_push(lucy_core::agent::TraceEntry {
+                phase: if efecto == Efecto::Verificado { "react".into() } else { "info".into() },
+                label: i18n::tr("Comprobación").into(),
+                detail: frase,
+                ..Default::default()
+            });
+        }
         self.exec_rx = None;
         // Acaba de escribirse una fila de auditoría, así que el recuento de
         // fallos cacheado puede estar viejo. Vaciarlo entero es más barato que
         // afinar la clave y es el único momento en que hace falta.
         self.fallos.clear();
 
+        // ── LO QUE SE VE DEL CAMBIO, QUE ES LO QUE PIDIÓ CON SU `<VERIFY>` ──
+        //
+        // Sin esta frase el modelo recibe «salió con cero» y de ahí concluye
+        // «hecho» — que es justo el error que la comprobación viene a quitar:
+        // `Stop-Service` sobre un servicio ya parado sale con cero. Y se le dice
+        // en PALABRAS y sin las dos salidas: lo que la mirada vio puede llevar
+        // dentro una credencial, y el operador ya lo tiene entero en su panel.
+        let comprobado = match &efecto {
+            Efecto::SinComprobar => String::new(),
+            Efecto::Verificado => format!(
+                " Comprobé el cambio con `{comprobacion}`: la salida CAMBIÓ, así que algo se \
+                 movió —lo que no prueba que sea lo que querías—."
+            ),
+            Efecto::SinCambio => format!(
+                " Comprobé el cambio con `{comprobacion}`: la salida es IDÉNTICA antes y \
+                 después, así que NO cambió nada. O ya estaba así, o el comando no hizo lo que \
+                 creías: no lo repitas igual."
+            ),
+            Efecto::NoComprobable(m) => format!(
+                " La comprobación que pusiste no se pudo correr: {m}. El paso queda sin \
+                 comprobar."
+            ),
+        };
         // La línea del comando entra en el hilo como EVENTO, plegada: el
         // comando, si fue bien, y su salida dentro. Con el motivo en lugar del
         // cuerpo cuando se retuvo, porque este campo es el que acaba en el prompt.
@@ -608,10 +675,14 @@ impl App {
             // se lo pasáramos "para que lo analice" habríamos entregado
             // exactamente lo que el guardrail acaba de retener. El operador sí
             // lo tiene entero, en el panel de Ejecución.
+            // CON EL EFECTO IGUAL, y es lo único que sobrevive al guardrail:
+            // «cambió» o «sigue igual» es una palabra, no el contenido retenido.
+            // Un paso cuyo volcado se retiene sigue habiendo cambiado algo, y ese
+            // dato es el que decide si hay que deshacerlo.
             self.send_raw(ti, format!(
                 "El comando `{cmd}` se ejecutó, pero su salida quedó retenida: {}. \
                  No la vas a ver. Dile al operador que la revise él en el panel de \
-                 Ejecución y no propongas más comandos sobre este contenido.",
+                 Ejecución y no propongas más comandos sobre este contenido.{comprobado}",
                 g.reason
             ));
             // DESPUÉS de la decisión del guardrail y no en el `exec_rx = None` de
@@ -703,7 +774,7 @@ impl App {
         }
         .replace("{cmd}", &cmd);
         self.send_raw(ti, format!(
-            "He ejecutado el comando que propusiste. {donde} {cola}{historial}"
+            "He ejecutado el comando que propusiste. {donde}{comprobado} {cola}{historial}"
         ));
         // Y el carril queda libre para quien lo esperaba. Esta pestaña no —
         // acaba de abrir turno y su propio cierre la reintenta—; las otras

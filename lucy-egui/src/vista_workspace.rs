@@ -90,7 +90,15 @@ impl App {
 
         for s in &self.tabs[self.tab].ws.plan {
             let (glyph, col) = match s.status {
-                StepStatus::Done => ("✓", theme::acc()),
+                // «HECHO» NO ERA UNA SOLA COSA, y el mismo tic verde lo tapaba:
+                // un paso que salió con cero y cuya comprobación dice que nada se
+                // movió no puede pintarse igual que uno verificado. Ver
+                // `lucy_core::verify`.
+                StepStatus::Done => match &s.efecto {
+                    lucy_core::verify::Efecto::SinCambio => ("=", theme::amber()),
+                    lucy_core::verify::Efecto::NoComprobable(_) => ("✓", theme::amber()),
+                    _ => ("✓", theme::acc()),
+                },
                 StepStatus::Running => ("▸", theme::acc()),
                 StepStatus::Error => ("✕", theme::red()),
                 StepStatus::Pending => ("○", theme::disabled()),
@@ -119,6 +127,23 @@ impl App {
                                 .monospace()
                                 .color(theme::txt2()),
                         );
+                    }
+                    // QUÉ EFECTO TUVO, PEGADO AL PASO. El glifo de la
+                    // izquierda dice que el comando terminó; esta línea dice si el
+                    // sistema se movió, y con qué se miró — que es lo que permite
+                    // no creérselo.
+                    if let Some(frase) = frase_efecto(&s.efecto, &s.comprobacion) {
+                        ui.add_space(3.0);
+                        row(ui, 15.0, |ui| {
+                            ui.spacing_mut().item_spacing.x = 5.0;
+                            let c = match &s.efecto {
+                                lucy_core::verify::Efecto::Verificado => theme::acc(),
+                                _ => theme::amber(),
+                            };
+                            ui.label(
+                                egui::RichText::new(&frase).size(theme::FS_MICRO).color(c),
+                            );
+                        });
                     }
                     // Por qué ESTE paso no lo va a dar Lucy sola.
                     //

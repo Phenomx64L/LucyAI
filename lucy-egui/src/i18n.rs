@@ -425,6 +425,13 @@ pub const FRASES: &[Frase] = &[
         "1M de contexte, coût réduit",
         "1M Kontext, geringere Kosten",
     ),
+    f!(
+        "ANTES\n{antes}\n\nDESPUÉS\n{despues}",
+        "BEFORE\n{antes}\n\nAFTER\n{despues}",
+        "ANTES\n{antes}\n\nDEPOIS\n{despues}",
+        "AVANT\n{antes}\n\nAPRÈS\n{despues}",
+        "VORHER\n{antes}\n\nNACHHER\n{despues}",
+    ),
     f!("AVISOS", "WARNINGS", "AVISOS", "AVERTISSEMENTS", "WARNUNGEN"),
     f!(
         "Abierto y ligero",
@@ -846,6 +853,13 @@ pub const FRASES: &[Frase] = &[
         "Diese Aufnahme mit der Baseline vergleichen",
     ),
     f!("Compliance", "Compliance", "Conformidade", "Conformité", "Compliance"),
+    f!(
+        "Comprobación",
+        "Check",
+        "Verificação",
+        "Vérification",
+        "Prüfung",
+    ),
     f!(
         "Comprobar que responde y con qué sistema",
         "Check it responds and on what system",
@@ -3480,6 +3494,13 @@ pub const FRASES: &[Frase] = &[
         "commandes enchaînées sans approbation, par ordre donné",
         "verkettete Befehle ohne Freigabe, der Reihe nach",
     ),
+    f!(
+        "comprobación",
+        "check",
+        "verificação",
+        "vérification",
+        "Prüfung",
+    ),
     f!("conectando…", "connecting…", "a ligar…", "connexion…", "verbinde…"),
     f!("configurada", "configured", "configurada", "configuré", "konfiguriert"),
     f!(
@@ -3776,6 +3797,13 @@ pub const FRASES: &[Frase] = &[
     f!("modo {p}", "{p} mode", "modo {p}", "mode {p}", "Modus {p}"),
     f!("nada pendiente", "nothing pending", "nada pendente", "rien en attente", "nichts offen"),
     f!("no responde", "not responding", "não responde", "ne répond pas", "antwortet nicht"),
+    f!(
+        "no se pudo comprobar: {motivo}",
+        "could not be checked: {motivo}",
+        "não foi possível verificar: {motivo}",
+        "impossible de vérifier : {motivo}",
+        "nicht überprüfbar: {motivo}",
+    ),
     f!("no vale", "not valid", "não serve", "invalide", "ungültig"),
     f!("nombre", "name", "nome", "nom", "Name"),
     f!("nuevo", "new", "novo", "nouveau", "neu"),
@@ -3832,6 +3860,13 @@ pub const FRASES: &[Frase] = &[
         "sem atividade em 30 dias",
         "aucune activité en 30 jours",
         "keine Aktivität in 30 Tagen",
+    ),
+    f!(
+        "sin cambio: «{cmd}» dice lo mismo que antes",
+        "no change: «{cmd}» says the same as before",
+        "sem alteração: «{cmd}» diz o mesmo que antes",
+        "aucun changement : «{cmd}» dit la même chose qu'avant",
+        "keine Änderung: «{cmd}» sagt dasselbe wie vorher",
     ),
     f!("sin clave", "no key", "sem chave", "sans clé", "ohne Schlüssel"),
     f!(
@@ -3932,6 +3967,13 @@ pub const FRASES: &[Frase] = &[
         "überfällig: läuft bei der nächsten Prüfung",
     ),
     f!("ventana {pct} %", "window {pct}%", "janela {pct} %", "fenêtre {pct} %", "Fenster {pct} %"),
+    f!(
+        "verificado: «{cmd}» ya no dice lo mismo",
+        "verified: «{cmd}» no longer says the same",
+        "verificado: «{cmd}» já não diz o mesmo",
+        "vérifié : «{cmd}» ne dit plus la même chose",
+        "verifiziert: «{cmd}» sagt nicht mehr dasselbe",
+    ),
     f!("visto 1 vez", "seen once", "visto 1 vez", "vu 1 fois", "1-mal gesehen"),
     f!("visto {n} veces", "seen {n} times", "visto {n} vezes", "vu {n} fois", "{n}-mal gesehen"),
     f!(
