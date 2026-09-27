@@ -23,13 +23,54 @@ este trabajo había metido y sacado antes de publicar nada; ésas no se listan
 aquí, porque nadie que instale la 2.1.1 las ha tenido. Cada arreglo tiene una
 prueba, y cada prueba se ha visto fallar deshaciendo su arreglo.
 
-Y cuatro cosas nuevas. Tres son de lo mismo: piezas que estaban construidas y
+Y cinco cosas nuevas. Tres son de lo mismo: piezas que estaban construidas y
 nadie usaba. El **núcleo de memoria** —lo que Lucy da por sabido en todos los
 turnos— tenía su tabla, su decaimiento y su renderizador, y cero filas porque no
 había forma de escribir una. Los **avisos del vigilante** se registraban y no
 había dónde leerlos. Y el **catálogo de modelos** ofrecía ocho que ya no
-responden. La cuarta no estaba: **Lucy ya sabe cuánto contexto lleva gastado**, y
-el operador lo ve en la barra.
+responden. Las otras dos no estaban: **Lucy ya sabe cuánto contexto lleva
+gastado**, y el operador lo ve en la barra; y **un paso que cambia algo se
+comprueba**, así que «hecho» ya no quiere decir sólo que el comando salió con
+cero.
+
+### Feat — «hecho» ya no quiere decir «el comando salió con cero»
+
+`Stop-Service` sobre un servicio que ya estaba parado sale con cero.
+`Set-ItemProperty` sobre la rama equivocada del registro, también. Y un `New-Item
+-Force` sobre una carpeta que ya existía, también. Lucy leía ese cero, lo daba por
+**hecho** y pasaba al paso siguiente: el tic verde del plan significaba «PowerShell
+no protestó», que es otra cosa que «el cambio ocurrió», y las dos se pintaban
+igual.
+
+Ahora, cuando un paso cambia algo, Lucy escribe **con qué se comprueba** —un
+comando de sólo lectura, el que ella sabe que hay que mirar— y el arnés lo corre
+**antes del cambio y después**, y compara las dos salidas. En el plan:
+
+- **✓ verificado** — la salida cambió, así que algo se movió.
+- **= sin cambio**, en ámbar — la salida es idéntica antes y después: o ya estaba
+  así, o el comando no hizo lo que parecía. Es exactamente el caso que antes
+  llevaba el mismo tic verde que el bueno.
+- **no se pudo comprobar**, en ámbar y con el motivo.
+- Y **sin comprobar**, como hasta ahora, cuando no hay un comando que lo mire. Eso
+  no es un fallo, y a Lucy se le dice expresamente que no se invente uno: «sin
+  comprobar» es una respuesta honesta y un «verificado» falso no lo es.
+
+Debajo del paso va la frase **con el comando dentro**, y las dos salidas enteras
+quedan en el carril de Ejecución. Sin ellas, «verificado» sería una palabra que
+nadie puede desmentir.
+
+**La comprobación mira y nada más.** Se corre dos veces y sin que nadie la
+apruebe, así que cualquier cosa que toque el sistema se rechaza —con el mismo
+criterio con el que el automático decide qué puede correr solo— y se dice por qué.
+Nunca pasa por el UAC, aunque el cambio sí: tres ventanas de Windows por un clic de
+aprobación es como se aprende a aceptarlas sin leerlas, y lo que sólo se ve como
+administrador se queda sin comprobar. Y va a la **misma máquina** que el cambio,
+que en un paso remoto es la mitad de lo que se comprueba.
+
+El resultado vuelve a Lucy en el turno siguiente, en palabras: con «sin cambio» se
+le dice además que no repita el comando igual. Lo que la comprobación vio se queda
+en el panel del operador — una comprobación puede imprimir una cadena de conexión,
+y eso no viaja al proveedor.
 
 ### Feat — el núcleo de memoria tiene dueño, y por fin lo lee alguien
 
