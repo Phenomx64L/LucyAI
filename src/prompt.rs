@@ -591,6 +591,21 @@ impl Section for Actions {
              hacer de un tirón: una sola lectura sale más barata leyéndola.\n\
              Esas y ninguna más: lo que pidas con otro nombre no lo va a cumplir \
              nadie, y te quedarás esperando un resultado que no llega.\n\
+             CÓMO SE COMPRUEBA UN CAMBIO. Que un comando salga con cero no es que \
+             haya cambiado algo: `Stop-Service` sobre un servicio ya parado sale \
+             con cero, y `Set-ItemProperty` sobre la rama equivocada también. \
+             Cuando un <EXECUTE> CAMBIE algo, escribe DETRÁS \
+             <VERIFY>comando de solo lectura</VERIFY>: se corre antes del cambio y \
+             después, y se comparan las dos salidas. En el turno siguiente se te \
+             dice si cambió, si quedó igual o si no se pudo comprobar.\n\
+             Tres reglas. La comprobación MIRA y nada más —`Get-`, `Test-Path`, \
+             `ipconfig`—: cualquier cosa que toque el sistema se rechaza, porque \
+             corre dos veces y sin que nadie la apruebe. Tiene que dar la MISMA \
+             salida si nada cambia, así que no valen relojes, contadores ni \
+             tiempos de actividad. Y mira lo que el paso CAMBIA, no si el comando \
+             existe: después de arrancar un servicio, su estado. Si el cambio no \
+             se puede comprobar con un comando, no pongas la etiqueta: «sin \
+             comprobar» es una respuesta honesta y «verificado» falso no lo es.\n\
              Cuando el operador te enseñe un PROCEDIMIENTO —cómo se hace algo aquí, en \
              esta casa— y te diga que lo apuntes, guárdalo con \
              <LEARN>cuándo aplica|comando|qué responder</LEARN>. Queda propuesto en \
@@ -1743,6 +1758,22 @@ mod tests {
         // parta por ella: no habría segunda mitad.
         let p = build(&Ctx::default());
         assert!(!p.contains(CACHE_BOUNDARY));
+    }
+
+    #[test]
+    fn se_le_pide_comprobar_el_cambio_y_se_le_dice_como() {
+        let _s = serie();
+        // La etiqueta sin la instrucción no la usaría nadie: el arnés sabría
+        // comprobar y el modelo no sabría pedirlo. Y las tres reglas importan:
+        // sin la de solo lectura, un destructivo entra por la puerta de al lado;
+        // sin la de salida estable, un reloj hace «verificado» de cualquier cosa;
+        // y sin el permiso de NO ponerla, inventaría comprobaciones.
+        let p = build(&Ctx::default());
+        assert!(p.contains("<VERIFY>"), "no se le dice que existe");
+        assert!(p.contains("antes del cambio y después"), "no se le dice cuándo se corre");
+        assert!(p.contains("solo lectura"), "no se le dice que tiene que mirar y nada más");
+        assert!(p.contains("MISMA salida"), "no se le pide una comprobación estable");
+        assert!(p.contains("no pongas la etiqueta"), "no se le deja no comprobar");
     }
 
     #[test]

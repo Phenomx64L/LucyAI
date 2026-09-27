@@ -42,6 +42,20 @@ pub enum TagKind {
     Learn,
     Remember,
     FileContent,
+    /// Como se comprueba que el cambio del paso anterior OCURRIO.
+    ///
+    /// ── POR QUE LA ESCRIBE EL MODELO ─────────────────────────────────────
+    ///
+    /// «Hecho» significaba «PowerShell devolvio cero», y eso no es lo mismo:
+    /// `Stop-Service` sobre un servicio que no existe sale con cero, y
+    /// `Set-ItemProperty` sobre una rama equivocada tambien. El arnes no puede
+    /// saber que mirar —depende de lo que se estaba cambiando— y el modelo si:
+    /// lo acaba de escribir el.
+    ///
+    /// Va JUNTO al `<EXECUTE>` que comprueba, y el arnes la corre antes y
+    /// despues para comparar. Tiene que ser de solo lectura; lo mira
+    /// `verify::comprobacion_valida`.
+    Verify,
     /// Lucy retira los pasos que ella misma dejo pendientes.
     ///
     /// ── POR QUE LO DECIDE ELLA Y NO EL ARNES ─────────────────────────────
@@ -78,6 +92,7 @@ impl TagKind {
             Self::Learn => "LEARN",
             Self::Remember => "REMEMBER",
             Self::FileContent => "FILECONTENT",
+            Self::Verify => "VERIFY",
             Self::Cancel => "CANCEL",
         }
     }
@@ -331,6 +346,7 @@ pub fn extract_tags(text: &str) -> Vec<Tag> {
         // El cuerpo es el MOTIVO, en una linea: acaba en el plan, donde el
         // operador lee por que un paso no llego a correr.
         (TagKind::Cancel, true),
+        (TagKind::Verify, true),
         // FILECONTENT NO se recorta: es el contenido literal de un fichero que
         // se va a escribir, y quitarle los espacios de los extremos cambiaría
         // el fichero. El original tampoco lo recorta.
@@ -406,7 +422,7 @@ pub fn detect_code_gen_intent(text: &str) -> bool {
 }
 
 /// Todas las etiquetas que hay que quitar de lo que ve el operador.
-const HIDDEN: [&str; 12] = [
+const HIDDEN: [&str; 13] = [
     "execute_remote", // ANTES que `execute`: ver la nota de abajo.
     "execute_cmd",
     "execute_wmic",
@@ -418,6 +434,10 @@ const HIDDEN: [&str; 12] = [
     "learn",
     "remember",
     "filecontent",
+    // La comprobacion no se pinta en la conversacion: lo que el operador tiene
+    // que ver es su RESULTADO —si el cambio ocurrio—, no el comando con el que
+    // se miro, que ya sale en el carril del paso.
+    "verify",
     "thought",
 ];
 
@@ -545,6 +565,69 @@ pub fn parse_tool(content: &str) -> (String, String) {
         None => (content.trim().to_string(), String::new()),
         Some(i) => (content[..i].trim().to_string(), content[i + 1..].to_string()),
     }
+}
+
+/// Con qué `<EXECUTE>` va cada `<VERIFY>`: el que lo PRECEDE en el texto.
+///
+/// Devuelve `(índice del execute, comando de comprobación)`, con el índice
+/// contado sobre los `<EXECUTE>` en el orden en que aparecen —el mismo en que los
+/// devuelve `extract_tags`—.
+///
+/// ── POR QUÉ EL DE ANTES Y NO EL DE DESPUÉS ──────────────────────────────────
+///
+/// Porque es como se escribe: primero el cambio y luego cómo se comprueba. Una
+/// comprobación suelta al principio del texto, sin ningún `<EXECUTE>` delante, no
+/// se sabe a qué paso iría: se descarta en vez de adivinar.
+pub fn comprobaciones(text: &str) -> Vec<(usize, String)> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let low = text.to_ascii_lowercase();
+    // ── EN EL ORDEN EN QUE LOS REPARTE `extract_tags`, QUE NO ES EL DEL TEXTO ─
+    //
+    // Ése da primero los `<EXECUTE…>` locales ordenados por posición y DESPUÉS
+    // los remotos, sea cual sea el orden en que se escribieron. El índice de aquí
+    // es lo único que tiene el llamante para saber de qué paso se habla, así que
+    // contarlo sobre el texto señalaría al paso de al lado en cuanto una
+    // respuesta mezcle las dos clases — y comprobar el paso equivocado es peor
+    // que no comprobar: diría «verificado» de un cambio que nadie miró.
+    let mut execs: Vec<usize> = Vec::new();
+    for kind in EXEC_KINDS {
+        for f in scan(text, &low, &kind.name().to_ascii_lowercase()) {
+            if f.attrs.is_empty() {
+                execs.push(f.start);
+            }
+        }
+    }
+    execs.sort_unstable();
+    for f in scan(text, &low, "execute_remote") {
+        if attr(f.attrs, "target").is_some() {
+            execs.push(f.start);
+        }
+    }
+
+    let mut out = Vec::new();
+    for f in scan(text, &low, "verify") {
+        if !f.attrs.is_empty() {
+            continue;
+        }
+        let cmd = f.body.trim();
+        if cmd.is_empty() {
+            continue;
+        }
+        // El que empieza MÁS TARDE de los que empiezan antes que esta
+        // comprobación: el paso al que se le pegó. Por posición y no por orden de
+        // la lista, que ya no va ordenada.
+        if let Some((i, _)) = execs
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| **p < f.start)
+            .max_by_key(|(_, p)| **p)
+        {
+            out.push((i, cmd.to_string()));
+        }
+    }
+    out
 }
 
 /// ¿Hay alguna etiqueta accionable? La comprobación barata de la V2.
@@ -939,5 +1022,107 @@ mod retirar_pasos {
         assert_eq!(t.len(), 2, "se perdio una: {t:?}");
         assert!(t.iter().any(|x| x.kind == TagKind::Cancel));
         assert!(t.iter().any(|x| x.kind == TagKind::Execute));
+    }
+}
+
+#[cfg(test)]
+mod comprobaciones_de_un_cambio {
+    use super::*;
+
+    #[test]
+    fn cada_comprobacion_va_con_el_execute_que_la_precede() {
+        // Es como se escribe: primero el cambio, luego cómo se comprueba.
+        let t = "Arranco el spooler.\n\
+                 <EXECUTE>Start-Service Spooler</EXECUTE>\n\
+                 <VERIFY>Get-Service Spooler</VERIFY>\n\
+                 Y de paso mido el disco.\n\
+                 <EXECUTE>Get-PSDrive C</EXECUTE>";
+        assert_eq!(comprobaciones(t), vec![(0, "Get-Service Spooler".to_string())]);
+
+        // Con dos cambios, cada comprobación va con el suyo.
+        let t = "<EXECUTE>Start-Service A</EXECUTE><VERIFY>Get-Service A</VERIFY>\n\
+                 <EXECUTE>Start-Service B</EXECUTE><VERIFY>Get-Service B</VERIFY>";
+        assert_eq!(
+            comprobaciones(t),
+            vec![(0, "Get-Service A".to_string()), (1, "Get-Service B".to_string())]
+        );
+
+        // El índice es el de `extract_tags`, que los da en el orden del texto.
+        let todos = extract_tags(t);
+        let execs: Vec<&str> = todos
+            .iter()
+            .filter(|x| x.kind == TagKind::Execute)
+            .map(|x| x.content.as_str())
+            .collect();
+        assert_eq!(execs, ["Start-Service A", "Start-Service B"]);
+    }
+
+    #[test]
+    fn el_indice_es_el_del_recorrido_y_no_el_del_texto() {
+        // `extract_tags` reparte los locales primero y los remotos después, sea
+        // cual sea el orden en que se escribieron. Contar sobre el texto
+        // señalaría al paso de al lado, y una comprobación pegada al paso
+        // equivocado diría «verificado» de un cambio que nadie miró.
+        let t = "<EXECUTE_REMOTE target=\"srv1\">Restart-Service W3SVC</EXECUTE_REMOTE>\
+                 <VERIFY>Get-Service W3SVC</VERIFY>\
+                 <EXECUTE>Start-Service Spooler</EXECUTE>\
+                 <VERIFY>Get-Service Spooler</VERIFY>";
+        let etiquetas = extract_tags(t);
+        // El local sale PRIMERO aunque se escribió segundo: eso es lo que hace
+        // falsa la cuenta del texto.
+        assert_eq!(etiquetas[0].content, "Start-Service Spooler");
+        assert_eq!(etiquetas[1].content, "Restart-Service W3SVC");
+        let c = comprobaciones(t);
+        assert_eq!(
+            c,
+            vec![
+                (1, "Get-Service W3SVC".to_string()),
+                (0, "Get-Service Spooler".to_string()),
+            ]
+        );
+        // Y cada comprobación mira el servicio de SU paso.
+        for (i, cmd) in c {
+            let paso = etiquetas[i].content.clone();
+            let servicio = paso.split_whitespace().last().unwrap();
+            assert!(cmd.contains(servicio), "«{cmd}» no mira «{paso}»");
+        }
+    }
+
+    #[test]
+    fn una_comprobacion_suelta_no_se_le_cuelga_a_nadie() {
+        // Sin ningún `<EXECUTE>` delante no se sabe a qué paso iría: se descarta
+        // en vez de adivinar. Colgársela al de después seria comprobar un cambio
+        // que todavía no ha ocurrido.
+        assert!(comprobaciones("<VERIFY>Get-Service Spooler</VERIFY>").is_empty());
+        assert!(comprobaciones("<VERIFY>Get-Service A</VERIFY><EXECUTE>Start-Service A</EXECUTE>").is_empty());
+        // Y una vacía tampoco cuenta.
+        assert!(comprobaciones("<EXECUTE>x</EXECUTE><VERIFY>  </VERIFY>").is_empty());
+        assert!(comprobaciones("").is_empty());
+    }
+
+    #[test]
+    fn la_comprobacion_no_se_pinta_en_la_conversacion() {
+        // Lo que el operador tiene que ver es su RESULTADO —si el cambio
+        // ocurrió—, no el comando con el que se miró: ése ya sale en el carril
+        // del paso.
+        let c = clean_display(
+            "Arranco el spooler.\n<EXECUTE>Start-Service Spooler</EXECUTE>\n\
+             <VERIFY>Get-Service Spooler</VERIFY>\nListo.",
+        );
+        assert!(!c.text.contains("VERIFY"), "{}", c.text);
+        assert!(!c.text.contains("Get-Service"), "{}", c.text);
+        assert!(c.text.contains("Arranco el spooler"));
+        assert!(c.text.contains("Listo."));
+    }
+
+    #[test]
+    fn la_etiqueta_tambien_se_extrae_como_las_demas() {
+        // `extract_tags` la devuelve por si alguien la quiere sin emparejar —el
+        // panel de artefactos, una traza—, y su nombre es el que se escribe.
+        let t = extract_tags("<EXECUTE>x</EXECUTE><VERIFY>Get-Service A</VERIFY>");
+        let v: Vec<&Tag> = t.iter().filter(|x| x.kind == TagKind::Verify).collect();
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].content, "Get-Service A");
+        assert_eq!(TagKind::Verify.name(), "VERIFY");
     }
 }

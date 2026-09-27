@@ -169,6 +169,8 @@ pub mod tools;
 pub mod health;
 /// La conversación que viaja al modelo, y su recorte.
 pub mod turns;
+/// Comprobar que un cambio OCURRIÓ, y no solo que el comando salió con cero.
+pub mod verify;
 /// Dónde trabaja Lucy cuando no se le dice dónde. Antes eran cuatro sitios que
 /// no coincidían, y el que ganaba era la carpeta de instalación.
 pub mod workdir;

@@ -42,6 +42,18 @@ pub struct PlanStep {
     /// Duración, una vez terminado.
     pub ms: Option<u64>,
     pub ts: u64,
+    /// El comando de solo lectura con el que se comprueba que el cambio ocurrió,
+    /// tal como lo escribió el modelo en su `<VERIFY>`. Vacío = no lo escribió.
+    pub comprobacion: String,
+    /// Qué se sabe del efecto del paso. Ver `verify::Efecto`.
+    ///
+    /// ── «HECHO» NO ERA UNA SOLA COSA ────────────────────────────────────────
+    ///
+    /// `Done` quería decir «PowerShell devolvió cero», y eso pasa igual cuando el
+    /// cambio ocurrió, cuando el servicio ya estaba como se quería y cuando se
+    /// tocó la rama equivocada del registro. Tres cosas distintas con el mismo
+    /// tic verde.
+    pub efecto: crate::verify::Efecto,
     /// Por qué este paso necesita que lo mire una persona, si lo necesita.
     ///
     /// `None` es lo normal y significa que puede correr solo cuando la pestaña
@@ -272,6 +284,22 @@ impl Workspace {
         }
         self.plan.push(step);
         id
+    }
+
+    /// Anota lo que se sabe del efecto de un paso. `false` si ese paso ya no
+    /// está —la pestaña pudo cerrarse mientras la comprobación corría—.
+    ///
+    /// Aparte de `plan_update` porque son dos cosas distintas: una dice que el
+    /// comando terminó y con qué código, y ésta si el cambio se ve. Un paso puede
+    /// estar `Done` y sin comprobar, que es lo normal.
+    pub fn plan_efecto(&mut self, id: &str, efecto: crate::verify::Efecto) -> bool {
+        match self.plan.iter_mut().find(|s| s.id == id) {
+            Some(s) => {
+                s.efecto = efecto;
+                true
+            }
+            None => false,
+        }
     }
 
     pub fn exec_push(&mut self, mut e: ExecEntry) {
