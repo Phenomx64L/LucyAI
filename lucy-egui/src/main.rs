@@ -582,6 +582,10 @@ struct PromptInput {
     /// Los patrones que Lucy sacó de su propio historial. Misma razón que los
     /// principios para leerse aquí: es una consulta de una tabla pequeña.
     insights: String,
+    /// Lo que se midió al mandar el turno ANTERIOR, ya en una frase. Vacío = no
+    /// hay medida todavía. Ver la sección `Contexto` del núcleo: la de este turno
+    /// no puede ser, porque el presupuesto depende del tamaño de este prompt.
+    contexto: String,
     /// El bloque del NÚCLEO de memoria, ya renderizado. Lo que Lucy da por sabido
     /// en todos los turnos: el dominio, los servidores que importan, cómo quiere
     /// el operador que se le hable.
@@ -641,6 +645,7 @@ impl PromptInput {
             // NO DEPENDE DE LA PREGUNTA, como los principios: es lo que Lucy da
             // por sabido. Y va en la parte ESTABLE del prompt, así que la caché
             // lo cubre hasta que el operador lo edite.
+            contexto: &self.contexto,
             nucleo: &self.nucleo,
             tono: self.tono,
             presupuesto: self.presupuesto,
@@ -1739,6 +1744,12 @@ struct ChatTab {
     /// como no hay más de un cristal por sesión, la de mañana no se cristalizaría
     /// nunca.
     sesion: String,
+    /// Lo que se midió al mandar el último turno: cuánto de la ventana iba
+    /// ocupado y qué se quedó fuera. `None` = todavía no se ha mandado ninguno.
+    ///
+    /// ES POR PESTAÑA porque la ventana se gasta por conversación, y es la
+    /// conversación lo que hay que resumir o partir cuando se llena.
+    contexto: Option<lucy_core::turns::Recorte>,
     /// Tokens cobrados en esta pestaña, para el contador de coste.
     tokens_in: u32,
     tokens_out: u32,
@@ -1894,6 +1905,7 @@ impl ChatTab {
             drain: drain::Drain::default(),
             rec: None,
             tr_rx: None,
+            contexto: None,
             tokens_in: 0,
             tokens_out: 0,
             coste: Some(0.0),
@@ -6699,6 +6711,11 @@ impl App {
                         // El coste se acumula por PESTAÑA: cada conversación
                         // es una tarea, y saber que una costó dos dólares es
                         // útil de una forma que un total global no.
+                        // LO QUE SE LE MANDÓ, MEDIDO. No viene del proveedor: lo
+                        // calcula Lucy justo antes de mandar, y llega antes que el
+                        // primer token para que la pestaña pueda decirlo aunque el
+                        // turno acabe en un error.
+                        lucy_core::chat::ChatEvent::Contexto(r) => t.contexto = Some(r),
                         lucy_core::chat::ChatEvent::Usage(u) => {
                             // La entrada ENTERA en el contador de tokens: lo
                             // cacheado son tokens del prompt igual que los demás.
@@ -7656,6 +7673,41 @@ impl eframe::App for App {
                                 "Modo privacidad: nada sale de este equipo. Solo modelos \
                                  locales de Ollama. Se apaga con /privacy.",
                             ));
+                        }
+                        // ── CUÁNTO CONTEXTO LLEVA ESTA CONVERSACIÓN ────────
+                        //
+                        // `fit` recortaba y seguía: una conversación larga empezaba
+                        // a perder turnos sin que cambiara nada en la pantalla, y
+                        // ése es justo el momento de resumir o abrir otra pestaña —
+                        // una decisión del operador, no de Lucy.
+                        //
+                        // Solo desde la mitad: por debajo es ruido, y lo que este
+                        // hueco tiene que decir es «se está llenando».
+                        if let Some(r) = self.tabs[self.tab].contexto {
+                            if let Some(pct) = r.porcentaje().filter(|p| *p >= 50) {
+                                ui.add_space(10.0);
+                                let aviso = pct >= 85 || r.omitidos > 0;
+                                let mut ayuda = i18n::tr(
+                                    "Cuánto de la ventana del modelo iba ocupado en el último turno.",
+                                )
+                                .to_string();
+                                if r.omitidos > 0 {
+                                    ayuda.push(' ');
+                                    ayuda.push_str(&i18n::trf(
+                                        "No cupieron {n} turnos de la conversación: resume o abre otra pestaña.",
+                                        &[("n", &r.omitidos.to_string())],
+                                    ));
+                                }
+                                ui.label(
+                                    egui::RichText::new(i18n::trf(
+                                        "ventana {pct} %",
+                                        &[("pct", &pct.to_string())],
+                                    ))
+                                    .color(if aviso { theme::amber() } else { theme::txt3() })
+                                    .size(theme::FS_BAR),
+                                )
+                                .on_hover_text(ayuda);
+                            }
                         }
                         // El contador de pasos SOLO aparece con el automático
                         // encendido, y entonces siempre. Es la única señal
@@ -11319,6 +11371,32 @@ impl App {
             hosts: prompt::hosts_block(&self.remote_hosts),
             skills_cat: lucy_core::skills::catalog(&self.skills),
             principles: lucy_core::principles::render(None),
+            // PROPIOCEPCIÓN: lo que se midió al mandar el turno anterior de ESTA
+            // pestaña. Sin esto, Lucy no sabía cuánto contexto llevaba gastado y
+            // no podía decidir que toca resumir.
+            contexto: match self.tabs[ti].contexto {
+                Some(r) => {
+                    let mut s = match r.porcentaje() {
+                        Some(pct) => i18n::trf(
+                            "De tu ventana de contexto iba ocupado el {pct} %.",
+                            &[("pct", &pct.to_string())],
+                        ),
+                        None => String::new(),
+                    };
+                    if r.omitidos > 0 {
+                        if !s.is_empty() {
+                            s.push(' ');
+                        }
+                        s.push_str(&i18n::trf(
+                            "En el turno anterior no cupieron {n} turnos de esta conversación: si \
+                             hace falta lo de antes, resume o abre otra pestaña.",
+                            &[("n", &r.omitidos.to_string())],
+                        ));
+                    }
+                    s
+                }
+                None => String::new(),
+            },
             nucleo: lucy_core::memory::render_core(),
             // LO QUE LUCY GENERALIZÓ, DE VUELTA A LA CONVERSACIÓN. Se destilaban
             // a diario con el modelo local y acababan en filas que solo se veían
@@ -14136,6 +14214,7 @@ mod layout {
     /// tarjeta?" en algo que un test puede contestar — que es justo la clase de
     /// fallo que ni el compilador ve ni una captura de pantalla pilla a tiempo.
     fn measure(width: f32, add: impl Fn(&mut egui::Ui)) -> egui::Rect {
+        let _t = turno_del_acento();
         let ctx = egui::Context::default();
         theme::apply(&ctx);
         let input = egui::RawInput {
@@ -14862,6 +14941,19 @@ mod layout {
     /// borde derecho caía donde debía y aun así se leía «Activad» con la
     /// píldora encima. Lo que falla es lo que se dibuja DENTRO, y para verlo
     /// hay que mirar la lista de formas que egui acaba emitiendo.
+    /// De uno en uno los que miran el ACENTO.
+    ///
+    /// `theme::set_paleta` escribe un atomico global, y `pintura` reconoce la
+    /// pildora por su relleno comparandolo con `theme::acc()`. Con el test de
+    /// paletas corriendo en paralelo, la pildora se pinta con un acento y se busca
+    /// con el otro: salen CERO pildoras y el fallo culpa a un test distinto cada
+    /// vez. Se veia una pasada de cada cuatro.
+    static ACENTO: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn turno_del_acento() -> std::sync::MutexGuard<'static, ()> {
+        ACENTO.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn pintura(
         ancho: f32,
         add: impl Fn(&mut egui::Ui),
@@ -15383,6 +15475,9 @@ mod layout {
 
     #[test]
     fn cambiar_de_paleta_cambia_todo_el_acento_a_la_vez() {
+        // EL MISMO TURNO que los que cuentan pildoras: este cambia el acento
+        // global, y ellos reconocen la pildora por su color.
+        let _t = turno_del_acento();
         // El acento vive en cinco funciones y todas tienen que moverse juntas:
         // una que se quedara con el color viejo dejaría un chip verde en una
         // interfaz violeta, y eso es peor que no poder cambiar el color.
@@ -18248,6 +18343,25 @@ mod la_pestana_que_habla {
         // porque el dato ya no esta no vigila nada.
         assert!(cuerpo.contains("self.tabs[ti].auto"), "ya no se manda el modo");
         assert!(cuerpo.contains("self.tabs[ti].loops"), "ya no se manda el presupuesto");
+    }
+
+    #[test]
+    fn lo_que_se_midio_del_contexto_vuelve_a_la_pestana_y_al_prompt() {
+        // PROPIOCEPCION. `fit` recortaba y seguia: ni Lucy sabia cuanto contexto
+        // llevaba gastado ni el operador que su conversacion habia empezado a
+        // perder turnos. La medida se calcula en el nucleo y llega por el canal
+        // del turno; aqui se guarda en SU pestana y vuelve al prompt siguiente.
+        let p = crate::fuente_sin_pruebas::produccion(include_str!("main.rs"));
+        assert!(
+            p.contains("ChatEvent::Contexto(r) => t.contexto = Some(r)"),
+            "la medida del contexto no se guarda en la pestana"
+        );
+        let cuerpo = cuerpo_de("fn prompt_input(&self, ti: usize) -> PromptInput {");
+        assert!(
+            cuerpo.contains("self.tabs[ti].contexto"),
+            "el prompt no lleva la medida de SU pestana:
+{cuerpo}"
+        );
     }
 
     #[test]

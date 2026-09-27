@@ -948,6 +948,13 @@ pub const FRASES: &[Frase] = &[
     ),
     f!("Crítico", "Critical", "Crítico", "Critique", "Kritisch"),
     f!(
+        "Cuánto de la ventana del modelo iba ocupado en el último turno.",
+        "How much of the model’s window was in use on the last turn.",
+        "Quanto da janela do modelo ia ocupado no último turno.",
+        "Quelle part de la fenêtre du modèle était occupée au dernier tour.",
+        "Wie viel vom Fenster des Modells im letzten Zug belegt war.",
+    ),
+    f!(
         "Código y Razonamiento",
         "Code and Reasoning",
         "Código e Raciocínio",
@@ -985,6 +992,13 @@ pub const FRASES: &[Frase] = &[
         "Painel do sistema",
         "Tableau de bord système",
         "System-Übersicht",
+    ),
+    f!(
+        "De tu ventana de contexto iba ocupado el {pct} %.",
+        "{pct}% of your context window was in use.",
+        "Da tua janela de contexto ia ocupado {pct} %.",
+        "{pct} % de ta fenêtre de contexte était occupé.",
+        "{pct} % deines Kontextfensters waren belegt.",
     ),
     f!(
         "Declara que este equipo está como debe. A partir de aquí se puede ver qué cambia.",
@@ -1371,6 +1385,13 @@ pub const FRASES: &[Frase] = &[
         "Começamos",
         "On commence",
         "Wir fangen an",
+    ),
+    f!(
+        "En el turno anterior no cupieron {n} turnos de esta conversación: si hace falta lo de antes, resume o abre otra pestaña.",
+        "{n} turns of this conversation did not fit last turn: if you need what came before, summarise or open another tab.",
+        "No turno anterior não couberam {n} turnos desta conversa: se precisas do anterior, resume ou abre outro separador.",
+        "Au tour précédent, {n} tours de cette conversation n'ont pas tenu : s'il te faut ce qui précède, résume ou ouvre un autre onglet.",
+        "Im letzten Zug haben {n} Züge dieses Gesprächs nicht gepasst: wenn du das Frühere brauchst, fasse zusammen oder öffne einen weiteren Tab.",
     ),
     f!("Encendido hace {t}", "Uptime {t}", "Ligado há {t}", "Allumé depuis {t}", "Läuft seit {t}"),
     f!("Enviar", "Send", "Enviar", "Envoyer", "Senden"),
@@ -2256,6 +2277,13 @@ pub const FRASES: &[Frase] = &[
         "Não conheço o modelo `{id}`. O seletor de modelos mostra os que há, incluindo os do Ollama instalados neste equipamento.",
         "Je ne connais pas le modèle `{id}`. Le sélecteur de modèles montre ceux qui existent, y compris les modèles Ollama installés sur cette machine.",
         "Das Modell `{id}` kenne ich nicht. Der Modellwähler zeigt die verfügbaren, einschließlich der auf diesem Rechner installierten Ollama-Modelle.",
+    ),
+    f!(
+        "No cupieron {n} turnos de la conversación: resume o abre otra pestaña.",
+        "{n} turns of the conversation did not fit: summarise or open another tab.",
+        "Não couberam {n} turnos da conversa: resume ou abre outro separador.",
+        "{n} tours de la conversation n'ont pas tenu : résume ou ouvre un autre onglet.",
+        "{n} Züge des Gesprächs haben nicht gepasst: fasse zusammen oder öffne einen weiteren Tab.",
     ),
     f!(
         "No había nada sin vector.",
@@ -3903,6 +3931,7 @@ pub const FRASES: &[Frase] = &[
         "échu : s'exécutera à la prochaine vérification",
         "überfällig: läuft bei der nächsten Prüfung",
     ),
+    f!("ventana {pct} %", "window {pct}%", "janela {pct} %", "fenêtre {pct} %", "Fenster {pct} %"),
     f!("visto 1 vez", "seen once", "visto 1 vez", "vu 1 fois", "1-mal gesehen"),
     f!("visto {n} veces", "seen {n} times", "visto {n} vezes", "vu {n} fois", "{n}-mal gesehen"),
     f!(
