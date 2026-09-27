@@ -9,8 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Sin publicar]
 
-**Doce fallos que no dan error, y uno que a veces sí.** Los doce no escriben una
-línea en el log, ninguno rompía una prueba y ninguno se ve en pantalla. Cinco
+**Trece fallos que no dan error, y uno que a veces sí.** Los trece no escriben
+una línea en el log, ninguno rompía una prueba y ninguno se ve en pantalla. Cinco
 afectan al gasto —cuánto se apunta y si el tope que apaga el automático se
 entera—, y los otros siete le daban al modelo algo distinto de lo que su propio
 prompt le promete. El último —a un modelo con la ventana pequeña le llegaba más
@@ -200,6 +200,26 @@ toda la aplicación: tras una sola pausa, salía bajo cualquier mensaje con
 comandos de cualquier pestaña, también en la de al lado con el automático
 apagado. Ahora es de la pestaña, se va en cuanto deja de aplicar, y solo sale
 bajo la última respuesta.
+
+### Fix — una memoria equivocada se volvía inmortal
+
+Dos puertas, y las dos llevaban al mismo sitio: un hecho que Lucy dedujo una
+noche acababa siendo permanente sin que nadie lo hubiera comprobado.
+
+**La primera es el eco.** Cuando Lucy vuelve a deducir algo que ya sabía, eso
+sube su confianza — y con razón: es una segunda observación. Pero si el hecho
+viajaba en el prompt de ese mismo turno, lo que el modelo ha hecho es repetir lo
+que se le acababa de decir. Se contaba igual, así que **preguntar cuatro veces
+por lo mismo** cruzaba el umbral de confirmada y le quitaba la fecha de caducidad
+para siempre. Ahora lo que se le acaba de enseñar no puede confirmarse a sí
+mismo: cuenta el acceso y nada más.
+
+**La segunda es el uso.** El plazo se renovaba cada vez que la memoria entraba en
+el prompt, sin tope, así que una memoria equivocada que casa con lo que el
+operador pregunta todos los días se renovaba sola indefinidamente. Lo que se usa
+sigue sin tirarse, pero ya no más allá de **medio año** desde que se escribió: es
+donde «esto lo dedujo Lucy una noche y nunca más» deja de ser una memoria y pasa
+a ser un rumor.
 
 ### Fix — la caché se cobraba como si no existiera
 
