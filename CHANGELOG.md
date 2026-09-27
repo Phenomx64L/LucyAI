@@ -23,6 +23,53 @@ este trabajo había metido y sacado antes de publicar nada; ésas no se listan
 aquí, porque nadie que instale la 2.1.1 las ha tenido. Cada arreglo tiene una
 prueba, y cada prueba se ha visto fallar deshaciendo su arreglo.
 
+Y dos cosas nuevas, las dos de lo mismo: piezas que estaban construidas y nadie
+usaba. El **núcleo de memoria** —lo que Lucy da por sabido en todos los turnos—
+tenía su tabla, su decaimiento y su renderizador, y cero filas porque no había
+forma de escribir una. Y el **catálogo de modelos** ofrecía ocho que ya no
+responden.
+
+### Feat — el núcleo de memoria tiene dueño, y por fin lo lee alguien
+
+Lucy llegaba a cada turno sin saber el dominio, ni qué servidor es el que
+importa, ni cómo quiere el operador que se le hable — y lo volvía a preguntar. La
+pieza estaba **entera y sin conectar**: la tabla del núcleo existe desde la V1,
+con su decaimiento por sección y su tope de tamaño, y tenía cero filas porque no
+había forma de escribir una.
+
+Ahora hay una pestaña **Núcleo** en Memoria: añadir un hecho por sección, clave y
+valor; editarlo en su sitio; fijarlo —fijado no caduca— o soltarlo para que
+envejezca con su sección; y borrarlo. Cada hecho lleva lo que el decaimiento dice
+de él, que es la diferencia entre «Lucy no lo sabe» y «Lucy ya no se lo cree».
+
+**Lo escribe el operador, y eso es la decisión de fondo.** El núcleo es lo único
+que Lucy afirma sin haberlo comprobado en el turno, así que una frase inventada
+ahí se repite en cada petición durante meses y nadie vuelve a preguntarse de
+dónde salió. El modelo **propone** por donde ya proponía —recordando— y cada
+memoria tiene un botón para subirla al núcleo. Ese botón es la decisión.
+
+El bloque entra en la parte estable del prompt, así que la caché lo cubre hasta
+que el operador lo edite.
+
+### Feat — el catálogo: fuera ocho modelos que ya no responden
+
+Siete de NVIDIA estaban ofrecidos y **retirados**: su propia ficha los marca
+deprecados con la fecha ya pasada —los dos Llama 70B, Mistral 7B, Phi-3.5 Mini y
+Nemotron 4 340B— y a Llama 3.1 405B y Mistral Large 2 no les queda ni página. Y
+`gpt-5.5-instant` no existe en la API de OpenAI: no está en su lista de modelos y
+su página da 404. Un id retirado no falla al elegirlo, falla en mitad de la
+primera orden.
+
+Entran seis, comprobados uno a uno leyendo su ficha: **Nemotron 3 Ultra 550B**,
+**Nemotron 3.5 Lightning 30B**, **Kimi K3**, **GLM 5.3**, **DeepSeek V4.1 Flash**
+—los cinco con un millón de contexto—, **Laguna XS 2.1** para código y **GPT-OSS
+20B**, abierto y ligero. Se quedan Nemotron 3 Super y Gemma 4 31B, que siguen
+activos. De los candidatos probados, la mitad estaban deprecados también y no
+entran.
+
+Con Nemotron 4 340B se va el único modelo al que no le cabía ni el prompt de
+sistema, así que la prueba que lo señalaba ahora exige que esa lista esté vacía.
+
 ### Fix — el contador de gasto apuntaba muy por encima de lo cobrado
 
 `usageMetadata` de Gemini es **acumulado y viaja en TODAS las tramas**, no en la
