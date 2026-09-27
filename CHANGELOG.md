@@ -28,10 +28,42 @@ nadie usaba. El **núcleo de memoria** —lo que Lucy da por sabido en todos los
 turnos— tenía su tabla, su decaimiento y su renderizador, y cero filas porque no
 había forma de escribir una. Los **avisos del vigilante** se registraban y no
 había dónde leerlos. Y el **catálogo de modelos** ofrecía ocho que ya no
-responden. Las otras dos no estaban: **Lucy ya sabe cuánto contexto lleva
-gastado**, y el operador lo ve en la barra; y **un paso que cambia algo se
+responden. Las otras tres no estaban: **Lucy ya sabe cuánto contexto lleva
+gastado**, y el operador lo ve en la barra; **un paso que cambia algo se
 comprueba**, así que «hecho» ya no quiere decir sólo que el comando salió con
-cero.
+cero; y **cada paso dice para qué**, pegado al comando que hay que aprobar.
+
+### Feat — cada paso dice para qué, donde está el botón
+
+El panel del Plan enseñaba la etiqueta del paso, el comando entero y las medidas
+ya tomadas. El razonamiento de Lucy se iba por otro lado —al carril de Trace y a
+la conversación—, así que **quien pulsa el botón tenía delante el comando y nada
+que dijera qué se busca con él**. Y ése es el único instante en que sirve: después
+de pulsar, ya ha corrido.
+
+Ahora cada paso lleva su línea: «Por qué: para saber si el servicio se cae al
+arrancar o más tarde», encima del comando y antes del botón. **Encima y no debajo**
+a propósito: debajo está todo lo que ya se midió —el efecto, el motivo de una
+pausa, los fallos anteriores— y una razón metida ahí se lee como un resultado, y se
+lee después de pulsar.
+
+**No es texto de más, y eso es la decisión de fondo.** El prompt le pide a Lucy
+desde siempre «di en una línea qué vas a hacer antes de cada paso, para que el
+operador siga tu razonamiento en vivo». Esa línea ya viajaba y ya se leía en la
+conversación; lo único que le faltaba era un nombre. Ahora la escribe dentro de una
+marca, y con eso llega también al paso — **sin dejar de leerse en la
+conversación**, que es la única de las etiquetas de Lucy que se comporta así. La
+alternativa —pedirle la explicación por segunda vez— habría costado el doble para
+decir lo mismo.
+
+También lo llevan los pasos que **no** tienen botón: en uno bloqueado por el
+guardrail, donde se lee «Bloqueado — firma de ataque», la razón es lo único que
+dice qué pretendía Lucy, y es lo que distingue una intención torpe de una que hay
+que mirar de cerca.
+
+La razón va acotada en pantalla y entera al pasar el ratón: es prosa, y una línea
+de cuatrocientos caracteres convierte el paso en un párrafo de seis líneas que tapa
+el comando que hay que aprobar.
 
 ### Feat — «hecho» ya no quiere decir «el comando salió con cero»
 
