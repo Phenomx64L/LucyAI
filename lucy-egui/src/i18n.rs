@@ -2046,7 +2046,13 @@ pub const FRASES: &[Frase] = &[
         "Baseline: {etiqueta} · {cuando}",
     ),
     f!("Mantenimiento", "Maintenance", "Manutenção", "Maintenance", "Wartung"),
-    f!("Marcar leídos", "Mark as read", "Marcar como lidos", "Marquer comme lus", "Als gelesen markieren"),
+    f!(
+        "Marcar leídos los que ves",
+        "Mark the ones you see as read",
+        "Marcar como lidos os que vês",
+        "Marquer comme lus ceux que tu vois",
+        "Die sichtbaren als gelesen markieren",
+    ),
     f!(
         "Max (problemas frontera)",
         "Max (frontier problems)",
@@ -2488,6 +2494,7 @@ pub const FRASES: &[Frase] = &[
         "Kern",
     ),
     f!("Núcleos", "Cores", "Núcleos", "Cœurs", "Kerne"),
+    f!("Ocultar", "Hide", "Ocultar", "Masquer", "Ausblenden"),
     f!(
         "Ocultar detalle",
         "Hide details",
@@ -3253,6 +3260,7 @@ pub const FRASES: &[Frase] = &[
         "Meinen Benutzerordner verwenden",
     ),
     f!("Usuario", "Username", "Utilizador", "Utilisateur", "Benutzer"),
+    f!("Ver", "Show", "Ver", "Afficher", "Anzeigen"),
     f!(
         "Ver cambios",
         "View changes",
@@ -3520,6 +3528,13 @@ pub const FRASES: &[Frase] = &[
         "die Windows-Blase verschwindet; das hier nicht",
     ),
     f!(
+        "el globo no llegó: {motivo}",
+        "the toast never arrived: {motivo}",
+        "o alerta não chegou: {motivo}",
+        "la bulle n'est pas arrivée : {motivo}",
+        "die Benachrichtigung kam nicht an: {motivo}",
+    ),
+    f!(
         "en producción avisa antes de reiniciar un servicio",
         "in production, warn before restarting a service",
         "em produção avisa antes de reiniciar um serviço",
@@ -3720,6 +3735,13 @@ pub const FRASES: &[Frase] = &[
         "guardrails que verificam a credencial antes de a usar.",
         "les guardrails qui vérifient l'identifiant avant de l'utiliser.",
         "den Guardrails, die die Anmeldedaten vor dem Einsatz prüfen.",
+    ),
+    f!(
+        "marcar leído",
+        "mark as read",
+        "marcar como lido",
+        "marquer comme lu",
+        "als gelesen markieren",
     ),
     f!("media", "medium", "média", "moyenne", "mittel"),
     f!("memoria", "memory", "memória", "mémoire", "Gedächtnis"),
@@ -4251,6 +4273,13 @@ pub const FRASES: &[Frase] = &[
         "Was siehst du auf meinem Bildschirm? ",
     ),
     f!("¿borrar?", "delete?", "apagar?", "supprimer ?", "löschen?"),
+    f!(
+        "Ábrela: lo que no se ha enseñado no se puede dar por leído",
+        "Open it: what has not been shown cannot be marked as read",
+        "Abre-a: o que não se mostrou não se pode dar por lido",
+        "Ouvre-la : ce qui n'a pas été montré ne peut pas être marqué comme lu",
+        "Öffne sie: was nicht gezeigt wurde, kann nicht als gelesen gelten",
+    ),
     f!(
         "Última vez {cuando} · {plazo}",
         "Last time {cuando} · {plazo}",

@@ -5536,6 +5536,12 @@ struct App {
     /// cuando el vigilante habla. Se refresca donde cambia: al terminar una
     /// pasada y al marcarlos leídos.
     avisos_sin_ver: usize,
+    /// La bandeja: los avisos pendientes que se están ENSEÑANDO. `None` = hay que
+    /// leerlos. Solo estos se pueden dar por leídos. Ver `notify::marca_vistos`.
+    avisos_l: Option<Vec<lucy_core::notify::Registrado>>,
+    /// Si la bandeja está abierta. Cerrada, el botón de marcar no se puede pulsar:
+    /// lo que no se ha enseñado no se puede dar por leído.
+    avisos_abiertos: bool,
     /// Si el carril de la derecha está plegado.
     ///
     /// PLEGADO Y NO ESTRECHADO. Se podía llevar el borde hasta el mínimo, pero
@@ -6494,6 +6500,8 @@ impl App {
             // del vigilante — o sea que lo primero que hace la barra al abrir la
             // aplicación sería mentir.
             avisos_sin_ver: lucy_core::notify::cuantos_sin_ver(),
+            avisos_l: None,
+            avisos_abiertos: false,
             ws_plegado: storage
                 .and_then(|s| s.get_string(K_WS_PLEGADO))
                 .and_then(|v| v.parse().ok())
@@ -7595,7 +7603,13 @@ impl eframe::App for App {
                             ))
                             .clicked()
                             {
+                                // Y LA BANDEJA ABIERTA, no la pantalla con la
+                                // bandeja cerrada: quien pulsa aquí quiere LEER
+                                // los avisos, y dejarlo a un clic más es lo que
+                                // convierte «hay algo» en «ya lo miraré».
                                 self.view = View::Configuracion;
+                                self.avisos_abiertos = true;
+                                self.avisos_l = None;
                             }
                             ui.add_space(10.0);
                         }
@@ -18666,6 +18680,34 @@ mod fuente_sin_pruebas {
         // Y NO se lleva por delante lo que hay despues de un modulo de prueba.
         assert!(p.contains("fn cargar_skills()"), "se ha comido codigo de produccion");
         assert!(p.contains("fn pump_chat(&mut self)"), "se ha comido codigo de produccion");
+    }
+}
+
+#[cfg(test)]
+mod la_bandeja_de_avisos {
+    #[test]
+    fn solo_se_marcan_leidos_los_que_se_han_ensenado() {
+        // EL FALLO. El boton decia «Marcar leidos» al lado de un CONTADOR y
+        // llamaba a «marcar todos»: el operador veia un numero y lo ponia a cero
+        // sin haber leido ninguno. Y el globo de Windows ya se habia ido —Windows
+        // no dice si se entrego, esta medido en `notify`— asi que el registro era
+        // la unica memoria de lo que se dijo, y se vaciaba con una pulsacion.
+        //
+        // Se mira el fuente porque la pantalla no se puede pintar en una prueba:
+        // lo que se marca de verdad lo prueba `canal_de_avisos` en el nucleo.
+        let p = crate::fuente_sin_pruebas::produccion(include_str!("vista_config.rs"));
+        assert!(
+            !p.contains("marca_visto(None)"),
+            "vuelve el boton que marcaba todo sin haber ensenado nada"
+        );
+        assert!(
+            p.contains("notify::marca_vistos(&marcar)"),
+            "el boton ya no marca lo que tiene pintado"
+        );
+        // Y el boton no se puede pulsar con la bandeja cerrada: `pintados` esta
+        // vacio y `add_enabled` lo apaga.
+        assert!(p.contains("let pintados: Vec<i64> = if self.avisos_abiertos {"));
+        assert!(p.contains("!pintados.is_empty(),"));
     }
 }
 

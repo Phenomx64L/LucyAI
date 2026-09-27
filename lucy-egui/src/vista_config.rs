@@ -135,6 +135,13 @@ impl App {
                 // cuanto se va de pantalla, así que este recuento es la única
                 // memoria fiable de lo que se dijo.
                 let sin_ver = lucy_core::notify::cuantos_sin_ver();
+                if self.avisos_abiertos && self.avisos_l.is_none() {
+                    // VEINTE, no todos: la bandeja marca lo que tiene pintado, y
+                    // pintar doscientos es la forma de que nadie lea ninguno.
+                    self.avisos_l = Some(lucy_core::notify::sin_ver(20));
+                }
+                let mut abrir: Option<bool> = None;
+                let mut marcar: Vec<i64> = Vec::new();
                 fila(
                     ui,
                     "Avisos sin leer",
@@ -152,14 +159,122 @@ impl App {
                                 .color(if sin_ver > 0 { theme::amber() } else { theme::txt3() }),
                         );
                         if ui
-                            .add_enabled(sin_ver > 0, egui::Button::new(i18n::tr("Marcar leídos")))
+                            .add_enabled(
+                                sin_ver > 0,
+                                egui::Button::new(i18n::tr(if self.avisos_abiertos {
+                                    "Ocultar"
+                                } else {
+                                    "Ver"
+                                })),
+                            )
                             .clicked()
                         {
-                            let _ = lucy_core::notify::marca_visto(None);
-                            self.avisos_sin_ver = 0;
+                            abrir = Some(!self.avisos_abiertos);
+                        }
+                        // ── SOLO SE MARCA LO QUE SE HA ENSEÑADO ─────────────
+                        //
+                        // Antes este botón decía «Marcar leídos» al lado del
+                        // contador y llamaba a «marcar todos»: el operador veía
+                        // un número y lo ponía a cero sin haber leído ninguno.
+                        // Con el globo de Windows perdido —Windows no dice si se
+                        // entregó— esto era la única memoria de lo que se dijo.
+                        //
+                        // Cerrada la bandeja, el botón no se puede pulsar; abierta,
+                        // marca lo que hay PINTADO. Con doscientos en la base y
+                        // veinte en pantalla, los otros ciento ochenta siguen
+                        // pendientes.
+                        let pintados: Vec<i64> = if self.avisos_abiertos {
+                            self.avisos_l.as_ref().map(|v| v.iter().map(|a| a.id).collect()).unwrap_or_default()
+                        } else {
+                            Vec::new()
+                        };
+                        let b = ui.add_enabled(
+                            !pintados.is_empty(),
+                            egui::Button::new(i18n::tr("Marcar leídos los que ves")),
+                        );
+                        if b.clicked() {
+                            marcar = pintados;
+                        }
+                        if !self.avisos_abiertos && sin_ver > 0 {
+                            b.on_hover_text(i18n::tr(
+                                "Ábrela: lo que no se ha enseñado no se puede dar por leído",
+                            ));
                         }
                     },
                 );
+                if let Some(v) = abrir {
+                    self.avisos_abiertos = v;
+                    self.avisos_l = None;
+                }
+                if !marcar.is_empty() {
+                    let _ = lucy_core::notify::marca_vistos(&marcar);
+                    self.avisos_sin_ver = lucy_core::notify::cuantos_sin_ver();
+                    self.avisos_l = None;
+                }
+                // ── LA BANDEJA ──────────────────────────────────────────────
+                if self.avisos_abiertos {
+                    let mut uno_visto: Option<i64> = None;
+                    if let Some(v) = &self.avisos_l {
+                        if v.is_empty() {
+                            ui.label(
+                                egui::RichText::new(i18n::tr("nada pendiente"))
+                                    .size(theme::FS_CAPTION)
+                                    .color(theme::faint()),
+                            );
+                        }
+                        for a in v {
+                            ui.horizontal(|ui| {
+                                let color = match a.nivel {
+                                    lucy_core::thresholds::Nivel::Critico => theme::red(),
+                                    lucy_core::thresholds::Nivel::Aviso => theme::amber(),
+                                    lucy_core::thresholds::Nivel::Ok => theme::txt3(),
+                                };
+                                ui.label(egui::RichText::new("●").color(color).small());
+                                ui.label(egui::RichText::new(&a.titulo).strong());
+                                if !a.equipo.is_empty() {
+                                    ui.label(egui::RichText::new(&a.equipo).small().weak());
+                                }
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui
+                                            .button(egui::RichText::new("✓").small())
+                                            .on_hover_text(i18n::tr("marcar leído"))
+                                            .clicked()
+                                        {
+                                            uno_visto = Some(a.id);
+                                        }
+                                        ui.label(
+                                            egui::RichText::new(rel_time(a.ts)).small().weak(),
+                                        );
+                                    },
+                                );
+                            });
+                            if !a.cuerpo.is_empty() {
+                                ui.label(egui::RichText::new(&a.cuerpo).weak());
+                            }
+                            // LO QUE NO LLEGÓ, DICHO. Un aviso que se quedó en el
+                            // registro porque el globo falló es justo el que el
+                            // operador no ha visto de ninguna otra forma.
+                            if !a.enseñado {
+                                ui.label(
+                                    egui::RichText::new(i18n::trf(
+                                        "el globo no llegó: {motivo}",
+                                        &[("motivo", if a.motivo.is_empty() { "—" } else { &a.motivo })],
+                                    ))
+                                    .small()
+                                    .color(theme::amber()),
+                                );
+                            }
+                            ui.add_space(4.0);
+                        }
+                    }
+                    if let Some(id) = uno_visto {
+                        let _ = lucy_core::notify::marca_vistos(&[id]);
+                        self.avisos_sin_ver = lucy_core::notify::cuantos_sin_ver();
+                        self.avisos_l = None;
+                    }
+                }
 
                 // EL INTERRUPTOR DE LA REDACCIÓN, con lo medido al lado y no una
                 // etiqueta neutra. Un ajuste que no dice qué hace se deja como
