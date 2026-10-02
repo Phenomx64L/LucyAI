@@ -547,3 +547,78 @@ fn no_recuperar_nada_no_toca_la_base() {
     // de sintaxis de SQLite.
     lucy_core::memories::usadas(&[]);
 }
+
+/// Lee el plazo y el contador de accesos de una fila.
+fn plazo_y_accesos(id: i64) -> (i64, i64) {
+    lucy_core::with_db(|c| {
+        let f = c.query_row(
+            "SELECT COALESCE(expires_at, 0), COALESCE(access_count, 0)
+             FROM agent_memories WHERE id = ?1",
+            [id],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+        );
+        f.map_err(|e| e.to_string())
+    })
+    .expect("leer la fila")
+}
+
+#[test]
+fn hojear_una_memoria_no_le_renueva_el_plazo_ni_le_suma_un_acceso() {
+    let _t = turno();
+    con_base();
+
+    // ── HOJEAR NO ES USAR ───────────────────────────────────────────────────
+    //
+    // `/recall` corre LA MISMA recuperacion que el prompt —a proposito: ensenar
+    // algo parecido a lo que se inyecta no serviria de nada— y de ahi salia con el
+    // plazo corrido desde hoy y un acceso mas. O sea que veinte memorias hojeadas
+    // para averiguar por que Lucy dijo algo raro se quedaban vivas veinte veces, y
+    // el olvido dejaba de medir si una memoria SIRVE para medir si el operador
+    // habia buscado cerca.
+    let id = siembra("hojear no es usar");
+    lucy_core::with_db(|c| {
+        c.execute(
+            "UPDATE agent_memories SET expires_at = 1000, access_count = 7 WHERE id = ?1",
+            [id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    })
+    .expect("sembrar el plazo");
+
+    lucy_core::memories::usadas_con(&[id], lucy_core::memories::Huella::DeUnaConsulta);
+    assert_eq!(
+        plazo_y_accesos(id),
+        (1000, 7),
+        "hojear le movio el plazo o el contador"
+    );
+
+    // Y por el camino de la maquina SI: es la mitad que tiene que seguir
+    // funcionando, y sin esta comprobacion el arreglo se podria haber hecho
+    // apagando las dos.
+    lucy_core::memories::usadas_con(&[id], lucy_core::memories::Huella::DeLaMaquina);
+    let (plazo, accesos) = plazo_y_accesos(id);
+    assert!(plazo > 1000, "usarla no le renovo el plazo: {plazo}");
+    assert_eq!(accesos, 8, "usarla no le sumo el acceso");
+}
+
+#[test]
+fn lo_que_se_hojea_tambien_se_le_ensena_asi_que_su_eco_no_confirma() {
+    let _t = turno();
+    con_base();
+
+    // LA OTRA MITAD, Y VA AL CONTRARIO. El resultado de `/recall` se mete en la
+    // conversacion de la pestaña, y la conversacion viaja en cada peticion
+    // siguiente: a Lucy se le ENSEÑAN igual que si hubieran entrado por el prompt.
+    // Asi que si «vuelve a deducir» una de ellas en el turno siguiente, eso es el
+    // eco de lo que acaba de leer y no una confirmacion independiente.
+    //
+    // Es la razon por la que estas dos mitades estaban juntas, y es correcta: lo
+    // que no era correcto es que la de usar viniera con ella.
+    let id = siembra("un eco de lo hojeado no confirma");
+    lucy_core::memories::usadas_con(&[id], lucy_core::memories::Huella::DeUnaConsulta);
+    assert!(
+        lucy_core::memories::es_eco(id),
+        "lo hojeado no se apunto como ensenado, asi que su eco contaria como confirmacion"
+    );
+}

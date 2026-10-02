@@ -428,15 +428,48 @@ pub const FIJADA: i64 = 10;
 /// Al soltarla vuelve a 3, que es el techo de lo automático: no se puede
 /// recuperar la importancia que tenía antes —nadie la guardó— y dejarla en 10
 /// sin la marca sería justo la memoria intocable sin explicación.
+///
+/// ── Y SON TRES: EL PLAZO TAMBIÉN ────────────────────────────────────────────
+///
+/// Fijar escribía la chincheta y la importancia y le dejaba su fecha de
+/// caducidad, así que una memoria automática fijada desaparecía del recuerdo
+/// normal a los sesenta días —`viva` la excluye— y seguía entrando como fijada:
+/// la misma fila con dos comportamientos. Fijar quiere decir «esto no caduca»,
+/// así que se le quita el plazo.
+///
+/// Y al soltarla se le devuelve uno si era automática, porque si no, soltar sería
+/// la forma de hacer eterna una memoria que Lucy se apuntó sola. Se cuenta desde
+/// HOY y no desde su nacimiento: la fila acaba de pasar por las manos del
+/// operador, que es más de lo que tiene cualquier automática recién escrita.
 pub fn set_pinned(id: i64, fijada: bool) -> Result<(), String> {
     ensure_schema()?;
     crate::with_db(|c| {
+        // Las etiquetas deciden el plazo al soltarla, y se leen en la misma
+        // conexión: sin ellas no se sabe si era automática.
+        let plazo = if fijada {
+            0
+        } else {
+            let tags: String = c
+                .query_row("SELECT COALESCE(tags, '[]') FROM agent_memories WHERE id = ?1", [id], |r| r.get(0))
+                .unwrap_or_else(|_| "[]".to_string());
+            let v: Vec<String> = serde_json::from_str(&tags).unwrap_or_default();
+            caduca(&v)
+        };
         c.execute(
-            "UPDATE agent_memories SET pinned = ?1, importance = ?2 WHERE id = ?3",
+            "UPDATE agent_memories
+                SET pinned = ?1,
+                    importance = ?2,
+                    -- CERO Y NO NULL: la columna es NOT NULL con su valor por
+                    -- defecto, y el cero es justo lo que `caduca` devuelve para
+                    -- «sin plazo» y lo que `viva` lee como vivo. Intentar un NULL
+                    -- aqui revienta con la restriccion, y lo dijo una prueba.
+                    expires_at = ?4
+              WHERE id = ?3",
             rusqlite::params![
                 i64::from(fijada),
                 if fijada { FIJADA } else { MAX_AUTO_IMPORTANCE },
-                id
+                id,
+                plazo
             ],
         )
         .map_err(|e| format!("memories: fijar: {e}"))?;
@@ -1178,6 +1211,28 @@ fn toca_respaldo(r: &Recuerdo) -> bool {
 }
 
 pub fn recall(query: &str, presupuesto: usize) -> Recuerdo {
+    recall_con(query, presupuesto, Huella::DeLaMaquina)
+}
+
+/// Lo mismo, SIN apuntar que se usaron: lo que el operador hojea con `/recall`.
+///
+/// ── LA MISMA FUNCIÓN A PROPÓSITO, Y POR ESO HACÍA FALTA ESTO ────────────────
+///
+/// `/recall` existe para enseñar lo que el prompt inyectaría, así que corre esta
+/// recuperación y no una parecida — con una parecida enseñaría un resultado que
+/// no es el que se usa. El precio era que hojear contaba como usar: veinte
+/// memorias miradas para averiguar por qué Lucy dijo algo raro salían de ahí con
+/// un acceso más y el plazo corrido desde hoy, así que el olvido dejaba de medir
+/// si una memoria sirve y medía si el operador había buscado cerca.
+///
+/// Lo que SÍ se apunta es que se le enseñaron: el resultado de `/recall` entra en
+/// la conversación, y la conversación viaja en cada petición siguiente. Ver
+/// `Huella`.
+pub fn recall_hojeando(query: &str, presupuesto: usize) -> Recuerdo {
+    recall_con(query, presupuesto, Huella::DeUnaConsulta)
+}
+
+fn recall_con(query: &str, presupuesto: usize, huella: Huella) -> Recuerdo {
     let q = query.trim();
     if q.is_empty() {
         return Recuerdo::default();
@@ -1324,7 +1379,7 @@ pub fn recall(query: &str, presupuesto: usize) -> Recuerdo {
     // cuenta. Una que entrara en el prompt todos los días sin volver a deducirse
     // caducaba exactamente igual que una que no hubiese mirado nadie — y son dos
     // cosas opuestas. El plazo estaba midiendo si Lucy REDESCUBRE, no si USA.
-    usadas(&entraron);
+    usadas_con(&entraron, huella);
 
     r.bloque = lineas.join("\n");
     r
@@ -1353,15 +1408,51 @@ pub fn recall(query: &str, presupuesto: usize) -> Recuerdo {
 /// ids. Es el camino que solo corre cuando no hubo NADA por significado, así que
 /// pierde el acceso de un caso raro; arreglarlo pide cambiarle la firma.
 pub fn usadas(ids: &[i64]) {
+    usadas_con(ids, Huella::DeLaMaquina);
+}
+
+/// Qué deja detrás una recuperación.
+///
+/// ── HOJEAR NO ES USAR, Y «ENSEÑADA» NO ES «USADA» ───────────────────────────
+///
+/// `usadas` hacía dos cosas en una, con el argumento —escrito aquí mismo— de que
+/// «entrar en el prompt y haber sido enseñada son la misma cosa dicha dos veces».
+/// Lo son por el camino del turno. Por el del operador NO: `/recall` corre esta
+/// misma función a propósito —para enseñar lo que el prompt inyectaría y no algo
+/// parecido— y su resultado acaba en el log de la pestaña, que viaja en cada
+/// petición siguiente.
+///
+/// Así que de las dos mitades, una vale y la otra no:
+///
+/// ```text
+///   enseñada → el texto llegó a Lucy        → el eco NO es confirmación   (sí)
+///   usada    → el trabajo de Lucy la pidió  → un acceso y el plazo corrido (no)
+/// ```
+///
+/// Hojear veinte memorias para averiguar por qué Lucy dijo algo raro les renovaba
+/// el plazo a las veinte y les sumaba un acceso. O sea que el olvido no medía si
+/// una memoria SIRVE: medía si el operador había buscado cerca.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Huella {
+    /// El turno las pidió: acceso, plazo corrido y eco.
+    DeLaMaquina,
+    /// El operador las hojeó. Solo eco: se le enseñaron igual, pero su trabajo no
+    /// las necesitó.
+    DeUnaConsulta,
+}
+
+/// `usadas`, diciendo quién preguntó.
+pub fn usadas_con(ids: &[i64], huella: Huella) {
     if ids.is_empty() {
         return;
     }
-    // Y SE ANOTA QUE SE LE ENSEÑARON: lo que Lucy «vuelva a deducir» de aquí a un
-    // rato es el eco de esto y no una confirmación. Va aquí y no en quien llama
-    // porque entrar en el prompt y haber sido enseñada son la misma cosa dicha
-    // dos veces, y separarlas es cómo el día que alguien inyecte memorias por
-    // otro camino se le olvida la mitad. Ver `ENSENADAS`.
+    // LO QUE SE LE ENSEÑÓ SE ANOTA SIEMPRE: lo que Lucy «vuelva a deducir» de aquí
+    // a un rato es el eco de esto y no una confirmación, y da igual por qué puerta
+    // llegó el texto. Ver `ENSENADAS`.
     ensenadas(ids);
+    if huella == Huella::DeUnaConsulta {
+        return;
+    }
     let _ = crate::with_db(|c| {
         uso_en(c, ids);
         Ok(())
@@ -1463,6 +1554,12 @@ fn lexico(query: &str, limite: usize) -> Result<Vec<String>, String> {
                 // mantenga a raya— y tras ingerir un manual, sus cuatrocientos
                 // párrafos ganan cualquier búsqueda por palabras: el recuerdo
                 // entero serían páginas de manual disfrazadas de memorias.
+                // Y EL PLAZO, que faltaba. El camino semántico lo mira por
+                // cada acierto —`viva`— y éste no lo miraba en absoluto: una
+                // memoria automática de ocho meses, caducada y fuera del
+                // recuerdo normal, volvía al prompt por aquí. Encima es el
+                // único camino que corre cuando Ollama no está, o sea justo
+                // cuando no hay ranking semántico que la deje atrás.
                 "SELECT am.title || ' — ' || am.content
                  FROM agent_memories am
                  JOIN agent_memories_fts fts ON am.id = fts.rowid
@@ -1470,6 +1567,8 @@ fn lexico(query: &str, limite: usize) -> Result<Vec<String>, String> {
                    AND (am.superseded_by IS NULL OR am.superseded_by = '')
                    AND am.session_id NOT LIKE 'pdf:%'
                    AND am.session_id NOT LIKE 'pdf-doc:%'
+                   AND (am.expires_at IS NULL OR am.expires_at = 0
+                        OR am.expires_at > strftime('%s','now'))
                  ORDER BY bm25(agent_memories_fts) ASC
                  LIMIT ?2",
             )

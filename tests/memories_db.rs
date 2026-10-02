@@ -336,6 +336,43 @@ fn el_camino_de_escritura_entero() {
     // Y la que NO está fijada sigue sin salir: fijar una no trae el resto.
     assert!(!r.bloque.contains("PRINTERS"), "arrastró una memoria ajena: {}", r.bloque);
 
+    // ── FIJAR ES TRES COSAS, Y LA TERCERA ES EL PLAZO ──────────────────────
+    //
+    // Escribia la chincheta y la importancia y le dejaba su fecha de caducidad,
+    // asi que una memoria automatica fijada desaparecia del recuerdo normal a los
+    // sesenta dias —`viva` la excluye— y seguia entrando como fijada: la misma
+    // fila con dos comportamientos.
+    let plazo_de = |id: i64| -> i64 {
+        lucy_core::with_db(|c| {
+            c.query_row(
+                "SELECT COALESCE(expires_at, 0) FROM agent_memories WHERE id = ?1",
+                [id],
+                |r| r.get::<_, i64>(0),
+            )
+            .map_err(|e| e.to_string())
+        })
+        .expect("leer el plazo")
+    };
+    let auto = save(&New::nueva(
+        "Certificado del portal",
+        "El certificado del portal interno lo renueva el equipo de redes cada marzo",
+    )
+    .con_tags(&["auto"]))
+    .expect("guardar");
+    assert!(plazo_de(auto.id) > 0, "una memoria automatica nace con plazo");
+    lucy_core::memories::set_pinned(auto.id, true).expect("fijar");
+    assert_eq!(plazo_de(auto.id), 0, "fijarla le dejo su plazo: caducaria fijada");
+    // Y soltarla le devuelve uno: si no, soltar seria la forma de hacer eterna una
+    // memoria que Lucy se apunto sola.
+    lucy_core::memories::set_pinned(auto.id, false).expect("soltar");
+    assert!(plazo_de(auto.id) > 0, "soltarla la dejo eterna");
+    // Lo que no es automatico no gana plazo al soltarlo: nunca lo tuvo.
+    lucy_core::memories::set_pinned(g.id, true).expect("fijar");
+    assert_eq!(plazo_de(g.id), 0);
+    lucy_core::memories::set_pinned(g.id, false).expect("soltar");
+    assert_eq!(plazo_de(g.id), 0, "le invento un plazo a una memoria que no era automatica");
+    lucy_core::memories::set_pinned(g.id, true).expect("volver a fijar");
+
     // Fijar sube la importancia a la de «lo decidió una persona», que es lo que
     // impide que el consolidador la funda con otra.
     let (_, _, _, imp) = fila(g.id);
@@ -378,4 +415,55 @@ fn el_camino_de_escritura_entero() {
     assert_eq!(r.fijadas, 0);
     assert!(!r.bloque.contains("domingos"));
     let _ = otra;
+
+    // ── Y LO CADUCADO NO VUELVE POR EL RESPALDO POR PALABRAS ───────────────
+    //
+    // El camino semantico mira el plazo por cada acierto —`viva`— y el respaldo por
+    // palabras no lo miraba en absoluto: una memoria automatica caducada volvia al
+    // prompt por ahi. Encima es el UNICO camino que corre cuando Ollama no esta, o
+    // sea justo cuando no hay ranking semantico que la deje atras.
+    //
+    // HAY QUE FORZARLO, y la primera version de esta prueba no lo hacia: esta
+    // maquina tiene Ollama, asi que contestaba el camino semantico —con su filtro
+    // de plazo puesto— y la asercion se cumplia igual con el respaldo roto. Lo dijo
+    // una mutacion que sobrevivio. Borrar los vectores es lo que hace cierto
+    // `toca_respaldo` con el embebedor levantado.
+    //
+    // Va al FINAL del escenario a proposito: sin vectores, las secciones de arriba
+    // no podrian probar el camino semantico.
+    limpia();
+    let vieja = save(&New::nueva(
+        "Impresora del almacen",
+        "La impresora del almacen se atasca con papel reciclado de ochenta gramos",
+    ))
+    .expect("guardar");
+    lucy_core::with_db(|c| {
+        c.execute("DELETE FROM embeddings", []).map_err(|e| e.to_string())?;
+        Ok(())
+    })
+    .expect("quitar los vectores");
+
+    // Primero sin caducar: si la consulta no encontrara nada, la comprobacion de
+    // abajo no probaria nada.
+    let r = lucy_core::memories::recall("impresora almacen papel reciclado", 5);
+    assert!(
+        r.bloque.contains("ochenta gramos"),
+        "el respaldo por palabras no la encuentra, asi que esta prueba no vigila nada: {}",
+        r.bloque
+    );
+    assert!(r.lexico, "contesto el camino semantico: la prueba no mira el respaldo");
+
+    // Y ahora caducada: por aqui tampoco entra.
+    lucy_core::with_db(|c| {
+        c.execute("UPDATE agent_memories SET expires_at = 1000 WHERE id = ?1", [vieja.id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    })
+    .expect("caducarla");
+    let r = lucy_core::memories::recall("impresora almacen papel reciclado", 5);
+    assert!(
+        !r.bloque.contains("ochenta gramos"),
+        "una memoria caducada volvio al prompt por el respaldo por palabras: {}",
+        r.bloque
+    );
 }
