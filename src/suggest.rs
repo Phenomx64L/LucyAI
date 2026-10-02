@@ -507,6 +507,10 @@ fn nube(ctx: &str, modelo: &str) -> Result<(Vec<Chip>, u32, u32, String), String
             // nadie: estos dos mandan un prompt de dos líneas que cabe en
             // cualquier ventana, y el operador no ve este turno.
             Ok(ChatEvent::Contexto(_)) => {}
+            // Ni el informe de secciones: estos dos no usan `prompt::build` —se
+            // arman su propio prompt de dos lineas— y este turno no tiene carril
+            // donde pintarlo.
+            Ok(ChatEvent::Prompt(_)) => {}
             // Un corte aquí no se dice: `parse` ya tira la última línea si vino
             // a medias, y lo que se pedía era una lista de atajos — con cinco de
             // seis se sigue pudiendo pintar la pantalla. Avisar de que una

@@ -1153,15 +1153,6 @@ fn secciones() -> Vec<Box<dyn Section>> {
     ]
 }
 
-/// Los nombres de todas las secciones y su prioridad, para poder listarlas sin
-/// construir un prompt.
-pub fn section_names() -> Vec<(&'static str, u32)> {
-    let mut v: Vec<(&'static str, u32)> =
-        secciones().iter().map(|s| (s.name(), s.priority())).collect();
-    v.sort_by_key(|(_, p)| *p);
-    v
-}
-
 /// Lo mínimo para un modelo que se ahoga con lo demás.
 ///
 /// No es el prompt normal recortado: es otro. Un modelo flojo al que se le dan
@@ -1349,9 +1340,75 @@ impl Tono {
     }
 }
 
+/// Un trozo del prompt: una sección que SÍ viajó, con lo que ocupa.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Trozo {
+    /// El nombre técnico de la sección, el de `Section::name`. NO es texto de
+    /// interfaz y no se traduce.
+    pub nombre: &'static str,
+    /// Si cae del lado que la caché cubre. Ver `CACHE_BOUNDARY`.
+    pub estable: bool,
+    /// Caracteres de lo que la sección rindió.
+    ///
+    /// Contados aquí y guardados, para que quien lo pinte no vuelva a contar en
+    /// cada fotograma.
+    pub chars: usize,
+    /// Dónde está dentro de la cadena que se manda.
+    ///
+    /// NO LLEVA EL TEXTO, y eso es la decisión: el texto ya está en la cadena que
+    /// viaja, y una copia en una estructura que se guarda por pestaña sería el
+    /// perfil del operador y sus memorias esperando a que alguien las exporte.
+    /// Con el rango, una prueba puede comprobar que el informe describe
+    /// exactamente la cadena; y el día que haya que enseñar el texto, se lee de
+    /// ella y no de aquí.
+    pub rango: std::ops::Range<usize>,
+}
+
+/// Qué llevaba dentro un prompt. Ver `build_con_informe`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Informe {
+    /// Los trozos, en el orden en que viajan.
+    pub trozos: Vec<Trozo>,
+    /// Índice del primer trozo que cae DETRÁS de la marca de caché. `None` = todo
+    /// es estable y no hay marca, que es lo que pasa sin equipo ni memorias.
+    pub corte: Option<usize>,
+}
+
+impl Informe {
+    /// Caracteres de cada lado de la marca: `(estable, lo que cambia)`.
+    pub fn reparto(&self) -> (usize, usize) {
+        let estable = self.trozos.iter().filter(|t| t.estable).map(|t| t.chars).sum();
+        let resto = self.trozos.iter().filter(|t| !t.estable).map(|t| t.chars).sum();
+        (estable, resto)
+    }
+}
+
 pub fn build(c: &Ctx) -> String {
+    build_con_informe(c).0
+}
+
+/// El prompt, y además qué llevaba dentro.
+///
+/// ── UN SOLO CUERPO, Y POR ESO NO HACE FALTA COMPROBAR QUE COINCIDEN ─────────
+///
+/// Es el mismo patrón que `turns::prepara` y `prepara_con_informe`: `build` es una
+/// cáscara de esta función. «Lo que se informa es lo que se manda» no es una
+/// propiedad que haya que vigilar comparando dos implementaciones —la clase de
+/// vigilancia que se afloja en cuanto alguien toca una de las dos—, es la única
+/// cosa que puede ocurrir.
+///
+/// El informe se calcula con lo que ya había que calcular: las secciones ya se
+/// filtran, se ordenan y se rinden aquí, y el tamaño de cada una ya se conocía al
+/// empujarla. Lo que se tiraba era la medida.
+pub fn build_con_informe(c: &Ctx) -> (String, Informe) {
     if c.weak_model {
-        return prompt_weak(c);
+        let p = prompt_weak(c);
+        // EL PROMPT CORTO NO TIENE SECCIONES NI MARCA, y el informe tiene que
+        // decirlo: un listado de dieciocho nombres describiría otro camino, y el
+        // carril prometería un reparto de caché que ese prompt no tiene.
+        let chars = p.chars().count();
+        let rango = 0..p.len();
+        return (p, Informe { trozos: vec![Trozo { nombre: "Corto", estable: true, chars, rango }], corte: None });
     }
     let todas = secciones();
     let mut vivas: Vec<&Box<dyn Section>> = todas
@@ -1361,11 +1418,29 @@ pub fn build(c: &Ctx) -> String {
     vivas.sort_by_key(|s| s.priority());
 
     let mut p = String::new();
+    let mut trozos: Vec<Trozo> = Vec::new();
     let mut marcada = false;
     for s in vivas {
         let txt = s.render(c);
+        // LO QUE RINDE VACÍO NO VIAJA, Y ESTO NO SE PUEDE OBSERVAR DESDE FUERA.
+        //
+        // Hoy ninguna sección llega aquí con el render vacío: todas gatean por
+        // `relevant` sobre el mismo dato que luego rinden, así que este `continue`
+        // es una red por si mañana alguien añade una que no lo haga. Intenté
+        // mutarlo —colar el trozo vacío en el informe— y ninguna prueba se movió,
+        // porque no hay `Ctx` que lo provoque; queda dicho para que nadie lo lea
+        // como «cubierto». Lo que sí hay es el tripwire: una prueba exige que
+        // ningún trozo del informe pese cero.
         if txt.trim().is_empty() {
             continue;
+        }
+        // EL SEPARADOR, DELANTE DE LA SEGUNDA Y SIGUIENTES, y antes iba detrás de
+        // cada una con un recorte final. La cadena sale IGUAL byte a byte —lo
+        // comprueba la suite entera de este fichero, que fija la forma del prompt
+        // en varios sitios—, y así el rango de cada trozo empieza en su texto y no
+        // en la cola de la anterior.
+        if !p.is_empty() {
+            p.push_str("\n\n");
         }
         // La marca va justo antes de la PRIMERA sección inestable. Ponerla al
         // final de las estables sería lo mismo solo si siempre hubiera alguna
@@ -1375,11 +1450,24 @@ pub fn build(c: &Ctx) -> String {
             p.push('\n');
             marcada = true;
         }
+        let ini = p.len();
         p.push_str(&txt);
-        p.push_str("\n\n");
+        trozos.push(Trozo {
+            nombre: s.name(),
+            estable: s.stable(),
+            chars: txt.chars().count(),
+            rango: ini..p.len(),
+        });
     }
     p.truncate(p.trim_end().len());
-    p
+    // Y EL ÚLTIMO RANGO SE AJUSTA A LO QUE SOBREVIVIÓ al recorte: si la última
+    // sección acabó en espacios, el recorte final se los come y el rango apuntaría
+    // más allá del fin de la cadena. Rebanar con él sería un pánico.
+    if let Some(t) = trozos.last_mut() {
+        t.rango.end = t.rango.end.min(p.len());
+    }
+    let corte = trozos.iter().position(|t| !t.estable);
+    (p, Informe { trozos, corte })
 }
 
 #[cfg(test)]
@@ -1514,6 +1602,162 @@ mod tests {
                 fs: String::new(),
                 extraible: false,
             }],
+        }
+    }
+
+    /// Qué llevaba dentro un prompt: lo que el carril del operador necesita
+    /// para decir qué viaja y cuánto pesa.
+    ///
+    /// ANIDADO AQUÍ Y NO EN UN MÓDULO HERMANO porque estas pruebas montan
+    /// prompts, y los interruptores de sección son estado global: el `serie()`
+    /// del padre es lo que impide que dos se pisen. Un cerrojo propio serían dos
+    /// para un mismo estado, que es el fallo que ya costó una tarde en el shell.
+    mod el_informe {
+        use super::*;
+
+
+        #[test]
+        fn pedir_el_informe_no_cambia_ni_un_byte_de_lo_que_viaja() {
+            let _s = serie();
+            // LA PRUEBA QUE DEFIENDE EL HUECO. `build` es una cáscara de
+            // `build_con_informe`, así que esto no puede fallar sin que alguien haya
+            // vuelto a escribir dos caminos — que es exactamente lo que no se quiere.
+            let maq = snap();
+            for c in [
+                Ctx::default(),
+                Ctx { machine: Some(&maq), ..Default::default() },
+                Ctx { weak_model: true, ..Default::default() },
+                Ctx { machine: Some(&maq), auto: true, cola: true, ..Default::default() },
+            ] {
+                assert_eq!(build(&c), build_con_informe(&c).0);
+            }
+        }
+
+        #[test]
+        fn el_informe_describe_exactamente_la_cadena_que_se_manda() {
+            let _s = serie();
+            // Los rangos tienen que cubrir la cadena entera: cada trozo en su sitio, y
+            // entre dos trozos solo el separador —y la marca de caché, donde toque—.
+            // Si esto se cumple, el carril puede decir «esto es lo que viaja» sin
+            // mentir.
+            let maq = snap();
+            let (p, inf) = build_con_informe(&Ctx { machine: Some(&maq), ..Default::default() });
+            assert!(inf.trozos.len() > 3, "con equipo tiene que haber varias secciones");
+
+            let mut pos = 0;
+            for (i, t) in inf.trozos.iter().enumerate() {
+                assert!(t.rango.start >= pos, "el trozo {} se solapa con el anterior", t.nombre);
+                let medio = &p[pos..t.rango.start];
+                if i == 0 {
+                    assert!(medio.is_empty(), "hay texto antes de la primera sección: {medio:?}");
+                } else {
+                    // Lo único que puede haber entre dos secciones.
+                    let esperado: String = if Some(i) == inf.corte {
+                        format!("\n\n{CACHE_BOUNDARY}\n")
+                    } else {
+                        "\n\n".to_string()
+                    };
+                    assert_eq!(medio, esperado, "entre {} y el anterior", t.nombre);
+                }
+                // Y el trozo empieza y acaba en su propio texto.
+                let trozo = &p[t.rango.clone()];
+                assert!(!trozo.starts_with('\n'), "el rango de {} empieza en un salto", t.nombre);
+                assert_eq!(
+                    trozo.chars().count(),
+                    t.chars,
+                    "el tamaño de {} no es el de su rango",
+                    t.nombre
+                );
+                pos = t.rango.end;
+            }
+            assert_eq!(pos, p.len(), "queda cadena sin describir: {:?}", &p[pos..]);
+        }
+
+        #[test]
+        fn el_informe_dice_donde_esta_el_corte_y_lo_de_delante_es_todo_estable() {
+            let _s = serie();
+            // Es `ninguna_seccion_estable_cae_por_debajo_de_una_que_cambia` visto desde
+            // el informe, y es lo que hace que el carril pueda decir qué cubre la caché.
+            let maq = snap();
+            let (_, inf) = build_con_informe(&Ctx { machine: Some(&maq), ..Default::default() });
+            let corte = inf.corte.expect("con equipo hay secciones que cambian");
+            assert!(inf.trozos[..corte].iter().all(|t| t.estable), "una que cambia cayó delante");
+            assert!(inf.trozos[corte..].iter().all(|t| !t.estable), "una estable cayó detrás");
+            // Y el reparto suma lo mismo que los trozos.
+            let (est, vol) = inf.reparto();
+            assert_eq!(est + vol, inf.trozos.iter().map(|t| t.chars).sum::<usize>());
+            assert!(est > 0 && vol > 0);
+        }
+
+        #[test]
+        fn sin_nada_que_cambie_el_informe_no_tiene_corte() {
+            let _s = serie();
+            // Igual que `sin_nada_que_cambie_no_hay_marca`: sin equipo y sin memorias no
+            // hay nada inestable, así que no hay marca — y el informe no puede inventar
+            // un corte que la cadena no lleva.
+            let (p, inf) = build_con_informe(&Ctx::default());
+            assert_eq!(inf.corte, None);
+            assert!(!p.contains(CACHE_BOUNDARY));
+            assert!(inf.trozos.iter().all(|t| t.estable));
+        }
+
+        #[test]
+        fn las_secciones_que_no_vienen_al_caso_no_salen_en_el_informe() {
+            let _s = serie();
+            // `build` salta lo que `relevant` rechaza Y lo que rinde vacío. Un informe
+            // hecho con la lista de secciones —en vez de con lo que de verdad se
+            // empujó— enseñaría siempre Services, Log y Memories, que es justo el
+            // bloque vacío que este fichero existe para no mandar.
+            let (_, inf) = build_con_informe(&Ctx::default());
+            let nombres: Vec<&str> = inf.trozos.iter().map(|t| t.nombre).collect();
+            for fuera in ["Services", "Log", "Memories", "HostRouting", "Machine"] {
+                assert!(!nombres.contains(&fuera), "{fuera} salió sin venir al caso: {nombres:?}");
+            }
+            // Y las que sí van siempre, están.
+            assert!(nombres.contains(&"Identity"), "{nombres:?}");
+
+            // Y NINGÚN TROZO PESA CERO, que es lo que de verdad significa «no
+            // viajó». Mirar solo los nombres no basta: las que no vienen al caso
+            // las descarta `relevant` ANTES de rendir, así que una sección que pase
+            // ese filtro y rinda VACÍO se colaría en el informe sin aparecer en esa
+            // lista — y el carril enseñaría un nombre con una barra a cero por algo
+            // que no se mandó. Lo cazó una mutación que sobrevivió.
+            let maq = snap();
+            for c in [Ctx::default(), Ctx { machine: Some(&maq), ..Default::default() }] {
+                let (_, inf) = build_con_informe(&c);
+                assert!(
+                    inf.trozos.iter().all(|t| t.chars > 0),
+                    "un trozo vacío entró en el informe: {:?}",
+                    inf.trozos.iter().filter(|t| t.chars == 0).collect::<Vec<_>>()
+                );
+            }
+        }
+
+        #[test]
+        fn el_prompt_del_modelo_flojo_se_informa_como_un_solo_trozo_y_sin_corte() {
+            let _s = serie();
+            // No tiene secciones ni marca: un informe de dieciocho nombres describiría
+            // otro camino, y el carril prometería un reparto de caché inexistente.
+            let (p, inf) = build_con_informe(&Ctx { weak_model: true, ..Default::default() });
+            assert_eq!(inf.trozos.len(), 1);
+            assert_eq!(inf.corte, None);
+            assert_eq!(inf.trozos[0].chars, p.chars().count());
+            assert_eq!(&p[inf.trozos[0].rango.clone()], p.as_str());
+        }
+
+        #[test]
+        fn el_informe_no_lleva_el_texto_del_prompt() {
+            // LO QUE ESTO DEFIENDE NO ES UNA FORMA, ES UN DATO DEL OPERADOR. El prompt
+            // lleva dentro sus memorias, su núcleo y su perfil; una copia dentro de una
+            // estructura que se guarda por pestaña es eso esperando a que alguien la
+            // exporte o la escriba en un log. El informe dice NOMBRES y TAMAÑOS, y el
+            // texto se queda en la cadena que viaja.
+            let fuente = include_str!("prompt.rs");
+            let fuente = &fuente[..fuente.find("#[cfg(test)]").unwrap_or(fuente.len())];
+            let i = fuente.find("pub struct Trozo {").expect("ya no hay Trozo");
+            let decl = &fuente[i..i + fuente[i..].find("\n}").expect("Trozo sin cerrar")];
+            assert!(!decl.contains("String"), "el informe lleva texto dentro:\n{decl}");
+            assert!(decl.contains("rango"), "sin el rango no se puede comprobar el informe");
         }
     }
 

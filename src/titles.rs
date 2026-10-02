@@ -305,6 +305,10 @@ fn nube(orden: &str, modelo: &str) -> Result<(String, u32, u32), String> {
             // nadie: estos dos mandan un prompt de dos líneas que cabe en
             // cualquier ventana, y el operador no ve este turno.
             Ok(ChatEvent::Contexto(_)) => {}
+            // Ni el informe de secciones: estos dos no usan `prompt::build` —se
+            // arman su propio prompt de dos lineas— y este turno no tiene carril
+            // donde pintarlo.
+            Ok(ChatEvent::Prompt(_)) => {}
             // Igual que el plazo, y por el mismo motivo escrito abajo: un título
             // a medias sigue diciendo de qué va la conversación.
             Ok(ChatEvent::Corte(_)) => {}

@@ -266,6 +266,16 @@ pub enum ChatEvent {
     /// en el mismo momento y a la misma pestaña, y quien lo consume es el que
     /// pinta el turno. Ver `turns::Recorte`.
     Contexto(crate::turns::Recorte),
+    /// Qué secciones llevaba el prompt de sistema y cuánto pesaba cada una.
+    ///
+    /// Por el mismo canal y por la misma razón que `Contexto`: lo calcula Lucy, no
+    /// el proveedor, y llega en el mismo momento y a la misma pestaña. Se emite
+    /// ANTES del primer token, así que un turno que muera en un error deja igual la
+    /// medida de lo que se intentó mandar.
+    ///
+    /// NO LLEVA EL TEXTO del prompt: ver `prompt::Trozo`. Lo que viaja son nombres
+    /// y tamaños, que es lo que el operador no podía ver de ninguna forma.
+    Prompt(crate::prompt::Informe),
     /// La respuesta acabó por un motivo que NO es «terminé de hablar».
     ///
     /// ── LA PIEZA QUE FALTABA, Y SE CALCULABA DESDE SIEMPRE ──────────────────
