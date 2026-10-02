@@ -37,6 +37,36 @@ por paso y la cadena entera; **un aviso se lleva de un clic**, con el texto ya
 armado para pegarlo en un ticket; y **se puede ver qué se le manda a Lucy**, sección
 por sección y con lo que pesa cada una.
 
+### Fix — el olvido medía si el operador había buscado cerca
+
+Tres fallos del mismo sitio, los tres silenciosos, y los tres salieron de mapear
+otra cosa: Lucy recuerda lo que usa y olvida lo que no, y lo que medía como «usar»
+estaba mal en tres sitios distintos.
+
+**Hojear no es usar.** El comando `/recall` —que existe para ver qué memorias
+inyectaría el prompt— corre esa misma búsqueda a propósito, y de ahí salía con el
+plazo renovado y un acceso más por cada memoria que apareciera. Así que mirar
+veinte memorias para averiguar por qué Lucy dijo algo raro las mantenía vivas
+veinte, y el olvido dejaba de medir si una memoria sirve: medía si el operador
+había buscado cerca.
+
+Con un matiz que iba en la otra dirección y se ha conservado: lo que `/recall`
+enseña **sí** llega a Lucy, porque el resultado entra en la conversación. Así que
+si ella «vuelve a deducir» uno de esos hechos en el turno siguiente, eso sigue
+contando como el eco de lo que acaba de leer y no como una confirmación
+independiente.
+
+**Lo caducado volvía por la puerta de atrás.** Cuando Ollama no está, el recuerdo
+cae a una búsqueda por palabras — y ése era el único camino que no miraba la fecha
+de caducidad. O sea que una memoria automática de ocho meses, ya fuera del recuerdo
+normal, volvía al prompt justo cuando no había nada que la dejara atrás.
+
+**Y fijar una memoria no la libraba de caducar.** La chincheta escribía dos cosas y
+le dejaba su fecha: a los sesenta días la misma memoria desaparecía del recuerdo
+normal y seguía entrando como fijada. Fijar quiere decir «esto no caduca». Al
+soltarla se le devuelve el plazo si era de las que Lucy se apunta sola, porque si
+no, soltarla sería la forma de hacerla eterna.
+
 ### Feat — ver qué se le manda a Lucy, sección por sección
 
 El prompt de sistema se arma por secciones, y de eso **no salía nada a la pantalla**:
