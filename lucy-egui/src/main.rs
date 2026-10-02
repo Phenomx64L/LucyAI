@@ -20252,3 +20252,38 @@ mod el_carril_del_prompt {
         assert!(!carril.contains("- 46.0"), "el hueco vuelve a estar fijado antes del nombre");
     }
 }
+
+/// Cada puerta con su recuperacion: el turno deja huella, el operador no.
+///
+/// Lo probado EJECUTADO esta en el nucleo —que una consulta no renueva el plazo ni
+/// suma un acceso, y que lo hojeado SI se apunta como enseñado porque acaba en la
+/// conversacion—. Aqui se vigila que cada llamante use la suya, que es lo unico
+/// que el nucleo no puede saber.
+#[cfg(test)]
+mod hojear_no_es_usar {
+    #[test]
+    fn el_recall_del_operador_no_deja_huella() {
+        // `/recall` corre LA MISMA recuperacion que el prompt a proposito: ensenar
+        // algo parecido a lo que se inyecta no serviria para averiguar por que Lucy
+        // dijo algo raro. El precio era que hojear veinte memorias les renovaba el
+        // plazo a las veinte y les sumaba un acceso, asi que el olvido dejaba de
+        // medir si una memoria sirve y media si el operador habia buscado cerca.
+        let p = crate::fuente_sin_pruebas::produccion(include_str!("vista_paleta.rs"));
+        assert!(
+            p.contains("prompt::recall_hojeando(&q, debil)"),
+            "la paleta volvio a la recuperacion que deja huella"
+        );
+        assert!(
+            !p.contains("prompt::recall(&q"),
+            "la paleta sigue llamando a la que apunta el uso"
+        );
+        // Y EL TURNO SIGUE DEJANDOLA, que es la mitad que tiene que funcionar: un
+        // arreglo que apagara las dos haria que ninguna memoria renovara nunca su
+        // plazo y el olvido se las llevaria todas a los sesenta dias.
+        let m = crate::fuente_sin_pruebas::produccion(include_str!("prompt.rs"));
+        assert!(
+            m.contains("memories::recall(query, presupuesto(weak))"),
+            "el camino del prompt ya no apunta el uso"
+        );
+    }
+}

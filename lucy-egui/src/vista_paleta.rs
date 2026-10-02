@@ -488,7 +488,10 @@ Un skill es una carpeta con un `SKILL.md` \n                 dentro. Se buscan j
         let debil = lucy_core::prompt::model_is_weak(&self.chat_model);
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = tx.send((q.clone(), prompt::recall(&q, debil)));
+            // HOJEANDO: la misma recuperación que el prompt, sin que cuente
+            // como uso. Ver `memories::Huella` — lo que sí se apunta es que se
+            // le enseñaron, porque esto acaba en la conversación.
+            let _ = tx.send((q.clone(), prompt::recall_hojeando(&q, debil)));
         });
         self.recall_rx.push((uid, rx));
         self.di("Buscando en la memoria…");

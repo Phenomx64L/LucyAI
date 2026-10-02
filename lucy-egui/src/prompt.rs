@@ -34,7 +34,24 @@ pub fn recall(query: &str, weak: bool) -> lucy_core::memories::Recuerdo {
     // Un modelo flojo se ahoga con el prompt entero y contesta en prosa sin
     // emitir una sola etiqueta; recortar lo que se le recuerda es lo primero que
     // le deja sitio para lo que se le está preguntando.
-    lucy_core::memories::recall(query, if weak { 2 } else { 5 })
+    lucy_core::memories::recall(query, presupuesto(weak))
+}
+
+/// Lo mismo para `/recall`, que es el operador HOJEANDO.
+///
+/// La misma recuperación —enseñar algo parecido a lo que el prompt inyecta no
+/// serviría— pero sin que cuente como uso: ver `memories::recall_hojeando`.
+pub fn recall_hojeando(query: &str, weak: bool) -> lucy_core::memories::Recuerdo {
+    lucy_core::memories::recall_hojeando(query, presupuesto(weak))
+}
+
+/// Cuántas memorias se recuerdan, según lo que aguante el modelo.
+fn presupuesto(weak: bool) -> usize {
+    if weak {
+        2
+    } else {
+        5
+    }
 }
 
 /// Los equipos remotos configurados, ya formateados. Vacío = no hay ninguno.
