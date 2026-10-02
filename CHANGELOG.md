@@ -28,10 +28,53 @@ nadie usaba. El **núcleo de memoria** —lo que Lucy da por sabido en todos los
 turnos— tenía su tabla, su decaimiento y su renderizador, y cero filas porque no
 había forma de escribir una. Los **avisos del vigilante** se registraban y no
 había dónde leerlos. Y el **catálogo de modelos** ofrecía ocho que ya no
-responden. Las otras tres no estaban: **Lucy ya sabe cuánto contexto lleva
+responden. Las otras cuatro no estaban: **Lucy ya sabe cuánto contexto lleva
 gastado**, y el operador lo ve en la barra; **un paso que cambia algo se
 comprueba**, así que «hecho» ya no quiere decir sólo que el comando salió con
-cero; y **cada paso dice para qué**, pegado al comando que hay que aprobar.
+cero; **cada paso dice para qué**, pegado al comando que hay que aprobar; y
+**se puede aprobar un tramo del plan**, que es el punto medio que faltaba entre
+un clic por paso y la cadena entera.
+
+### Feat — aprobar estos tres y pararse antes del cuarto
+
+Había dos extremos y nada en medio: **un clic por cada paso**, o el automático
+encendido lanzando la cadena entera. Lo que falta casi siempre es el punto medio —
+«estos tres los he leído, córrelos; en el cuarto me paras».
+
+Ahora, cuando hay varios pasos pendientes seguidos que pueden correr sin que nadie
+los lea de uno en uno, arriba del Plan aparece **«▸ Aprobar estos 3 y parar»**, y
+debajo **por qué se para**: porque el siguiente pide una persona, porque corre en
+otro equipo, o porque hay un paso fallido en medio. Sin esa segunda línea, el
+operador no sabe si la cadena se acaba o se detiene — que es justo lo que vino a
+preguntar.
+
+Los pasos aprobados cambian de aspecto —**«aprobado — en cola»**, con un *Quitar*
+al lado— y corren uno tras otro, cada uno devolviéndole su salida a Lucy. Cuando la
+cola se agota, **se para sola**: no apaga nada, no avisa, y el paso siguiente tiene
+su botón como siempre.
+
+**El tramo corta, no salta.** Un paso que pide una persona, o que va a otra
+máquina, queda fuera *y la cadena se detiene ahí*. Saltarlo convertiría «aprobar en
+bloque» en la forma de pasar por encima de esa pausa, y dejaría pasos aprobados
+esperando detrás de una puerta cerrada — para arrancar solos horas después, cuando
+alguien abriera esa puerta a mano.
+
+**Y el visto bueno es de cada paso, no un modo de la conversación**, porque el plan
+crece: cada paso que termina abre un turno, y ese turno puede dejar pasos nuevos
+detrás. Un contador —«deja correr tres más»— aprobaría tres *comandos*, no los tres
+que el operador leyó. Con el visto bueno dentro del paso, uno que nazca después
+llega sin él: **ninguna aprobación alcanza a un comando que todavía no se había
+escrito**. Y como los pasos aprobados siguen contando como pendientes, retirarlos
+sigue funcionando igual — con el botón de Detener, con una orden nueva, o cuando
+Lucy misma los retira.
+
+El tope de pasos del automático **no** recorta la cola: ese tope existe para que un
+modelo atascado no repita comandos toda la noche, y una cola es finita por
+construcción. El tope de gasto sí, porque cada paso cuesta un turno.
+
+En el registro, un paso de la cola se apunta con su propio origen: cuenta como
+supervisado —el operador leyó el comando— pero separado de «lo aprobó uno a uno»,
+para poder distinguirlos el día que haya datos suficientes.
 
 ### Feat — cada paso dice para qué, donde está el botón
 
