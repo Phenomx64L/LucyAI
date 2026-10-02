@@ -4137,6 +4137,20 @@ pub const FRASES: &[Frase] = &[
         "{ent} Tokens Eingabe, {sal} Ausgabe in diesem Terminal",
     ),
     f!(
+        "{est} estables · {vol} que cambian cada turno — este proveedor no cachea por secciones",
+        "{est} stable · {vol} that change every turn — this provider does not cache by section",
+        "{est} estáveis · {vol} que mudam a cada turno — este fornecedor não faz cache por secções",
+        "{est} stables · {vol} qui changent à chaque tour — ce fournisseur ne met pas en cache par section",
+        "{est} stabil · {vol} ändern sich bei jedem Zug — dieser Anbieter cacht nicht abschnittsweise",
+    ),
+    f!(
+        "{est} estables, que la caché cubre · {vol} que cambian cada turno",
+        "{est} stable, covered by the cache · {vol} that change every turn",
+        "{est} estáveis, que a cache cobre · {vol} que mudam a cada turno",
+        "{est} stables, couverts par le cache · {vol} qui changent à chaque tour",
+        "{est} stabil, vom Cache abgedeckt · {vol} ändern sich bei jedem Zug",
+    ),
+    f!(
         "{grupos} grupos fundidos · {memorias} memorias marcadas. No se borró ninguna: quedan etiquetadas y fuera de las consultas vivas.",
         "{grupos} groups merged · {memorias} memories flagged. None were deleted: they stay tagged and out of live queries.",
         "{grupos} grupos fundidos · {memorias} memórias marcadas. Não se apagou nenhuma: ficam etiquetadas e fora das consultas vivas.",
@@ -4293,6 +4307,13 @@ pub const FRASES: &[Frase] = &[
         "{n} por semelhança",
         "{n} par similarité",
         "{n} nach Ähnlichkeit",
+    ),
+    f!(
+        "{n} secciones · {total} caracteres",
+        "{n} sections · {total} characters",
+        "{n} secções · {total} caracteres",
+        "{n} sections · {total} caractères",
+        "{n} Abschnitte · {total} Zeichen",
     ),
     f!("{n} trozos", "{n} chunks", "{n} fragmentos", "{n} fragments", "{n} Fragmente"),
     f!("{n} volúmenes", "{n} volumes", "{n} volumes", "{n} volumes", "{n} Laufwerke"),
@@ -4463,6 +4484,13 @@ pub const FRASES: &[Frase] = &[
         "— aviso do vigilante da Lucy",
         "— alerte de la surveillance de Lucy",
         "— Meldung von Lucys Wächter",
+    ),
+    f!(
+        "— de aquí abajo cambia en cada turno —",
+        "— everything below changes every turn —",
+        "— daqui para baixo muda a cada turno —",
+        "— à partir d’ici, tout change à chaque tour —",
+        "— ab hier ändert sich alles bei jedem Zug —",
     ),
     f!(
         "… y {sobran} líneas más",

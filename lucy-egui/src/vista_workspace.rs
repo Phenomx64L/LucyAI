@@ -543,6 +543,123 @@ impl App {
         }
     }
 
+    /// Qué se le mandó a Lucy en el último turno de esta pestaña.
+    ///
+    /// ── LO QUE EL OPERADOR NO PODÍA VER DE NINGUNA FORMA ────────────────────
+    ///
+    /// El prompt de sistema se arma por secciones con prioridad y estabilidad, y de
+    /// eso no salía nada a la pantalla: ni qué viaja en cada petición, ni cuánto
+    /// pesa cada trozo, ni qué parte cae del lado que la caché cobra más barato. La
+    /// medida existía —`build` la calculaba y la tiraba— y ahora vuelve con el
+    /// turno. Ver `prompt::build_con_informe`.
+    ///
+    /// NO SE PINTA EL TEXTO, solo los nombres y los tamaños. El prompt lleva dentro
+    /// las memorias del operador, su núcleo y su perfil; enseñarlo aquí es defendible
+    /// —es su propia máquina y su propio panel— pero mete ese texto en una
+    /// estructura que se guarda por pestaña, y de ahí a un volcado al portapapeles o
+    /// a una línea de log hay un paso. Lo que falta para enseñarlo es decidir dónde
+    /// NO puede acabar, y eso es otro trabajo.
+    pub(crate) fn ws_prompt(&mut self, ui: &mut egui::Ui) {
+        let Some(inf) = self.tabs[self.tab].prompt.clone() else { return };
+        let total: usize = inf.trozos.iter().map(|t| t.chars).sum();
+        let (estable, volatil) = inf.reparto();
+
+        // ── LA CABECERA: LOS DOS LADOS DE LA MARCA ──────────────────────────
+        //
+        // Y SOLO SE HABLA DE CACHÉ CUANDO EL PROVEEDOR DEL TURNO LA TIENE. La marca
+        // la aprovecha Anthropic, que recibe el prompt en dos bloques; a los demás
+        // se les manda la cadena sin marca, así que decir «esto lo cubre la caché»
+        // con Gemini u Ollama seleccionado sería prometer un ahorro inexistente. Se
+        // mira el modelo del TURNO y no el del selector: el selector no se bloquea
+        // mientras un turno corre, y ése es el mismo fallo de retarifar que ya se
+        // cerró una vez.
+        let cachea = matches!(
+            lucy_core::cloud::provider_of(&self.tabs[self.tab].modelo_turno),
+            lucy_core::cloud::Provider::Anthropic
+        );
+        ui.label(
+            egui::RichText::new(i18n::trf(
+                "{n} secciones · {total} caracteres",
+                &[("n", &inf.trozos.len().to_string()), ("total", &fmt_chars(total))],
+            ))
+            .size(theme::FS_FOOTNOTE)
+            .color(theme::txt2()),
+        );
+        if inf.corte.is_some() {
+            ui.label(
+                egui::RichText::new(if cachea {
+                    i18n::trf(
+                        "{est} estables, que la caché cubre · {vol} que cambian cada turno",
+                        &[("est", &fmt_chars(estable)), ("vol", &fmt_chars(volatil))],
+                    )
+                } else {
+                    i18n::trf(
+                        "{est} estables · {vol} que cambian cada turno — este proveedor no \
+                         cachea por secciones",
+                        &[("est", &fmt_chars(estable)), ("vol", &fmt_chars(volatil))],
+                    )
+                })
+                .size(theme::FS_MICRO)
+                .color(theme::faint()),
+            );
+        }
+        ui.add_space(6.0);
+
+        // ── UNA FILA POR SECCIÓN, EN EL ORDEN EN QUE VIAJAN ─────────────────
+        //
+        // El nombre va CRUDO y sin traducir: `Section::name` no es texto de
+        // interfaz —lo dice su propio comentario— y es el mismo criterio que el
+        // chip de fase del carril de Trace.
+        let mayor = inf.trozos.iter().map(|t| t.chars).max().unwrap_or(1).max(1);
+        for (i, t) in inf.trozos.iter().enumerate() {
+            // LA LÍNEA DE LA MARCA, DONDE ESTÁ. Sin ella, las dos mitades se leen
+            // como una lista plana y el reparto de la cabecera no se puede
+            // comprobar con los ojos.
+            if Some(i) == inf.corte {
+                ui.add_space(2.0);
+                ui.label(
+                    egui::RichText::new(i18n::tr("— de aquí abajo cambia en cada turno —"))
+                        .size(theme::FS_MICRO)
+                        .color(theme::amber()),
+                );
+                ui.add_space(2.0);
+            }
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                ui.label(
+                    egui::RichText::new(t.nombre)
+                        .size(theme::FS_MICRO)
+                        .monospace()
+                        .color(if t.estable { theme::txt3() } else { theme::amber() }),
+                );
+                // EL HUECO QUE QUEDA DESPUÉS DEL NOMBRE, y no uno calculado
+                // antes. Los nombres de sección van de «Log» a «MemoryCore», así
+                // que su ancho es variable: con el hueco fijado antes de pintarlo
+                // —copiado del carril de Trace, donde el chip mide siempre lo
+                // mismo— la fila se salía 22 px en el carril más estrecho, medido.
+                let resto = ui.available_width();
+                ui.allocate_ui_with_layout(
+                    egui::vec2(resto, 0.0),
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        ui.set_max_width(resto);
+                        ui.label(
+                            egui::RichText::new(fmt_chars(t.chars))
+                                .size(theme::FS_MICRO)
+                                .color(theme::txt3()),
+                        );
+                        // La barra, proporcional a la sección MÁS GRANDE y no al
+                        // total: con el total, las doce secciones pequeñas salen
+                        // todas a cero y el carril deja de decir cuál pesa.
+                        let w = (ui.available_width() - 8.0).max(24.0);
+                        meter(ui, w, 4.0, t.chars as f32 / mayor as f32, theme::acc(), t.nombre, 0.0);
+                    },
+                );
+            });
+            ui.add_space(3.0);
+        }
+    }
+
     pub(crate) fn ws_trace(&mut self, ui: &mut egui::Ui) {
         // EL ANCHO, PORQUE AHORA ENTRAN COMANDOS. El detalle de una entrada era
         // media línea —«578 caracteres en 9.1 s»— y con eso nada se salía. Desde

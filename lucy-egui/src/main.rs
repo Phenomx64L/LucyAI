@@ -621,7 +621,14 @@ impl PromptInput {
     /// Vacía —al reintentar o al devolver la salida de un comando— no se busca
     /// nada: no hay pregunta nueva a la que parecerse, y sería medio segundo de
     /// Ollama para no añadir ni una línea.
-    fn build(&self, query: &str) -> String {
+    /// El prompt de sistema, y qué secciones llevaba dentro.
+    ///
+    /// EL INFORME SALE DE AQUÍ Y NO SE PIDE APARTE: `build_con_informe` es la misma
+    /// función que arma la cadena —ver `prompt::build_con_informe`—, así que lo que
+    /// se informa es lo que se manda por construcción. Pedirlo con una segunda
+    /// llamada costaría otro recuerdo —una petición HTTP— y podría describir un
+    /// prompt distinto del que viajó.
+    fn build(&self, query: &str) -> (String, lucy_core::prompt::Informe) {
         let mems = if query.trim().is_empty() {
             String::new()
         } else {
@@ -631,7 +638,7 @@ impl PromptInput {
             // por qué camino llegó lo que está leyendo.
             prompt::recall(query, self.weak).bloque
         };
-        lucy_core::prompt::build(&lucy_core::prompt::Ctx {
+        lucy_core::prompt::build_con_informe(&lucy_core::prompt::Ctx {
             machine: Some(&self.snap),
             services: &self.services,
             log: &self.log,
@@ -709,7 +716,12 @@ fn start_turn(
         return rx;
     }
     std::thread::spawn(move || {
-        let sys = pi.build(&query);
+        let (sys, informe) = pi.build(&query);
+        // QUÉ SE LE MANDÓ, ANTES DE MANDARLO. Mismo canal y mismo momento que el
+        // informe de contexto, y por lo mismo: lo calcula Lucy, no el proveedor, y
+        // va a la pestaña que habla. Delante del primer token para que un turno que
+        // muera en un error deje igual la medida de lo que se intentó mandar.
+        let _ = tx.send(lucy_core::chat::ChatEvent::Prompt(informe));
         // AJUSTADO A LA VENTANA DEL MODELO QUE CONTESTA. Con el tope fijo de
         // 40.000 caracteres, el Mistral 7B de NVIDIA —32.768 tokens— recibía un
         // 400 con salidas densas. Aquí dentro y no antes: la ventana de un
@@ -1872,6 +1884,16 @@ struct ChatTab {
     /// ES POR PESTAÑA porque la ventana se gasta por conversación, y es la
     /// conversación lo que hay que resumir o partir cuando se llena.
     contexto: Option<lucy_core::turns::Recorte>,
+    /// Qué secciones llevaba el prompt del último turno de ESTA pestaña, y cuánto
+    /// pesaba cada una. `None` = todavía no se ha mandado ninguno.
+    ///
+    /// Se SUSTITUYE en cada turno: lo que interesa es qué viaja ahora, no la
+    /// historia. Y vive en la pestaña y no en el `Workspace` a propósito —aunque el
+    /// carril que lo pinta sea del workspace—: `export_run` recorre los carriles del
+    /// workspace para copiarlos al portapapeles «para un ticket o un mensaje a un
+    /// compañero», y de ahí a que el día que alguien añada un carril más al volcado
+    /// se vaya con él la lista de lo que Lucy sabe del operador hay un paso.
+    prompt: Option<lucy_core::prompt::Informe>,
     /// Tokens cobrados en esta pestaña, para el contador de coste.
     tokens_in: u32,
     tokens_out: u32,
@@ -2028,6 +2050,7 @@ impl ChatTab {
             rec: None,
             tr_rx: None,
             contexto: None,
+            prompt: None,
             tokens_in: 0,
             tokens_out: 0,
             coste: Some(0.0),
@@ -5295,10 +5318,19 @@ enum WsTab {
     Exec,
     Trace,
     Artifacts,
+    /// Qué se le mandó a Lucy en el último turno, por secciones.
+    ///
+    /// AQUÍ Y NO EN CONFIGURACIÓN por dos razones. El prompt es de UNA
+    /// conversación —cambia con sus memorias, su modo y lo que se midió del
+    /// contexto—, y Configuración no sabe de qué pestaña hablaría; y Trace dice qué
+    /// pasó en el turno mientras esto dice qué salió en el turno: son el mismo eje
+    /// temporal y se leen juntos.
+    Prompt,
 }
 
 impl WsTab {
-    const ALL: [WsTab; 4] = [WsTab::Plan, WsTab::Exec, WsTab::Trace, WsTab::Artifacts];
+    const ALL: [WsTab; 5] =
+        [WsTab::Plan, WsTab::Exec, WsTab::Trace, WsTab::Artifacts, WsTab::Prompt];
 
     fn label(self) -> &'static str {
         match self {
@@ -5306,6 +5338,7 @@ impl WsTab {
             Self::Exec => "Ejecución",
             Self::Trace => "Trace",
             Self::Artifacts => "Artefactos",
+            Self::Prompt => "Prompt",
         }
     }
 
@@ -5335,6 +5368,17 @@ impl WsTab {
                 "▥",
                 "Sin artefactos",
                 "Los archivos que Lucy edita o escribe aparecen aquí con su diff.",
+            ),
+            // SE LLENA AL MANDAR, y la pista lo dice: aquí no se arma un prompt
+            // para tener algo que enseñar. Armarlo costaría el recuerdo —una
+            // petición a Ollama, que es la razón de que el prompt se monte en otro
+            // hilo— y además describiría un prompt que nadie mandó, porque el
+            // recuerdo depende de la pregunta.
+            Self::Prompt => (
+                "◫",
+                "Sin turnos todavía",
+                "Lo que se le manda a Lucy en cada turno, sección por sección y con lo que \
+                 pesa cada una.",
             ),
         }
     }
@@ -6943,6 +6987,10 @@ impl App {
                         // primer token para que la pestaña pueda decirlo aunque el
                         // turno acabe en un error.
                         lucy_core::chat::ChatEvent::Contexto(r) => t.contexto = Some(r),
+                        // Y QUÉ LE MANDÓ, por secciones. En `t` y no buscando la
+                        // pestaña por `uid`: este bucle ya la tiene en la mano, que
+                        // es lo mismo que hace la línea de arriba.
+                        lucy_core::chat::ChatEvent::Prompt(i) => t.prompt = Some(i),
                         lucy_core::chat::ChatEvent::Usage(u) => {
                             // La entrada ENTERA en el contador de tokens: lo
                             // cacheado son tokens del prompt igual que los demás.
@@ -12012,6 +12060,9 @@ impl App {
             self.tabs[self.tab].ws.exec.len(),
             self.tabs[self.tab].ws.trace.len(),
             self.tabs[self.tab].ws.artifacts.len(),
+            // Las secciones del último prompt. Cero antes del primer turno, y
+            // entonces la pestaña no lleva número — como las otras cuatro.
+            self.tabs[self.tab].prompt.as_ref().map_or(0, |i| i.trozos.len()),
         ];
         let forks = self.tabs[self.tab].ws.forks_running();
 
@@ -12092,6 +12143,7 @@ impl App {
             WsTab::Exec => self.tabs[self.tab].ws.exec.is_empty(),
             WsTab::Trace => self.tabs[self.tab].ws.trace.is_empty(),
             WsTab::Artifacts => self.tabs[self.tab].ws.artifacts.is_empty(),
+            WsTab::Prompt => self.tabs[self.tab].prompt.is_none(),
         };
 
         egui::ScrollArea::vertical()
@@ -12106,6 +12158,7 @@ impl App {
                     WsTab::Exec => self.ws_exec(ui),
                     WsTab::Trace => self.ws_trace(ui),
                     WsTab::Artifacts => self.ws_artifacts(ui),
+                    WsTab::Prompt => self.ws_prompt(ui),
                 }
             });
     }
@@ -14615,6 +14668,40 @@ mod layout {
          -OutFile 'C:\\Users\\eleue\\Documents\\SysinternalsSuite.zip' -UseBasicParsing; \
          Expand-Archive -Path 'C:\\Users\\eleue\\Documents\\SysinternalsSuite.zip' \
          -DestinationPath 'C:\\Users\\eleue\\Documents\\Sysinternals' -Force";
+
+    #[test]
+    fn la_fila_del_carril_del_prompt_cabe_con_el_nombre_mas_largo() {
+        // El nombre de una seccion va CRUDO —`Section::name` no es texto de
+        // interfaz— y a su derecha el tamaño y la barra. Se mide con el nombre mas
+        // largo del nucleo y con un tamaño de cinco cifras, en el carril mas
+        // estrecho que permite la aplicacion.
+        let w = WS_MIN - 28.0;
+        let r = measure(w, |ui| {
+            ui.set_max_width(w);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                ui.label(
+                    egui::RichText::new("MemoryCore").size(theme::FS_MICRO).monospace(),
+                );
+                let resto = ui.available_width();
+                ui.allocate_ui_with_layout(
+                    egui::vec2(resto, 0.0),
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        ui.set_max_width(resto);
+                        ui.label(egui::RichText::new("12.345").size(theme::FS_MICRO));
+                        let ww = (ui.available_width() - 8.0).max(24.0);
+                        meter(ui, ww, 4.0, 1.0, theme::acc(), "medida", 0.0);
+                    },
+                );
+            });
+        });
+        assert!(
+            r.width() <= w + 1.0,
+            "la fila del carril del prompt mide {:.0} px en un carril de {w:.0}: se sale",
+            r.width()
+        );
+    }
 
     #[test]
     fn la_fila_de_un_aviso_cabe_con_sus_dos_botones_dentro() {
@@ -20048,5 +20135,120 @@ mod la_cola_de_pasos {
         assert!(!c.contains("aprobado = true"), "el pintor escribe el campo a mano");
         // El unico `run_step` de este carril sigue siendo el del boton de un paso.
         assert_eq!(c.matches("self.run_step(").count(), 1, "aprobar un tramo lanza algo");
+    }
+}
+
+/// Lo que se le manda a Lucy, por secciones: el carril del Prompt.
+///
+/// Lo probado EJECUTADO esta en el nucleo —que el informe describe la cadena, que
+/// no lleva texto dentro y que pedirlo no cambia un byte—. Aqui se vigila el
+/// CABLEADO y, sobre todo, DONDE NO PUEDE ACABAR: el prompt lleva las memorias del
+/// operador, su nucleo y su perfil.
+#[cfg(test)]
+mod el_carril_del_prompt {
+    fn produccion(fichero: &str) -> String {
+        crate::fuente_sin_pruebas::produccion(fichero)
+    }
+
+    #[test]
+    fn el_informe_sale_del_hilo_del_turno_y_antes_del_primer_token() {
+        // Antes de mandar, no despues: un turno que muera en un error deja igual la
+        // medida de lo que se intento mandar. Es lo mismo que hace el informe de
+        // contexto, y por la misma razon.
+        let p = produccion(include_str!("main.rs"));
+        let arma = p.find("let (sys, informe) = pi.build(&query);").expect("ya no se arma asi");
+        let manda = p[arma..].find("ChatEvent::Prompt(informe)").expect("el informe no sale");
+        let turno = p[arma..].find("manda_ajustado").expect("ya no se manda el turno");
+        assert!(manda < turno, "el informe sale despues de mandar el turno");
+    }
+
+    #[test]
+    fn el_informe_se_guarda_en_la_pestana_que_habla_y_no_en_la_visible() {
+        // `pump_chat` recorre las pestañas y dentro del `match` ya tiene la que
+        // habla: el precedente literal es el brazo del contexto, que una guardia
+        // vecina fija palabra por palabra. Buscarla por `uid` seria inventar un
+        // mecanismo que este bucle no usa.
+        let p = produccion(include_str!("main.rs"));
+        assert!(
+            p.contains("ChatEvent::Prompt(i) => t.prompt = Some(i)"),
+            "el informe no se guarda en la pestaña del turno"
+        );
+    }
+
+    #[test]
+    fn el_prompt_no_se_cuela_en_la_conversacion_ni_en_la_exportacion_ni_en_el_log() {
+        // LAS TRES PUERTAS POR LAS QUE EL PERFIL DEL OPERADOR SALDRIA DE SU
+        // MAQUINA. `di` empuja a `t.log`, y `history` interpola el log en CADA
+        // peticion siguiente: el prompt volveria al proveedor como turno de la
+        // conversacion. `export_run` copia los carriles al portapapeles «para un
+        // ticket o un mensaje a un compañero». Y `bitacora` escribe en el fichero
+        // que la seccion `Log` del PROPIO prompt lee, asi que lo que se apunte ahi
+        // entra en el prompt del turno siguiente y encima se queda en claro en el
+        // disco.
+        let p = produccion(include_str!("main.rs"));
+        let cuerpo = |firma: &str| -> String {
+            let t = p.split(firma).nth(1).unwrap_or_else(|| panic!("ya no existe {firma:?}"));
+            t[..t.find("\n    fn ").unwrap_or(t.len())].to_string()
+        };
+        let exp = cuerpo("fn export_run(&self) -> String {");
+        assert!(!exp.contains(".prompt"), "el informe se va en la exportacion:\n{exp}");
+        let v = produccion(include_str!("vista_workspace.rs"));
+        let i = v.find("pub(crate) fn ws_prompt").expect("ya no hay carril del prompt");
+        let carril = &v[i..];
+        let carril = &carril[..carril.find("\n    pub(crate) fn ").unwrap_or(carril.len())];
+        assert!(!carril.contains("self.di("), "el carril habla por la conversacion");
+        assert!(!carril.contains("bitacora("), "el carril apunta el prompt en el log");
+    }
+
+    #[test]
+    fn el_carril_no_arma_un_prompt_para_pintarlo() {
+        // Armarlo costaria el recuerdo —una peticion a Ollama, que es la razon de
+        // que el prompt se monte en otro hilo y no en el de la interfaz, con tres a
+        // cinco segundos de ventana congelada medidos— y encima describiria un
+        // prompt que nadie mando: el recuerdo depende de la pregunta.
+        let v = produccion(include_str!("vista_workspace.rs"));
+        assert!(!v.contains("prompt::build"), "el carril arma un prompt para pintarlo");
+        let p = produccion(include_str!("main.rs"));
+        assert_eq!(
+            p.matches("lucy_core::prompt::build").count(),
+            1,
+            "hay mas de un sitio que arma el prompt de sistema"
+        );
+    }
+
+    #[test]
+    fn solo_se_dice_cubierto_por_la_cache_cuando_el_proveedor_la_tiene() {
+        // La marca la aprovecha Anthropic, que recibe el prompt en dos bloques; a
+        // los demas se les manda sin marca. Y el modelo que hay que preguntar es el
+        // del TURNO y no el del selector: el selector no se bloquea mientras un
+        // turno corre, que es el mismo fallo de retarifar que ya se cerro una vez.
+        let v = produccion(include_str!("vista_workspace.rs"));
+        let i = v.find("pub(crate) fn ws_prompt").expect("ya no hay carril del prompt");
+        let carril = &v[i..];
+        let carril = &carril[..carril.find("\n    pub(crate) fn ").unwrap_or(carril.len())];
+        assert!(carril.contains("provider_of(&self.tabs[self.tab].modelo_turno)"),
+            "la cache se promete sin mirar el proveedor del turno");
+        assert!(!carril.contains("chat_model"), "se mira el selector y no el turno");
+    }
+
+    #[test]
+    fn la_fila_del_carril_pide_el_hueco_despues_del_nombre() {
+        // LA PRUEBA DE MAQUETACION PINTA SU PROPIA COPIA de la fila, asi que cambiar
+        // la forma en produccion no la tira. Es el tercer sitio donde hace falta
+        // atarlas —paso a paso con la frase del efecto y con la fila de la bandeja—
+        // y la guardia es la misma idea: la forma que se mide es la que se pinta.
+        //
+        // El nombre de una seccion va de «Log» a «MemoryCore», o sea que su ancho es
+        // variable: un hueco calculado ANTES de pintarlo —copiado del carril de
+        // Trace, donde el chip mide siempre lo mismo— sacaba la fila 22 px fuera.
+        let v = produccion(include_str!("vista_workspace.rs"));
+        let i = v.find("pub(crate) fn ws_prompt").expect("ya no hay carril del prompt");
+        let carril = &v[i..];
+        let carril = &carril[..carril.find("\n    pub(crate) fn ").unwrap_or(carril.len())];
+        assert!(
+            carril.contains("let resto = ui.available_width();"),
+            "el hueco de la fila ya no se pide despues del nombre"
+        );
+        assert!(!carril.contains("- 46.0"), "el hueco vuelve a estar fijado antes del nombre");
     }
 }
