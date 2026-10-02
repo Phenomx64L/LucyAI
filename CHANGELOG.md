@@ -31,9 +31,40 @@ había dónde leerlos. Y el **catálogo de modelos** ofrecía ocho que ya no
 responden. Las otras cuatro no estaban: **Lucy ya sabe cuánto contexto lleva
 gastado**, y el operador lo ve en la barra; **un paso que cambia algo se
 comprueba**, así que «hecho» ya no quiere decir sólo que el comando salió con
-cero; **cada paso dice para qué**, pegado al comando que hay que aprobar; y
-**se puede aprobar un tramo del plan**, que es el punto medio que faltaba entre
-un clic por paso y la cadena entera.
+cero; **cada paso dice para qué**, pegado al comando que hay que aprobar; **se
+puede aprobar un tramo del plan**, que es el punto medio que faltaba entre un clic
+por paso y la cadena entera; y **un aviso se lleva de un clic**, con el texto ya
+armado para pegarlo en un ticket.
+
+### Feat — llevarse un aviso de un clic
+
+La bandeja de avisos **enseñaba el aviso y no lo dejaba salir**. Quien ve «disco
+lleno en SRV-DC01» y quiere abrir un ticket tenía que seleccionarlo a mano, trozo a
+trozo — con el cuerpo, el equipo y la hora en sitios distintos de la fila.
+
+Ahora cada aviso tiene un botón **Copiar** que deja en el portapapeles un texto ya
+armado: el nivel como palabra —en pantalla es un punto de color, y un color no se
+pega—, el equipo (el de esta máquina cuando el aviso no trae otro), **la fecha y la
+hora absolutas y en hora local** —«hace 3 h» leído mañana no se puede resolver—, el
+cuerpo entero, la línea de «el globo no llegó» cuando toca, y de dónde salió.
+
+**Copiar no lo marca como leído**, y eso es una decisión: los avisos leídos no se
+pueden volver a ver en ninguna pantalla, así que marcar al copiar sacaría el aviso
+de la interfaz para siempre con el mismo clic con que se recoge. Si el pegado falla
+o el ticket se cierra sin guardar, no habría dónde volver a buscarlo. El ✓ de al
+lado sigue siendo la forma de decir «ya lo tengo».
+
+Lo que **no** viaja: la clave con la que Lucy deduplica avisos y el número de fila
+de su base — dos cosas que fuera de Lucy no significan nada. Y el cuerpo va
+**depurado**: puede traer los primeros doscientos caracteres de lo que imprimió una
+máquina remota, así que una contraseña que apareciera ahí no sale al portapapeles.
+Las rutas y los nombres de equipo sí, que es lo que el ticket necesita.
+
+De paso, **la fila de un aviso ya se salía de su columna** y nadie lo sabía: la
+bandeja no tenía ninguna prueba de maquetación, y al pedirle una para el botón
+nuevo dijo que un título largo empujaba la fila 41 px fuera de la columna más
+estrecha — con el botón nuevo y sin él. Arreglado repartiendo el ancho antes de
+dibujar, con el nombre del equipo en su propia línea.
 
 ### Feat — aprobar estos tres y pararse antes del cuarto
 
