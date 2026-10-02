@@ -593,6 +593,12 @@ struct PromptInput {
     /// Se lee aquí, como los principios y los patrones, y por lo mismo: es una
     /// tabla de unas pocas filas y el decaimiento es aritmética.
     nucleo: String,
+    /// Si hay pasos APROBADOS esperando turno en esta conversación. Cambia el
+    /// contrato que Lucy lee: ver `prompt::Ctx::cola`.
+    ///
+    /// Viaja aquí dentro y no se lee al otro lado porque al otro lado no hay
+    /// pestaña: `PromptInput` es lo que cruza al hilo, y el plan se queda aquí.
+    cola: bool,
     /// Cuánto se extiende Lucy al contestar. Viaja con el prompt porque es el
     /// prompt lo que cambia — no hay ninguna lógica del shell que dependa de él.
     tono: lucy_core::prompt::Tono,
@@ -669,6 +675,10 @@ impl PromptInput {
             // Salvo cuando el operador enciende el automático en ESTA pestaña, y
             // entonces la frase de arriba deja de ser cierta para ella.
             auto: self.auto,
+            // O cuando aprobó un TRAMO: esos pasos corren sin otro clic, así que
+            // decirle que no se ejecutan solos sería mentirle sobre lo que está
+            // pasando mientras lo lee.
+            cola: self.cola,
             ..Default::default()
         })
     }
@@ -1102,6 +1112,68 @@ enum NextAuto {
 /// El orden importa en un sitio: el tope se mira DESPUÉS de saber que hay un
 /// paso que correr. Contar como vuelta un turno que solo era conversación
 /// gastaría el presupuesto sin haber ejecutado nada.
+/// El tramo de pasos que se pueden aprobar DE UNA VEZ, y por qué se corta ahí.
+///
+/// ── UN TRAMO Y NO UNA SELECCIÓN ─────────────────────────────────────────────
+///
+/// Lo que falta entre «un clic por paso» y «el automático lo lanza todo» es
+/// «aprueba estos tres y párate antes del cuarto». El tramo son los pendientes
+/// CONSECUTIVOS que pueden correr sin que nadie los lea de uno en uno, desde el
+/// primero que hay.
+///
+/// Y CORTA en el primero que no cumple, NO lo salta. Saltarlo convertiría
+/// «aprobar en bloque» en la forma de pasar por encima de un `needs_human`, y
+/// dejaría la cola con pasos aprobados detrás de una puerta cerrada: arrancarían
+/// solos horas después, cuando alguien abriera esa puerta a mano. Un paso que ya
+/// falló también corta, y por lo mismo: es justo el caso en que no se aprueba a
+/// ciegas lo que venía detrás.
+fn tramo_aprobable(plan: &[lucy_core::agent::PlanStep]) -> Tramo {
+    use lucy_core::agent::StepStatus;
+    let desde = plan.iter().position(|s| s.status == StepStatus::Pending);
+    let Some(desde) = desde else { return Tramo::default() };
+    let cabe = |s: &lucy_core::agent::PlanStep| {
+        s.status == StepStatus::Pending
+            && s.needs_human.is_none()
+            && s.host.is_empty()
+            && !s.detail.is_empty()
+    };
+    let ids: Vec<String> =
+        plan[desde..].iter().take_while(|s| cabe(s)).map(|s| s.id.clone()).collect();
+    // POR QUÉ SE PARA AHÍ, que es la mitad que convierte el botón en una decisión.
+    // Sin esta línea, «Aprobar estos 3» no dice si detrás hay un cuarto ni por qué
+    // no entra, y el operador no sabe si la cadena se acaba o se detiene.
+    let corte = plan[desde + ids.len()..].first().map(|s| match s {
+        s if s.status != StepStatus::Pending => i18n::tr("hay un paso fallido detrás").to_string(),
+        s if s.needs_human.is_some() => s.needs_human.clone().unwrap_or_default(),
+        s if !s.host.is_empty() => {
+            i18n::trf("el siguiente corre en «{equipo}»", &[("equipo", &s.host)])
+        }
+        _ => i18n::tr("el siguiente no lleva comando").to_string(),
+    });
+    Tramo { ids, corte }
+}
+
+/// Lo que devuelve `tramo_aprobable`.
+#[derive(Default)]
+struct Tramo {
+    /// Los ids, en el orden del plan.
+    ids: Vec<String>,
+    /// Por qué se corta ahí. `None` = no hay nada detrás.
+    corte: Option<String>,
+}
+
+/// ¿Hay cola? O sea: el primer paso pendiente ya lleva el visto bueno.
+///
+/// Es la misma pregunta que contesta la primera puerta de `next_auto`, y está
+/// aparte porque la necesitan dos sitios más: el que despierta a las pestañas
+/// cuando se libera el carril y el que le cuenta a Lucy qué contrato rige.
+fn hay_cola(plan: &[lucy_core::agent::PlanStep]) -> bool {
+    use lucy_core::agent::StepStatus;
+    plan.iter()
+        .find(|s| s.status == StepStatus::Pending)
+        .is_some_and(|s| s.aprobado)
+}
+
 fn next_auto(
     auto: bool,
     ocupado: bool,
@@ -1112,12 +1184,26 @@ fn next_auto(
     plan: &[lucy_core::agent::PlanStep],
 ) -> NextAuto {
     use lucy_core::agent::StepStatus;
-    if !auto || ocupado {
+    if ocupado {
         return NextAuto::Idle;
     }
     let Some(step) = plan.iter().find(|s| s.status == StepStatus::Pending) else {
         return NextAuto::Idle;
     };
+    // ── EL MODO SE MIRA DESPUÉS DEL PASO, Y ESO ES LA COLA ──────────────────
+    //
+    // Antes la primera puerta era `!auto`, así que sin automático no corría nada
+    // y no había punto medio entre el clic por paso y la cadena entera. Ahora el
+    // visto bueno del propio paso abre esta puerta: `aprobado` significa que una
+    // persona leyó ESE comando y dijo que sí.
+    //
+    // Con el automático encendido no cambia absolutamente nada. Y el campo viaja
+    // EN el paso, así que un paso que nazca en el turno siguiente llega con
+    // `false`: no hay forma de que una aprobación alcance a un comando que
+    // todavía no se había escrito. Ver `PlanStep::aprobado`.
+    if !auto && !step.aprobado {
+        return NextAuto::Idle;
+    }
     // EL DINERO SE MIRA ANTES QUE NADA MÁS, y antes incluso de saber si hay paso
     // que correr sería peor: sin paso pendiente no se va a gastar nada, y apagar
     // el modo ahí dejaría la cadena muerta sin motivo. Aquí ya se sabe que la
@@ -1175,7 +1261,13 @@ fn next_auto(
     // distinto, comprobar solo lo gastado dejaría arrancar un cambio de tres
     // puntos teniendo uno de margen: el tope se rebasaría DESPUÉS de correrlo,
     // que es cuando ya da igual.
-    if loops + coste_de_paso(&step.detail) > max {
+    // EL TECHO ES DEL AUTOMÁTICO Y NO DE LA COLA. El tope existe porque «un
+    // modelo atascado repite comandos toda la noche», y una cola es finita por
+    // construcción: tiene los pasos que una persona leyó y ni uno más —los que
+    // Lucy escriba después nacen sin visto bueno—. Gastarle puntos la cortaría por
+    // la mitad sin que nada lo explicara. El tope de GASTO sí se aplica, y está
+    // arriba: cada paso devuelve su salida en un turno pagado.
+    if auto && loops + coste_de_paso(&step.detail) > max {
         return NextAuto::Ceiling(i18n::trf(
             "Se acabó el margen del automático ({gastado} de {max}). El siguiente paso lo \
              apruebas tú — mirar cuesta 1 punto y cambiar algo cuesta {cambio}.",
@@ -11346,10 +11438,14 @@ impl App {
         if self.exec_rx.is_some() {
             return;
         }
+        // CON AUTOMÁTICO O CON COLA. Este filtro solo miraba `t.auto`, así que una
+        // pestaña con pasos aprobados y el automático apagado se quedaba esperando
+        // un carril que ya estaba libre: la cola no arrancaba hasta el cierre del
+        // turno siguiente, o no arrancaba.
         let uids: Vec<usize> = self
             .tabs
             .iter()
-            .filter(|t| t.auto && t.uid != salvo && !t.busy())
+            .filter(|t| (t.auto || hay_cola(&t.ws.plan)) && t.uid != salvo && !t.busy())
             .map(|t| t.uid)
             .collect();
         for uid in uids {
@@ -11402,14 +11498,22 @@ impl App {
         ) {
             NextAuto::Idle => {}
             NextAuto::Run(id, cmd) => {
-                // SE SUMA LO QUE CUESTA, no uno. Ver `coste_de_paso`: mirar y
-                // cambiar no valen lo mismo, y cobrarlos igual era lo que hacía
-                // que ocho consultas agotaran el presupuesto de una
-                // investigación que no había tocado nada.
-                self.tabs[ti].loops += coste_de_paso(&cmd);
-                // NADIE LO APROBÓ. Es el bucle automático quien lo lanza, y esa
-                // es justo la fila que un auditor querría poder separar.
-                self.run_step(ti, id, cmd, false, "auto");
+                // EL PRESUPUESTO ES DEL AUTOMÁTICO. Un paso de la cola no gasta
+                // puntos: ver el techo en `next_auto`. Cobrárselos dejaría una
+                // cola aprobada cortada por la mitad.
+                if self.tabs[ti].auto {
+                    // SE SUMA LO QUE CUESTA, no uno. Ver `coste_de_paso`: mirar y
+                    // cambiar no valen lo mismo, y cobrarlos igual era lo que
+                    // hacía que ocho consultas agotaran el presupuesto de una
+                    // investigación que no había tocado nada.
+                    self.tabs[ti].loops += coste_de_paso(&cmd);
+                }
+                // QUIÉN LO LANZÓ, y son dos cosas distintas que un auditor querrá
+                // separar: con el automático encendido nadie leyó ese comando; en
+                // la cola lo leyó una persona y lo aprobó, con el matiz de que el
+                // clic fue uno para varios. Por eso `cola` y no `ai`.
+                let origen = if self.tabs[ti].auto { "auto" } else { "cola" };
+                self.run_step(ti, id, cmd, false, origen);
             }
             NextAuto::Pause(motivo) => {
                 // UNA VEZ POR MOTIVO, no una por vuelta. Esto se evalua en cada
@@ -11531,6 +11635,10 @@ impl App {
                 lucy_core::insights::render()
             },
             tono: self.tono,
+            // DE SU PESTAÑA, como el modo y el presupuesto: una pestaña de fondo
+            // con cola y la visible sin ella son dos contratos distintos, y leer
+            // el de la equivocada es el fallo que `prompt_input` ya cerró una vez.
+            cola: hay_cola(&self.tabs[ti].ws.plan),
             preset_txt: self
                 .preset
                 .as_deref()
@@ -14449,7 +14557,7 @@ mod layout {
          -DestinationPath 'C:\\Users\\eleue\\Documents\\Sysinternals' -Force";
 
     #[test]
-    fn la_fila_de_un_paso_cabe_en_el_carril_con_todo_lo_que_lleva() {
+    fn el_carril_del_plan_cabe_en_su_ancho_minimo_con_todo_lo_que_pinta() {
         // UNA SOLA PRUEBA PARA LA FILA ENTERA, y es a proposito. La fila del paso
         // ha pasado de tener dos piezas a tener cinco —etiqueta, porque, comando,
         // efecto y el aviso de fallos— y cada una llego con la tentacion de
@@ -14501,6 +14609,68 @@ mod layout {
             porque.chars().count() < 140,
             "el porque crece con lo que escriba el modelo: {} caracteres",
             porque.chars().count()
+        );
+
+        // ── Y LA MISMA FILA CON EL PASO EN COLA ─────────────────────────────
+        //
+        // Un paso aprobado cambia el final de la fila: donde estaba el boton de
+        // Ejecutar van el rotulo «aprobado — en cola» y el boton de sacarlo, los
+        // dos en una fila de altura fija —que es un `left_to_right`, donde no se
+        // reflowa—. Se mide con el rotulo MAS LARGO de los cinco idiomas, que es
+        // el aleman de la tabla, y escrito aqui como literal: pedirlo con `tr`
+        // obligaria a cambiar el idioma, que es otro global y otra carrera.
+        let r = measure(w, |ui| {
+            ui.set_max_width(w);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                ui.label(egui::RichText::new("◉").size(12.0));
+                ui.vertical(|ui| {
+                    ui.label(egui::RichText::new("Ejecutar en SRV-DC01").size(theme::FS_FOOTNOTE));
+                    ui.label(
+                        egui::RichText::new(COMANDO_LARGO).size(theme::FS_CAPTION).monospace(),
+                    );
+                    row(ui, 20.0, |ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        ui.label(
+                            egui::RichText::new("freigegeben — in Warteschlange")
+                                .size(theme::FS_MICRO),
+                        );
+                        let _ = ui.small_button("Entfernen");
+                    });
+                });
+            });
+        });
+        assert!(
+            r.width() <= w + 1.0,
+            "la fila de un paso en cola mide {:.0} px en un carril de {w:.0}: se sale",
+            r.width()
+        );
+
+        // ── Y LA CABECERA DEL TRAMO ─────────────────────────────────────────
+        //
+        // El boton de aprobar varios y, debajo, por que se para la cadena. El
+        // motivo va acotado a 60 caracteres y aun asi NO cabe en una linea: con el
+        // rotulo delante son ~86 caracteres, que en una fila de altura fija miden
+        // 384 px. Por eso reflowa, y por eso esto lo mide.
+        let motivo = i18n::trf(
+            "Para antes del siguiente: {motivo}",
+            &[("motivo", &crate::recorta_visual(COMANDO_LARGO, 60))],
+        );
+        let r = measure(w, |ui| {
+            ui.set_max_width(w);
+            ui.vertical(|ui| {
+                ui.set_max_width(w);
+                let _ = ui.button(
+                    egui::RichText::new("▸ Diese 3 freigeben und anhalten")
+                        .size(theme::FS_CAPTION),
+                );
+                ui.label(egui::RichText::new(&motivo).size(theme::FS_MICRO));
+            });
+        });
+        assert!(
+            r.width() <= w + 1.0,
+            "la cabecera del tramo mide {:.0} px en un carril de {w:.0}: se sale",
+            r.width()
         );
     }
 
@@ -15198,10 +15368,14 @@ mod layout {
     /// paletas corriendo en paralelo, la pildora se pinta con un acento y se busca
     /// con el otro: salen CERO pildoras y el fallo culpa a un test distinto cada
     /// vez. Se veia una pasada de cada cuatro.
-    static ACENTO: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
+    /// Y EL CERROJO ES EL DEL TEMA, no uno de aquí. Con uno propio, este grupo se
+    /// serializaba consigo mismo y las pruebas de paletas de `theme.rs` —que
+    /// también escriben el atómico— seguían entrando por debajo. El síntoma de
+    /// arriba volvió a verse una vez, meses después; no se ha podido reproducir a
+    /// voluntad, así que la razón de este cambio es que la carrera se demuestra
+    /// leyendo. Ver `theme::turno_del_tema`.
     fn turno_del_acento() -> std::sync::MutexGuard<'static, ()> {
-        ACENTO.lock().unwrap_or_else(|e| e.into_inner())
+        theme::turno_del_tema()
     }
 
     fn pintura(
@@ -16641,6 +16815,139 @@ mod bucle {
 
     fn paso_en(host: &str) -> PlanStep {
         PlanStep { host: host.into(), ..paso(StepStatus::Pending, None) }
+    }
+
+    /// Un pendiente normal, con id propio: el tramo se mide por ids.
+    fn pendiente(id: &str) -> PlanStep {
+        PlanStep { id: id.into(), ..paso(StepStatus::Pending, None) }
+    }
+
+    #[test]
+    fn el_tramo_llega_hasta_el_primero_que_pide_una_persona_y_se_para_ahi() {
+        // EL TRAMO CORTA, NO SALTA. Si saltara el paso que pide una persona,
+        // aprobar en bloque seria la forma de pasar por encima del guardrail: la
+        // cola se quedaria con pasos aprobados DETRAS de una puerta cerrada, y
+        // arrancarian solos horas despues, cuando alguien abriera esa puerta a
+        // mano para el paso de en medio.
+        let p = [
+            pendiente("a"),
+            pendiente("b"),
+            PlanStep { id: "c".into(), ..paso(StepStatus::Pending, Some("borra cosas")) },
+            pendiente("d"),
+        ];
+        let t = tramo_aprobable(&p);
+        assert_eq!(t.ids, vec!["a".to_string(), "b".to_string()]);
+        assert_eq!(t.corte.as_deref(), Some("borra cosas"), "no dice por que se para");
+    }
+
+    #[test]
+    fn el_tramo_tampoco_cruza_un_equipo_remoto_ni_un_paso_fallido() {
+        // Un paso de otro equipo tiene su propio clic a proposito: `run_step` saca
+        // la contraseña del almacen y abre sesion contra el servidor.
+        let p = [pendiente("a"), PlanStep { id: "b".into(), ..paso_en("DC01") }, pendiente("c")];
+        let t = tramo_aprobable(&p);
+        assert_eq!(t.ids, vec!["a".to_string()]);
+        assert!(t.corte.unwrap_or_default().contains("DC01"));
+
+        // Y un paso que ya fallo corta: es justo el caso en que no se aprueba a
+        // ciegas lo que venia detras.
+        let p = [
+            pendiente("a"),
+            PlanStep { id: "b".into(), ..paso(StepStatus::Error, None) },
+            pendiente("c"),
+        ];
+        assert_eq!(tramo_aprobable(&p).ids, vec!["a".to_string()]);
+
+        // Lo que ya corrio por delante no estorba: el tramo empieza en el primer
+        // pendiente, no en el primer paso.
+        let p = [
+            PlanStep { id: "x".into(), ..paso(StepStatus::Done, None) },
+            pendiente("a"),
+            pendiente("b"),
+        ];
+        assert_eq!(tramo_aprobable(&p).ids, vec!["a".to_string(), "b".to_string()]);
+        assert_eq!(tramo_aprobable(&p).corte, None, "se inventa un corte sin nada detras");
+
+        // Y sin pendientes no hay tramo.
+        assert!(tramo_aprobable(&[]).ids.is_empty());
+    }
+
+    #[test]
+    fn un_paso_aprobado_corre_con_el_automatico_apagado_y_los_demas_no() {
+        // EL PUNTO MEDIO QUE FALTABA. Sin automatico no corria nada: o un clic por
+        // paso, o la cadena entera. El visto bueno del propio paso abre la puerta.
+        let mut p = [pendiente("a"), pendiente("b")];
+        assert_eq!(next_auto(false, false, 0, 8, 0.0, 0.0, &p), NextAuto::Idle);
+        p[0].aprobado = true;
+        assert_eq!(
+            next_auto(false, false, 0, 8, 0.0, 0.0, &p),
+            NextAuto::Run("a".into(), "Get-Service".into())
+        );
+        // Y cuando el aprobado ya corrio, el siguiente NO hereda nada: se para
+        // sola, sin apagar nada y sin mensaje, porque el paso siguiente tiene su
+        // boton.
+        p[0].status = StepStatus::Done;
+        assert_eq!(next_auto(false, false, 0, 8, 0.0, 0.0, &p), NextAuto::Idle);
+    }
+
+    #[test]
+    fn la_cola_no_la_corta_el_techo_del_automatico_pero_si_el_tope_de_gasto() {
+        // El techo existe porque «un modelo atascado repite comandos toda la
+        // noche». Una cola es finita por construccion —los pasos que una persona
+        // leyo y ni uno mas—, asi que gastarle puntos la cortaria por la mitad sin
+        // que nada lo explicara. El dinero si: cada paso devuelve su salida en un
+        // turno pagado.
+        let p = [PlanStep { aprobado: true, ..pendiente("a") }];
+        assert!(matches!(
+            next_auto(false, false, 99, 8, 0.0, 0.0, &p),
+            NextAuto::Run(_, _)
+        ));
+        assert!(matches!(
+            next_auto(true, false, 99, 8, 0.0, 0.0, &p),
+            NextAuto::Ceiling(_)
+        ));
+        assert!(matches!(
+            next_auto(false, false, 0, 8, 9.0, 1.0, &p),
+            NextAuto::Gasto(_)
+        ));
+    }
+
+    #[test]
+    fn un_paso_aprobado_no_pasa_por_encima_de_las_puertas_que_quedan() {
+        // CINTURON. El tramo ya excluye estos dos y `plan_aprueba` los vuelve a
+        // comprobar, asi que un paso aprobado no deberia llevarlos nunca. Pero
+        // `next_auto` es «el cuello por el que pasa todo lo que corre sin clic», y
+        // un paso que llegue al plan por otra via —una sesion restaurada, lo que
+        // venga mañana— se para igual.
+        let p = [PlanStep { aprobado: true, ..paso(StepStatus::Pending, Some("borra cosas")) }];
+        assert!(matches!(next_auto(false, false, 0, 8, 0.0, 0.0, &p), NextAuto::Pause(_)));
+        let p = [PlanStep { aprobado: true, ..paso_en("DC01") }];
+        assert!(matches!(next_auto(false, false, 0, 8, 0.0, 0.0, &p), NextAuto::Pause(_)));
+    }
+
+    #[test]
+    fn con_un_comando_en_vuelo_no_arranca_nada_aunque_haya_cola() {
+        // Hay UN carril de ejecucion. Esta puerta sigue siendo la primera.
+        let p = [PlanStep { aprobado: true, ..pendiente("a") }];
+        assert_eq!(next_auto(false, true, 0, 8, 0.0, 0.0, &p), NextAuto::Idle);
+        assert!(hay_cola(&p), "la cola existe aunque el carril este ocupado");
+    }
+
+    #[test]
+    fn hay_cola_solo_si_el_que_toca_lleva_el_visto_bueno() {
+        // Es la misma pregunta que la primera puerta de `next_auto`, y la usan el
+        // que despierta a las pestañas y el que le cuenta a Lucy que contrato rige.
+        // Un aprobado DETRAS de uno sin aprobar no es cola: el que toca es el
+        // primero, y ese espera un clic.
+        assert!(!hay_cola(&[]));
+        assert!(!hay_cola(&[pendiente("a")]));
+        assert!(hay_cola(&[PlanStep { aprobado: true, ..pendiente("a") }]));
+        assert!(!hay_cola(&[pendiente("a"), PlanStep { aprobado: true, ..pendiente("b") }]));
+        // Y lo que ya corrio no cuenta, aunque lleve el campo puesto.
+        assert!(!hay_cola(&[PlanStep {
+            aprobado: true,
+            ..paso(StepStatus::Done, None)
+        }]));
     }
 
     #[test]
@@ -18654,12 +18961,17 @@ mod la_pestana_que_habla {
         let cuerpo = cuerpo_de("fn prompt_input(&self, ti: usize) -> PromptInput {");
         let auto = cuerpo.find("auto: self.tabs[").expect("ya no se manda el modo");
         let pres = cuerpo.find("presupuesto: self.tabs[").expect("ya no se manda el presupuesto");
+        // Y LA COLA, que es el tercero de la misma familia: los tres describen
+        // quien aprieta el gatillo en ESTA conversacion. Una pestaña de fondo con
+        // cola y la visible sin ella son dos contratos distintos.
+        let cola = cuerpo.find("cola: hay_cola(&self.tabs[").expect("ya no se manda la cola");
         let idx = |i: usize| {
             let t = &cuerpo[i..];
             let a = t.find('[').unwrap() + 1;
             t[a..a + t[a..].find(']').unwrap()].to_string()
         };
         assert_eq!(idx(auto), idx(pres), "el modo y el presupuesto son de pestanas distintas");
+        assert_eq!(idx(auto), idx(cola), "el modo y la cola son de pestanas distintas");
     }
 }
 
@@ -19301,5 +19613,93 @@ mod lo_que_lleva_un_paso {
             );
         }
         assert_eq!(manda, 2, "los caminos que le hablan ya no son dos: revisar la guardia");
+    }
+}
+
+/// La cola de pasos aprobados: lo que falta entre un clic por paso y la cadena
+/// entera.
+///
+/// Lo probado EJECUTADO esta en `mod bucle` —el tramo y las puertas de
+/// `next_auto`— y en el nucleo —`plan_aprueba`, que es quien pone el campo—. Lo
+/// que se vigila aqui es el CABLEADO: quien paga, que se escribe en la auditoria,
+/// quien despierta a la pestaña y que el pintor no decida nada por su cuenta.
+#[cfg(test)]
+mod la_cola_de_pasos {
+    /// El cuerpo de un metodo de produccion, sin comentarios.
+    fn cuerpo(fichero: &str, firma: &str) -> String {
+        let p = crate::fuente_sin_pruebas::produccion(fichero);
+        let t = p.split(firma).nth(1).unwrap_or_else(|| panic!("ya no existe {firma:?}"));
+        let fin = t.find("\n    fn ").unwrap_or(t.len());
+        let fin = fin.min(t.find("\n    pub(crate) fn ").unwrap_or(t.len()));
+        t[..fin].to_string()
+    }
+
+    #[test]
+    fn un_paso_de_la_cola_se_audita_aparte_del_que_corrio_solo() {
+        // DOS COSAS DISTINTAS QUE UN AUDITOR QUERRA SEPARAR: con el automatico
+        // encendido NADIE leyo ese comando; en la cola lo leyo una persona y lo
+        // aprobo, con el matiz de que el clic fue uno para varios. Escribir `auto`
+        // en los dos casos era la clase de fila que hace que la columna `source`
+        // mienta, que es justo lo que la guardia de los sumideros ya prohibe.
+        let c = cuerpo(include_str!("main.rs"), "fn auto_step(&mut self, uid: usize) {");
+        assert!(
+            c.contains(r#"if self.tabs[ti].auto { "auto" } else { "cola" }"#),
+            "el origen de un paso de la cola no se distingue del automatico:\n{c}"
+        );
+        assert!(c.contains("run_step(ti, id, cmd, false, origen)"), "el origen no viaja");
+    }
+
+    #[test]
+    fn el_presupuesto_lo_gasta_solo_el_automatico_en_los_dos_sitios_que_lo_tocan() {
+        // Hay DOS sitios que cargan puntos: el bucle al lanzar un paso y la
+        // escritura de artefactos sin supervision. Condicionar uno al automatico y
+        // el otro no dejaria una asimetria que nadie podria explicar —un paso de la
+        // cola no gasta y un artefacto escrito en la misma vuelta si—, asi que los
+        // dos se vigilan juntos.
+        let c = cuerpo(include_str!("main.rs"), "fn auto_step(&mut self, uid: usize) {");
+        let guarda = c.find("if self.tabs[ti].auto {").expect("el presupuesto ya no mira el modo");
+        let suma = c.find("loops += coste_de_paso").expect("ya no se suma el coste");
+        assert!(guarda < suma, "la cola gasta el presupuesto del automatico:\n{c}");
+
+        // El otro sitio ya estaba cerrado por arriba, y esta linea es la que lo
+        // mantiene: sin automatico, `escribe_lo_que_pueda` vuelve sin hacer nada.
+        let e = cuerpo(
+            include_str!("main.rs"),
+            "fn escribe_lo_que_pueda(&mut self, ti: usize, ids: &[String], avisos: &mut Vec<String>) {",
+        );
+        let corte = e.find("!self.tabs[ti].auto").expect("ya no se mira el modo al escribir");
+        let carga = e.find("loops += COSTE_CAMBIO").expect("ya no se cobra el artefacto");
+        assert!(corte < carga, "un artefacto se escribe sin automatico y cobra puntos");
+    }
+
+    #[test]
+    fn una_pestana_con_cola_se_despierta_cuando_el_carril_se_libera() {
+        // Este filtro solo miraba `t.auto`, asi que una pestaña con pasos
+        // aprobados y el automatico apagado se quedaba esperando un carril que ya
+        // estaba libre: la cola no arrancaba hasta el cierre del turno siguiente,
+        // o no arrancaba.
+        let c = cuerpo(include_str!("main.rs"), "fn reintentar_auto(&mut self, salvo: usize) {");
+        assert!(
+            c.contains("t.auto || hay_cola(&t.ws.plan)"),
+            "una pestaña con cola no se despierta:\n{c}"
+        );
+    }
+
+    #[test]
+    fn el_pintor_pide_el_visto_bueno_al_nucleo_y_no_lanza_nada() {
+        // DOS REGLAS, Y LAS DOS IMPORTAN. El campo lo pone `plan_aprueba`, que
+        // vuelve a comprobar que el paso puede correr sin que nadie lo lea —es una
+        // propiedad del paso, como `needs_human`—; si el pintor lo escribiera a
+        // mano, el cinturon se quedaria sin usar. Y aprobar NO es lanzar: lo que
+        // corre lo decide `next_auto`, que es el cuello por el que pasa todo lo que
+        // corre sin clic.
+        let v = crate::fuente_sin_pruebas::produccion(include_str!("vista_workspace.rs"));
+        let i = v.find("pub(crate) fn ws_plan").expect("ya no hay ws_plan");
+        let c = &v[i..];
+        let c = &c[..c.find("\n    pub(crate) fn ").unwrap_or(c.len())];
+        assert!(c.contains("plan_aprueba(&tramo.ids)"), "el tramo no se aprueba por el nucleo");
+        assert!(!c.contains("aprobado = true"), "el pintor escribe el campo a mano");
+        // El unico `run_step` de este carril sigue siendo el del boton de un paso.
+        assert_eq!(c.matches("self.run_step(").count(), 1, "aprobar un tramo lanza algo");
     }
 }

@@ -344,6 +344,32 @@ pub fn paleta() -> &'static Paleta {
 
 /// Cambia la paleta. Fuera de rango deja la de casa — una clave de una versión
 /// futura no puede dejar la aplicación sin acento.
+/// El turno del ESTADO GLOBAL del tema: el modo y la paleta.
+///
+/// ── UN CERROJO, Y NO UNO POR MÓDULO ─────────────────────────────────────────
+///
+/// `set_paleta` y `set_mode` escriben atómicos de proceso, y las pruebas corren
+/// en paralelo en el mismo binario. Había DOS cerrojos —uno en las pruebas de
+/// este fichero y otro en las de maquetación— así que cada grupo se serializaba
+/// consigo mismo y los dos seguían pisándose: la píldora se pinta con un acento y
+/// se busca comparando con el otro, salen CERO píldoras, y el fallo culpa a un
+/// test distinto cada vez.
+///
+/// LO QUE SE SABE Y LO QUE NO. La carrera existe por CONSTRUCCIÓN: dos grupos
+/// escribiendo el mismo atómico con un cerrojo cada uno. El síntoma apareció una
+/// vez —la píldora, cero formas— y al deshacer este arreglo NO se reprodujo en
+/// ocho pasadas, así que no hay un antes y un después medidos y este cerrojo no
+/// puede presumir de haberlo arreglado. Se queda porque la carrera es demostrable
+/// leyendo, no porque se haya visto morir.
+///
+/// Vive aquí porque aquí vive lo que protege. Quien mire el acento o el modo pide
+/// turno con esto, venga de donde venga.
+#[cfg(test)]
+pub(crate) fn turno_del_tema() -> std::sync::MutexGuard<'static, ()> {
+    static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    L.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 pub fn set_paleta(i: usize) {
     ACENTO.store(if i < PALETAS.len() { i } else { 0 }, std::sync::atomic::Ordering::Relaxed);
 }
@@ -1210,9 +1236,12 @@ mod tests {
     /// proceso. Sin esto, el que pone claro se lo cambia por debajo al que está
     /// comprobando el oscuro — un fallo intermitente que sale una vez de cada
     /// cincuenta y cuesta una tarde.
+    ///
+    /// EL CERROJO ES EL DE `turno_del_tema` y no uno de aquí: con uno propio, este
+    /// grupo de pruebas se serializaba consigo mismo y seguía pisándose con el de
+    /// maquetación, que mira el acento desde el otro lado del crate.
     fn serie() -> std::sync::MutexGuard<'static, ()> {
-        static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let g = L.lock().unwrap_or_else(|e| e.into_inner());
+        let g = turno_del_tema();
         set_mode(Mode::Dark);
         g
     }

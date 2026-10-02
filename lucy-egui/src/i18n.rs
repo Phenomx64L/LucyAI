@@ -945,6 +945,13 @@ pub const FRASES: &[Frase] = &[
         "Ganze Ausgabe kopieren",
     ),
     f!(
+        "Corren uno tras otro, sin más clics, y la cadena para en el siguiente",
+        "They run one after another, with no more clicks, and the chain stops at the next one",
+        "Correm um atrás do outro, sem mais cliques, e a cadeia para no seguinte",
+        "Ils s'exécutent l'un après l'autre, sans autre clic, et la chaîne s'arrête au suivant",
+        "Sie laufen einer nach dem anderen, ohne weiteren Klick, und die Kette stoppt beim nächsten",
+    ),
+    f!(
         "Correr este comando en este equipo",
         "Run this command on this machine",
         "Correr este comando nesta máquina",
@@ -2578,6 +2585,13 @@ pub const FRASES: &[Frase] = &[
     f!("Oscuro", "Dark", "Escuro", "Sombre", "Dunkel"),
     f!("PROCESO", "PROCESS", "PROCESSO", "PROCESSUS", "PROZESS"),
     f!(
+        "Para antes del siguiente: {motivo}",
+        "Stops before the next one: {motivo}",
+        "Para antes do seguinte: {motivo}",
+        "S'arrête avant le suivant : {motivo}",
+        "Stoppt vor dem nächsten: {motivo}",
+    ),
+    f!(
         "Pasa los controles CIS al equipo y te dice cuáles no cumple y con qué se ha \
          mirado cada uno. Hay que pulsar Escanear. Señala lo que está flojo; arreglarlo \
          sigue siendo cosa tuya.",
@@ -2920,6 +2934,13 @@ pub const FRASES: &[Frase] = &[
         "Schnell und leicht",
     ),
     f!(
+        "Sacarlo de la cola; sigue pendiente",
+        "Take it out of the queue; it stays pending",
+        "Tirá-lo da fila; continua pendente",
+        "Le retirer de la file ; il reste en attente",
+        "Aus der Warteschlange nehmen; bleibt offen",
+    ),
+    f!(
         "Salida retenida por el guardrail",
         "Output held by the guardrail",
         "Saída retida pelo guardrail",
@@ -3187,6 +3208,13 @@ pub const FRASES: &[Frase] = &[
         "Traduction en commande",
         "Übersetze in einen Befehl",
     ),
+    f!(
+        "Tramo aprobado",
+        "Batch approved",
+        "Trecho aprovado",
+        "Tronçon approuvé",
+        "Abschnitt freigegeben",
+    ),
     f!("Transcribiendo…", "Transcribing…", "A transcrever…", "Transcription…", "Transkribiere…"),
     f!(
         "Troceando: {n} trozos",
@@ -3441,6 +3469,13 @@ pub const FRASES: &[Frase] = &[
         "apprendre « {nombre} »",
         "«{nombre}» lernen",
     ),
+    f!(
+        "aprobado — en cola",
+        "approved — queued",
+        "aprovado — em fila",
+        "approuvé — en file",
+        "freigegeben — in Warteschlange",
+    ),
     f!("audit trail", "audit trail", "registo de auditoria", "piste d'audit", "Audit-Trail"),
     f!("baja", "low", "baixa", "faible", "niedrig"),
     f!(
@@ -3591,6 +3626,20 @@ pub const FRASES: &[Frase] = &[
         "die Benachrichtigung kam nicht an: {motivo}",
     ),
     f!(
+        "el siguiente corre en «{equipo}»",
+        "the next one runs on «{equipo}»",
+        "o seguinte corre em «{equipo}»",
+        "le suivant s'exécute sur «{equipo}»",
+        "der nächste läuft auf «{equipo}»",
+    ),
+    f!(
+        "el siguiente no lleva comando",
+        "the next one has no command",
+        "o seguinte não traz comando",
+        "le suivant n'a pas de commande",
+        "der nächste hat keinen Befehl",
+    ),
+    f!(
         "en producción avisa antes de reiniciar un servicio",
         "in production, warn before restarting a service",
         "em produção avisa antes de reiniciar um serviço",
@@ -3706,6 +3755,13 @@ pub const FRASES: &[Frase] = &[
     f!("hace {n} días", "{n} days ago", "há {n} dias", "il y a {n} jours", "vor {n} Tagen"),
     f!("hace {n} h", "{n} h ago", "há {n} h", "il y a {n} h", "vor {n} Std."),
     f!("hace {n} min", "{n} min ago", "há {n} min", "il y a {n} min", "vor {n} Min."),
+    f!(
+        "hay un paso fallido detrás",
+        "there is a failed step behind it",
+        "há um passo falhado atrás",
+        "il y a une étape en échec derrière",
+        "dahinter steht ein fehlgeschlagener Schritt",
+    ),
     f!(
         "hechos que Lucy recuerda",
         "facts Lucy remembers",
@@ -4194,6 +4250,13 @@ pub const FRASES: &[Frase] = &[
     ),
     f!("{n} núcleos", "{n} cores", "{n} núcleos", "{n} cœurs", "{n} Kerne"),
     f!(
+        "{n} pasos corren seguidos sin otro clic.",
+        "{n} steps run back to back with no further click.",
+        "{n} passos correm seguidos sem outro clique.",
+        "{n} étapes s'exécutent à la suite sans autre clic.",
+        "{n} Schritte laufen hintereinander ohne weiteren Klick.",
+    ),
+    f!(
         "{n} patrones descartados — no volverán",
         "{n} patterns discarded — they won't come back",
         "{n} padrões descartados — não voltarão",
@@ -4428,6 +4491,13 @@ pub const FRASES: &[Frase] = &[
         "▷ Tentar: {cmd}",
         "▷ Essayer : {cmd}",
         "▷ Versuchen: {cmd}",
+    ),
+    f!(
+        "▸ Aprobar estos {n} y parar",
+        "▸ Approve these {n} and stop",
+        "▸ Aprovar estes {n} e parar",
+        "▸ Approuver ces {n} et s'arrêter",
+        "▸ Diese {n} freigeben und anhalten",
     ),
     f!("▸ Ejecutar", "▸ Run", "▸ Executar", "▸ Exécuter", "▸ Ausführen"),
     f!("◆ {n} sin leer", "◆ {n} unread", "◆ {n} por ler", "◆ {n} non lues", "◆ {n} ungelesen"),

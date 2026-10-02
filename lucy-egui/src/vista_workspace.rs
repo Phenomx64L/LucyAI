@@ -85,8 +85,95 @@ impl App {
                     .unwrap_or(0)
             });
         }
-        // `(id, comando, elevado)`.
-        let mut aprobado: Option<(String, String, bool)> = None;
+        // ── APROBAR UN TRAMO, NO UN PASO ────────────────────────────────────
+        //
+        // Lo que faltaba entre «un clic por paso» y «el automático lo lanza todo».
+        // El botón va ARRIBA del plan y no en una fila: lo que se aprueba son
+        // varios pasos, así que no pertenece a ninguno.
+        //
+        // Y dice CUÁNTOS y DÓNDE PARA. «Aprobar estos 3 y parar» con el motivo del
+        // corte debajo es una decisión que se puede tomar leyendo; sin el motivo,
+        // el operador no sabe si la cadena se acaba o se detiene, que es
+        // exactamente lo que vino a preguntar.
+        let tramo = tramo_aprobable(&self.tabs[self.tab].ws.plan);
+        let sin_visto = tramo
+            .ids
+            .iter()
+            .filter(|id| {
+                self.tabs[self.tab]
+                    .ws
+                    .plan
+                    .iter()
+                    .any(|s| s.id == **id && !s.aprobado)
+            })
+            .count();
+        // DESDE DOS. Con uno, su propio botón ya hace eso y mejor.
+        if tramo.ids.len() >= 2 && sin_visto > 0 {
+            let b = egui::Button::new(
+                egui::RichText::new(i18n::trf(
+                    "▸ Aprobar estos {n} y parar",
+                    &[("n", &tramo.ids.len().to_string())],
+                ))
+                .size(theme::FS_CAPTION)
+                .color(theme::acc()),
+            )
+            .fill(theme::bg3())
+            .stroke(egui::Stroke::new(1.0_f32, theme::acc().linear_multiply(0.4)))
+            .rounding(egui::Rounding::same(theme::R_XS))
+            .min_size(egui::vec2(0.0, 22.0));
+            // SIN `busy`: aprobar no lanza nada. Con un comando en vuelo la cola
+            // arranca en cuanto el carril se libera —ver `reintentar_auto`—, y
+            // deshabilitar el botón mientras corre el primero obligaría a esperar
+            // para decir algo que ya se ha decidido.
+            if ui
+                .add(b)
+                .on_hover_text(i18n::tr(
+                    // EN UNA SOLA LÍNEA. Partida con la continuación de Rust, el
+                    // rascador de la guardia de i18n la lee cortada y con la sangría
+                    // dentro, mientras `tr` recibe en ejecución la frase unida: en la
+                    // tabla acabaría una clave que nunca se busca.
+                    "Corren uno tras otro, sin más clics, y la cadena para en el siguiente",
+                ))
+                .clicked()
+            {
+                let n = self.tabs[self.tab].ws.plan_aprueba(&tramo.ids);
+                self.tabs[self.tab].ws.trace_push(lucy_core::agent::TraceEntry {
+                    phase: "info".into(),
+                    label: i18n::tr("Tramo aprobado").into(),
+                    detail: i18n::trf(
+                        "{n} pasos corren seguidos sin otro clic.",
+                        &[("n", &n.to_string())],
+                    ),
+                    ..Default::default()
+                });
+            }
+            if let Some(motivo) = &tramo.corte {
+                // ETIQUETA SUELTA, NO UN `row`, y van tres veces con el mismo
+                // tropiezo: una fila de altura fija es un `left_to_right`, donde
+                // la etiqueta no reflowa. El motivo acotado a 60 caracteres mide
+                // 384 px con el rótulo delante —medido—, y el carril más estrecho son 252.
+                // Sin icono a propósito: el ámbar ya dice que es un aviso y el
+                // escudo obligaba a la fila horizontal que no cabía.
+                ui.label(
+                    egui::RichText::new(i18n::trf(
+                        "Para antes del siguiente: {motivo}",
+                        &[("motivo", &recorta_visual(motivo, 60))],
+                    ))
+                    .size(theme::FS_MICRO)
+                    .color(theme::amber()),
+                );
+            }
+            ui.add_space(4.0);
+        }
+
+        // `(id, comando, elevado)`. Se llama `lanzar` y no `aprobado` desde que
+        // existe el campo `PlanStep::aprobado`: son dos cosas distintas —esto es
+        // «corre ahora», y el campo es «puede correr sin otro clic»— y el mismo
+        // nombre para las dos haría que una lectura rápida leyera lo contrario.
+        let mut lanzar: Option<(String, String, bool)> = None;
+        // El paso al que se le quita el visto bueno, por la misma razón que
+        // `lanzar`: dentro del bucle `self` está prestado.
+        let mut quitar: Option<String> = None;
 
         for s in &self.tabs[self.tab].ws.plan {
             let (glyph, col) = match s.status {
@@ -101,6 +188,11 @@ impl App {
                 },
                 StepStatus::Running => ("▸", theme::acc()),
                 StepStatus::Error => ("✕", theme::red()),
+                // EN COLA NO ES PENDIENTE. Un círculo apagado dice «esto espera
+                // a que alguien decida» y un paso aprobado ya está decidido: lo
+                // que espera es su turno. Con el mismo glifo, el operador que
+                // acaba de aprobar tres no ve que haya pasado nada.
+                StepStatus::Pending if s.aprobado => ("◉", theme::acc()),
                 StepStatus::Pending => ("○", theme::disabled()),
             };
             ui.add_space(6.0);
@@ -260,7 +352,7 @@ impl App {
                                     .on_hover_text(i18n::tr("Windows pedirá confirmación (UAC)"))
                                     .clicked()
                                 {
-                                    aprobado = Some((s.id.clone(), s.detail.clone(), true));
+                                    lanzar = Some((s.id.clone(), s.detail.clone(), true));
                                 }
                             }
                             // Lucy YA manda en esta máquina. Ofrecer elevación
@@ -303,27 +395,52 @@ impl App {
                     }
                     if s.status == StepStatus::Pending && !s.detail.is_empty() {
                         ui.add_space(4.0);
-                        let b = egui::Button::new(
-                            egui::RichText::new(i18n::tr("▸ Ejecutar"))
-                                .size(theme::FS_CAPTION)
-                                .color(theme::acc_ink()),
-                        )
-                        .fill(theme::acc())
-                        .stroke(egui::Stroke::NONE)
-                        .rounding(egui::Rounding::same(theme::R_XS))
-                        .min_size(egui::vec2(0.0, 22.0));
-                        if ui
-                            .add_enabled(!busy, b)
-                            .on_hover_text(i18n::tr("Correr este comando en este equipo"))
-                            .clicked()
-                        {
-                            aprobado = Some((s.id.clone(), s.detail.clone(), false));
+                        // YA APROBADO: el botón sobra y lo que hace falta es poder
+                        // SACARLO. Aprobar varios de golpe sin poder deshacerlo
+                        // antes de que corran sería peor que aprobarlos de uno en
+                        // uno. Misma forma que el «escrito» de Artefactos.
+                        if s.aprobado {
+                            row(ui, 20.0, |ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                ui.label(
+                                    egui::RichText::new(i18n::tr("aprobado — en cola"))
+                                        .size(theme::FS_MICRO)
+                                        .color(theme::acc()),
+                                );
+                                if ui
+                                    .small_button(i18n::tr("Quitar"))
+                                    .on_hover_text(i18n::tr("Sacarlo de la cola; sigue pendiente"))
+                                    .clicked()
+                                {
+                                    quitar = Some(s.id.clone());
+                                }
+                            });
+                        } else {
+                            let b = egui::Button::new(
+                                egui::RichText::new(i18n::tr("▸ Ejecutar"))
+                                    .size(theme::FS_CAPTION)
+                                    .color(theme::acc_ink()),
+                            )
+                            .fill(theme::acc())
+                            .stroke(egui::Stroke::NONE)
+                            .rounding(egui::Rounding::same(theme::R_XS))
+                            .min_size(egui::vec2(0.0, 22.0));
+                            if ui
+                                .add_enabled(!busy, b)
+                                .on_hover_text(i18n::tr("Correr este comando en este equipo"))
+                                .clicked()
+                            {
+                                lanzar = Some((s.id.clone(), s.detail.clone(), false));
+                            }
                         }
                     }
                 });
             });
         }
-        if let Some((id, cmd, elev)) = aprobado {
+        if let Some(id) = quitar {
+            self.tabs[self.tab].ws.plan_quita_visto(&id);
+        }
+        if let Some((id, cmd, elev)) = lanzar {
             // Lo propuso Lucy y lo sancionó una persona con el botón.
             self.run_step(self.tab, id, cmd, elev, "ai");
         }
