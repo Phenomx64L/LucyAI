@@ -203,6 +203,19 @@ pub struct Ctx<'a> {
     /// Si este shell puede ejecutar lo que proponga. Cambia el contrato entero:
     /// con `false`, un comando es una propuesta que el operador aprueba.
     pub can_execute: bool,
+    /// Hay pasos APROBADOS esperando turno: corren uno tras otro sin otro clic.
+    ///
+    /// Es el punto medio entre el clic por paso y el automático, y hay que
+    /// decírselo por la misma razón por la que se le dice el automático: sin esta
+    /// línea lee «los comandos NO se ejecutan solos» mientras los suyos están
+    /// corriendo solos, y contesta «dime si quieres que lo ejecute» sobre un
+    /// comando que ya se ejecutó. Es la misma mentira que `auto` vino a cerrar por
+    /// el otro lado.
+    ///
+    /// Lo que NO significa: que lo que proponga ahora vaya a correr. Un paso nace
+    /// sin visto bueno y espera un clic — y eso también se le dice, porque es la
+    /// diferencia entre esto y el automático.
+    pub cola: bool,
     /// Si la cadena avanza sola. Solo significa algo junto a `can_execute`.
     ///
     /// Decírselo NO es cortesía. Con el automático encendido y sin esta línea,
@@ -234,6 +247,7 @@ impl Default for Ctx<'_> {
             idioma: Idioma::Es,
             weak_model: false,
             can_execute: false,
+            cola: false,
             auto: false,
         }
     }
@@ -645,6 +659,21 @@ impl Section for Actions {
                  —elevación, formas raras— \
                  seguirán parándose para que los apruebe una persona: si eso pasa, dilo y \
                  espera, no busques otra forma de darlos.",
+            );
+        } else if c.cola {
+            // ENTRE EL AUTOMÁTICO Y EL CLIC POR PASO, y por eso va entre los dos:
+            // el operador aprobó un TRAMO, así que esos pasos corren sin otro clic
+            // —como en automático— pero lo que Lucy escriba ahora no, porque nace
+            // sin visto bueno. Las dos mitades hay que decirlas: la primera para
+            // que no pida un permiso que ya tiene, y la segunda para que no dé por
+            // ejecutado lo que acaba de proponer.
+            s.push_str(
+                "\nAHORA MISMO hay pasos APROBADOS en cola: corren uno tras otro sin que \
+                 nadie pulse nada más, y la salida de cada uno te vuelve en un turno. No \
+                 preguntes si los ejecutas — ya están aprobados. Pero lo que propongas a \
+                 PARTIR DE AHORA nace pendiente y espera un clic: la aprobación del \
+                 operador alcanzaba a los pasos que él leyó, no a los que escribas \
+                 después. Así que no des por hecha la salida de un paso nuevo.",
             );
         } else if c.can_execute {
             s.push_str(
@@ -1768,6 +1797,39 @@ mod tests {
         // parta por ella: no habría segunda mitad.
         let p = build(&Ctx::default());
         assert!(!p.contains(CACHE_BOUNDARY));
+    }
+
+    #[test]
+    fn con_cola_se_le_dice_que_corren_solos_y_que_lo_nuevo_no() {
+        let _s = serie();
+        // LAS DOS MITADES. Sin la primera, Lucy pide un permiso que el operador ya
+        // dio al aprobar el tramo y se gasta un turno en preguntarlo. Sin la
+        // segunda, da por aprobado lo que acaba de escribir — y eso NO corre: el
+        // visto bueno viaja en el paso y un paso nuevo nace sin él.
+        let p = build(&Ctx { cola: true, ..Default::default() });
+        assert!(p.contains("aprobados en cola") || p.contains("APROBADOS en cola"));
+        assert!(p.contains("No preguntes si los ejecutas"), "pedirá un permiso que ya tiene");
+        assert!(p.contains("nace pendiente"), "dará por ejecutado lo que acaba de proponer");
+        // Y la frase del modo manual —la que dice que NO se ejecutan solos— no
+        // puede estar al mismo tiempo: es justo la que mentiría.
+        assert!(
+            !p.contains("los comandos NO se ejecutan solos"),
+            "se le dice que no se ejecutan solos mientras su cola corre sola"
+        );
+        // Sin cola, el contrato de siempre.
+        let sin = build(&Ctx::default());
+        assert!(sin.contains("los comandos NO se ejecutan solos"));
+        assert!(!sin.contains("en cola"), "se habla de una cola que no existe");
+    }
+
+    #[test]
+    fn el_automatico_manda_sobre_la_cola_porque_es_mas_ancho() {
+        let _s = serie();
+        // Con el automático encendido, TODO corre solo —aprobado o no—, así que su
+        // frase es la que describe la máquina. Dos contratos a la vez serían dos
+        // reglas distintas sobre lo mismo.
+        let p = build(&Ctx { auto: true, cola: true, ..Default::default() });
+        assert!(!p.contains("AHORA MISMO hay pasos APROBADOS"), "dos contratos a la vez");
     }
 
     #[test]

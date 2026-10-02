@@ -403,7 +403,9 @@ impl Resumen {
     /// Lucy no propuso nada — que es la forma más fácil de que una métrica de
     /// utilidad deje de medir utilidad.
     pub fn aceptacion(&self) -> Option<f32> {
-        let propuesto = self.de("ai") + self.de("auto") + self.descartados;
+        // `cola` entra con `ai` y `auto`: lo propuso Lucy y se ejecutó. Lo que
+        // queda fuera sigue siendo `manual`, que es lo que escribió el operador.
+        let propuesto = self.de("ai") + self.de("auto") + self.de("cola") + self.descartados;
         (propuesto > 0).then(|| (propuesto - self.descartados) as f32 / propuesto as f32)
     }
 
@@ -441,7 +443,15 @@ pub fn resumen(days: i64) -> Result<Resumen, String> {
         let mut r = Resumen { por_origen: filas, ..Default::default() };
         // `manual` cuenta como supervisado porque lo escribió una persona
         // entera, no solo lo aprobó.
-        r.aprobados = r.de("ai") + r.de("manual");
+        //
+        // Y `cola` TAMBIÉN: el operador leyó el comando en el panel y lo aprobó.
+        // Se guarda APARTE de `ai` a propósito —y no se fusiona aquí— porque el
+        // matiz existe y algún día se querrá medir: en `ai` el clic fue uno por
+        // comando, y en `cola` uno para varios. Sin esta línea, un paso corrido
+        // desde la cola se iba del numerador Y del denominador a la vez, y el
+        // «% supervisado» del visor dejaba de describir la máquina sin que nada
+        // lo delatara.
+        r.aprobados = r.de("ai") + r.de("manual") + r.de("cola");
         r.solos = r.de("auto");
         r.descartados = r.de("descartado");
         Ok(r)
@@ -498,6 +508,46 @@ pub fn level_of(e: &Entry) -> crate::logs::Level {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Un resumen a mano, con los contadores ya derivados como los deriva
+    /// `resumen` al leer la base.
+    fn resumen_de(filas: &[(&str, usize)]) -> Resumen {
+        let mut r = Resumen {
+            por_origen: filas.iter().map(|(o, n)| ((*o).to_string(), *n, *n, 0)).collect(),
+            ..Default::default()
+        };
+        r.aprobados = r.de("ai") + r.de("manual") + r.de("cola");
+        r.solos = r.de("auto");
+        r.descartados = r.de("descartado");
+        r
+    }
+
+    #[test]
+    fn un_paso_de_la_cola_cuenta_en_las_dos_fracciones_con_su_valor_exacto() {
+        // LA PRUEBA DE ARRIBA NO BASTABA, y la mutacion lo dijo: afirmaba que las
+        // fracciones «no bajan» al añadir pasos de la cola, y sin contarlos se
+        // quedan IGUAL — que tambien es no bajar. Aqui se exige el valor, que es
+        // aritmetica de cuatro numeros y no necesita base de datos.
+        //
+        // Diez propuestos: cuatro aprobados a mano, dos solos, dos de la cola y
+        // dos descartados.
+        let r = resumen_de(&[("ai", 4), ("auto", 2), ("cola", 2), ("descartado", 2)]);
+        // Supervision: de los OCHO que corrieron, seis pasaron por una persona —
+        // los cuatro de `ai` y los dos de la cola—.
+        assert_eq!(r.aprobados, 6);
+        assert_eq!(r.solos, 2);
+        assert_eq!(r.supervision(), Some(6.0 / 8.0));
+        // Aceptacion: de los diez que Lucy propuso, se ejecutaron ocho. Sin contar
+        // la cola saldria 6/8, que es un numero mas alto sacado de olvidar dos
+        // filas en los dos lados a la vez.
+        assert_eq!(r.aceptacion(), Some(8.0 / 10.0));
+
+        // Y lo que escribio el operador a mano no entra en la aceptacion: subiria
+        // el numero con turnos en los que Lucy no propuso nada.
+        let r = resumen_de(&[("manual", 5), ("cola", 1), ("descartado", 1)]);
+        assert_eq!(r.aceptacion(), Some(1.0 / 2.0));
+        assert_eq!(r.supervision(), Some(1.0));
+    }
 
     #[test]
     fn una_salida_larga_se_recorta_sin_partir_un_acento() {

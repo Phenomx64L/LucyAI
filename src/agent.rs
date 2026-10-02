@@ -75,6 +75,28 @@ pub struct PlanStep {
     /// Un paso BLOQUEADO no usa este campo: nace en `Error` y no tiene botón.
     /// Esto es para el estado del medio — plausible, delicado, decide un humano.
     pub needs_human: Option<String>,
+    /// El operador ya dio el visto bueno a este paso: puede correr sin otro clic.
+    ///
+    /// ── EL VISTO BUENO ES DEL PASO, NO UN MODO DE LA PESTAÑA ────────────────
+    ///
+    /// Aprobar varios de golpe tiene una trampa con dientes: el plan CRECE entre
+    /// pasos. Cada paso que termina devuelve su salida en un turno nuevo, y ese
+    /// turno puede dejar más `<EXECUTE>` detrás. Así que un contador —«deja correr
+    /// tres más»— o un tope de índice no aprobarían los tres pasos que el operador
+    /// leyó: aprobarían tres comandos, y los que lleguen después valen igual.
+    ///
+    /// Con el visto bueno DENTRO del paso eso no puede pasar, y no por una
+    /// comprobación sino por construcción: un paso nace en `plan_append` con
+    /// `..Default::default()`, o sea con este campo en `false`, y no hay ninguna
+    /// ruta que lo ponga a `true` sin que alguien lo haya leído. El invariante se
+    /// dice así: NINGÚN paso corre sin clic por una aprobación anterior a su
+    /// propio nacimiento.
+    ///
+    /// Y EL ESTADO SIGUE SIENDO `Pending`, que es la otra mitad. Las cuatro formas
+    /// de retirar lo pendiente —el `<CANCEL>` de Lucy, un turno fallido, el botón
+    /// de Detener y una orden nueva del operador— filtran por `Pending`, así que
+    /// la cola hereda las cuatro sin que nadie tenga que acordarse de ella.
+    pub aprobado: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -313,6 +335,50 @@ impl Workspace {
         }
     }
 
+    /// Da el visto bueno a varios pasos de una vez. Devuelve cuántos se marcaron.
+    ///
+    /// EL CINTURÓN VA AQUÍ DENTRO y no en quien pinta el botón. Que un paso pueda
+    /// correr sin que nadie lo lea es una propiedad DEL PASO —es el mismo
+    /// razonamiento por el que `needs_human` lo escribe el guardrail y no la
+    /// interfaz—, así que se vuelve a comprobar en el único sitio que pone el
+    /// campo: pendiente, sin motivo para una persona, sin equipo remoto y con
+    /// comando. Un id que no cumpla se ignora en silencio; lo que se devuelve es
+    /// la cuenta, para que quien llame pueda decir cuántos entraron.
+    pub fn plan_aprueba(&mut self, ids: &[String]) -> usize {
+        let mut n = 0;
+        for s in self.plan.iter_mut() {
+            if !ids.contains(&s.id) {
+                continue;
+            }
+            if s.status != StepStatus::Pending
+                || s.needs_human.is_some()
+                || !s.host.is_empty()
+                || s.detail.trim().is_empty()
+            {
+                continue;
+            }
+            s.aprobado = true;
+            n += 1;
+        }
+        n
+    }
+
+    /// Le quita el visto bueno a un paso que todavía no ha corrido.
+    ///
+    /// Existe porque aprobar varios de golpe sin poder deshacerlo antes de que
+    /// corran sería peor que aprobarlos de uno en uno. Solo sobre `Pending`: en
+    /// uno que ya corrió el campo es historia y borrarlo mentiría sobre cómo
+    /// llegó a correr.
+    pub fn plan_quita_visto(&mut self, id: &str) -> bool {
+        match self.plan.iter_mut().find(|s| s.id == id && s.status == StepStatus::Pending) {
+            Some(s) => {
+                s.aprobado = false;
+                true
+            }
+            None => false,
+        }
+    }
+
     pub fn exec_push(&mut self, mut e: ExecEntry) {
         e.id = self.nid();
         e.output = clip(&e.output, EXEC_MAX_OUTPUT);
@@ -414,6 +480,82 @@ impl Workspace {
 fn trim_front<T>(v: &mut Vec<T>, max: usize) {
     if v.len() > max {
         v.drain(..v.len() - max);
+    }
+}
+
+#[cfg(test)]
+mod el_visto_bueno_de_un_tramo {
+    use super::*;
+
+    fn paso(id: &str, detail: &str) -> PlanStep {
+        PlanStep { id: id.into(), detail: detail.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn un_paso_que_pide_una_persona_no_entra_en_la_cola_aunque_se_lo_pidan() {
+        // EL CINTURON. Quien pinta el boton ya excluye estos pasos del tramo, pero
+        // el campo se pone AQUI, y «esto puede correr sin que nadie lo lea» es una
+        // propiedad del paso: si el unico sitio que lo escribe no lo comprueba,
+        // aprobar en bloque se convierte en la puerta de al lado del guardrail.
+        let mut w = Workspace::default();
+        let a = w.plan_append(paso("", "Get-Service Spooler"));
+        let b = w.plan_append(PlanStep {
+            detail: "Remove-Item C:\\tmp -Recurse".into(),
+            needs_human: Some("borra cosas".into()),
+            ..Default::default()
+        });
+        let c = w.plan_append(PlanStep {
+            detail: "Restart-Service W3SVC".into(),
+            host: "srv1".into(),
+            ..Default::default()
+        });
+        let d = w.plan_append(PlanStep { status: StepStatus::Done, ..paso("", "whoami") });
+        let e = w.plan_append(paso("", "   "));
+
+        let ids = vec![a.clone(), b.clone(), c.clone(), d.clone(), e.clone()];
+        assert_eq!(w.plan_aprueba(&ids), 1, "se aprobo algo que no podia entrar");
+        let visto = |id: &str| w.plan.iter().find(|s| s.id == id).unwrap().aprobado;
+        assert!(visto(&a), "el que si podia no se aprobo");
+        assert!(!visto(&b), "un paso que pide una persona entro en la cola");
+        assert!(!visto(&c), "un paso de otro equipo entro en la cola");
+        assert!(!visto(&d), "un paso que ya corrio se marco");
+        assert!(!visto(&e), "un paso sin comando entro en la cola");
+    }
+
+    #[test]
+    fn el_visto_bueno_se_puede_retirar_mientras_el_paso_no_haya_corrido() {
+        // Aprobar tres de golpe sin poder deshacerlo antes de que corran seria
+        // peor que aprobarlos de uno en uno.
+        let mut w = Workspace::default();
+        let a = w.plan_append(paso("", "Get-Service Spooler"));
+        assert_eq!(w.plan_aprueba(std::slice::from_ref(&a)), 1);
+        assert!(w.plan_quita_visto(&a));
+        assert!(!w.plan.iter().find(|s| s.id == a).unwrap().aprobado);
+        // Y en uno que ya corrio, no: el campo es historia y borrarlo mentiria
+        // sobre como llego a correr.
+        assert_eq!(w.plan_aprueba(std::slice::from_ref(&a)), 1);
+        w.plan_update(&a, StepStatus::Done, Some(12));
+        assert!(!w.plan_quita_visto(&a), "se le quito el visto a un paso que ya corrio");
+        assert!(w.plan.iter().find(|s| s.id == a).unwrap().aprobado);
+        // Un id que no existe no es un panico ni un silencio: es `false`.
+        assert!(!w.plan_quita_visto("no-existe"));
+    }
+
+    #[test]
+    fn un_paso_nace_sin_visto_bueno_y_por_eso_la_cola_no_lo_alcanza() {
+        // EL INVARIANTE, dicho como se cumple: por construccion. El plan CRECE
+        // entre pasos —cada uno devuelve su salida en un turno nuevo que puede
+        // dejar mas `<EXECUTE>` detras— y el visto bueno viaja EN el paso, asi que
+        // el que nace despues llega con `false`. Ninguna aprobacion puede alcanzar
+        // a un comando que todavia no se habia escrito.
+        let mut w = Workspace::default();
+        let a = w.plan_append(paso("", "Get-Service Spooler"));
+        assert_eq!(w.plan_aprueba(&[a]), 1);
+        let nuevo = w.plan_append(paso("", "Stop-Service Spooler"));
+        assert!(
+            !w.plan.iter().find(|s| s.id == nuevo).unwrap().aprobado,
+            "un paso nacido despues de la aprobacion llego aprobado"
+        );
     }
 }
 

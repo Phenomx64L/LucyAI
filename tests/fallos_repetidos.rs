@@ -264,6 +264,43 @@ fn cargar_un_skill_deja_constancia_de_que_se_uso() {
 }
 
 #[test]
+fn un_paso_de_la_cola_cuenta_como_supervisado_y_como_propuesto() {
+    let _t = turno();
+    con_base();
+
+    // UN PASO DE LA COLA LO LEYO UNA PERSONA: lo vio en el panel, con su comando
+    // entero delante, y lo aprobo. El matiz es que el clic fue uno para varios —y
+    // por eso el origen se guarda APARTE de `ai`, para poder separarlos el dia que
+    // haya datos—, pero supervision es.
+    //
+    // Sin que el resumen lo aprenda, un paso corrido desde la cola se iba del
+    // numerador Y del denominador a la vez: el «% supervisado» del visor dejaba de
+    // describir la maquina y no habia nada en pantalla que lo delatara.
+    let antes = lucy_core::audit::resumen(30).expect("resumen");
+    for _ in 0..4 {
+        lucy_core::audit::record(
+            &lucy_core::audit::Entry::nueva("Get-Service -Name W3SVC", "cola")
+                .resultado(true, 9, ""),
+        )
+        .expect("registrar");
+    }
+    let r = lucy_core::audit::resumen(30).expect("resumen");
+
+    assert_eq!(r.aprobados, antes.aprobados + 4, "la cola no cuenta como supervisada");
+    assert_eq!(r.solos, antes.solos, "la cola se cuenta como si hubiera corrido sola");
+
+    // Y LAS DOS FRACCIONES NO BAJAN, que es la forma de decirlo sin afirmar un
+    // porcentaje del fichero de pruebas: cuatro comandos que una persona aprobo y
+    // que se ejecutaron no pueden empeorar ni la supervision ni la aceptacion.
+    if let (Some(a), Some(d)) = (antes.supervision(), r.supervision()) {
+        assert!(d >= a - 1e-6, "la supervision baja con pasos aprobados: {a} -> {d}");
+    }
+    if let (Some(a), Some(d)) = (antes.aceptacion(), r.aceptacion()) {
+        assert!(d >= a - 1e-6, "la aceptacion baja con pasos que se ejecutaron: {a} -> {d}");
+    }
+}
+
+#[test]
 fn el_resumen_contesta_supervision_y_aceptacion() {
     let _t = turno();
     con_base();
