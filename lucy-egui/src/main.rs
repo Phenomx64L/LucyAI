@@ -1437,6 +1437,36 @@ fn lv_dia_de(created_at: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
+/// La fecha y la hora LOCALES de un instante, `AAAA-MM-DD HH:MM:SS`.
+///
+/// ── LAS DOS QUE YA HABÍA PARECÍAN SERVIR Y NINGUNA SERVÍA ───────────────────
+///
+/// `lv_dia_de` da la fecha de un epoch pero en UTC —es `div_euclid(86_400)`, sin
+/// desfase— y `lv_hora` da la hora LOCAL de ahora, no la del instante que se le
+/// pida. Esto hace falta para lo que se lee fuera de Lucy: en un ticket, «hace
+/// 3 h» leído mañana no se puede resolver, y una marca en UTC obliga a restar seis
+/// horas mentalmente para saber si el aviso es de esta mañana.
+///
+/// EL DESFASE SE PIDE UNA VEZ y se suma al epoch antes de la cuenta civil: con la
+/// fecha por un lado y la hora por otro, a las 00:30 locales la fecha saldría de
+/// ayer y la hora de hoy. Si el sistema no sabe decir su desfase se cae a UTC y SE
+/// MARCA con una `Z`, como ya hace `lv_hora`: una hora que no es de nadie dentro
+/// de un ticket es peor que una zona explícita.
+fn fecha_hora_local(ts: i64) -> String {
+    let (t, marca) = match time::OffsetDateTime::now_local() {
+        Ok(ahora) => (ts + i64::from(ahora.offset().whole_seconds()), ""),
+        Err(_) => (ts, "Z"),
+    };
+    let r = t.rem_euclid(86_400);
+    format!(
+        "{} {:02}:{:02}:{:02}{marca}",
+        lv_dia_de(t),
+        r / 3600,
+        (r % 3600) / 60,
+        r % 60
+    )
+}
+
 /// La hora local en `HH:MM:SS`, para el indicador de última lectura.
 fn lv_hora() -> String {
     // EN HORA LOCAL. Estuvo en UTC con una `Z` detrás —honesto, pero ilegible—:
@@ -2860,6 +2890,36 @@ const SPARK_SAMPLES: usize = 44;
 fn cell_w(total: f32, cols: usize) -> f32 {
     let cols = cols.max(1);
     ((total - GAP * (cols - 1) as f32) / cols as f32).max(48.0)
+}
+
+/// Lo que piden los controles de la fila de un aviso: el tic, el botón de copiar
+/// y la hora relativa.
+///
+/// Medido con los rótulos en ALEMÁN, que son los más largos de los cinco idiomas.
+const AVISO_CONTROLES: f32 = 150.0;
+
+/// El reparto de la fila de un aviso: `(ancho del título, ancho de los controles)`.
+///
+/// ── DOS MITADES CALCULADAS ANTES DE DIBUJAR ─────────────────────────────────
+///
+/// La fila se salía de su columna —medido: 321 px en una columna de 280 con un
+/// título largo— porque una etiqueta dentro de un `horizontal` NO envuelve: el
+/// título empujaba la fila hasta donde hiciera falta. Con los dos anchos resueltos
+/// antes de dibujar no hay negociación posible, que es la misma conclusión a la que
+/// llegó `fila` después de romper la pantalla de Configuración con un reparto de
+/// derecha a izquierda.
+///
+/// Y es una función, no dos líneas en el sitio donde se pinta, para que la prueba
+/// de maquetación mida ESTE reparto y no una copia suya: con la copia, dejar los
+/// controles en cero no tiraba nada.
+///
+/// Por debajo de ~230 px la suma se pasa del total por el suelo de los 60: se
+/// desborda a lo ancho, que se ve y se arregla ensanchando la ventana, en vez de
+/// dejar un título de ancho cero, que no se ve y se lee como un dato que falta. Es
+/// la decisión que ya documenta `cell_w`.
+fn reparto_aviso(total: f32) -> (f32, f32) {
+    let der = AVISO_CONTROLES.min((total - 60.0).max(0.0));
+    ((total - der - GAP).max(60.0), der)
 }
 
 /// Cuántas columnas de al menos `min_w` caben en `total`.
@@ -14557,6 +14617,59 @@ mod layout {
          -DestinationPath 'C:\\Users\\eleue\\Documents\\Sysinternals' -Force";
 
     #[test]
+    fn la_fila_de_un_aviso_cabe_con_sus_dos_botones_dentro() {
+        // LA BANDEJA NO TENIA NINGUNA PRUEBA DE MAQUETACION, y al pedirsela para
+        // meterle el segundo boton dijo que la fila YA SE SALIA: 321 px en una
+        // columna de 280 con un titulo largo, y los mismos 321 quitando el boton
+        // nuevo. O sea que no lo rompio este trabajo — lo rompia una etiqueta
+        // dentro de un `horizontal`, que no envuelve y empuja la fila hasta donde
+        // haga falta.
+        //
+        // Se mide la forma de ahora: dos mitades con ancho fijo, el titulo
+        // envolviendo en la suya. Con los rotulos en ALEMAN, que son los mas largos
+        // de los cinco idiomas, y con la columna mas estrecha que la pantalla
+        // permite.
+        const ANCHO: f32 = 280.0;
+        let r = measure(ANCHO, |ui| {
+            ui.set_max_width(ANCHO);
+            ui.horizontal(|ui| {
+                let (w_izq, _) = crate::reparto_aviso(ui.available_width());
+                ui.allocate_ui_with_layout(
+                    egui::vec2(w_izq, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_max_width(w_izq);
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new("●").small());
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(
+                                        "Disco casi lleno en el volumen del sistema",
+                                    )
+                                    .strong(),
+                                )
+                                .wrap(),
+                            );
+                        });
+                        ui.label(egui::RichText::new("SRV-DC01").small().weak());
+                    },
+                );
+                ui.add_space(GAP);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let _ = ui.button(egui::RichText::new("✓").small());
+                    let _ = ui.small_button("Kopieren");
+                    ui.label(egui::RichText::new("vor 3 Std.").small().weak());
+                });
+            });
+        });
+        assert!(
+            r.width() <= ANCHO + 1.0,
+            "la fila de un aviso mide {:.0} px en una columna de {ANCHO:.0}: se sale",
+            r.width()
+        );
+    }
+
+    #[test]
     fn el_carril_del_plan_cabe_en_su_ancho_minimo_con_todo_lo_que_pinta() {
         // UNA SOLA PRUEBA PARA LA FILA ENTERA, y es a proposito. La fila del paso
         // ha pasado de tener dos piezas a tener cinco —etiqueta, porque, comando,
@@ -15368,12 +15481,15 @@ mod layout {
     /// paletas corriendo en paralelo, la pildora se pinta con un acento y se busca
     /// con el otro: salen CERO pildoras y el fallo culpa a un test distinto cada
     /// vez. Se veia una pasada de cada cuatro.
-    /// Y EL CERROJO ES EL DEL TEMA, no uno de aquí. Con uno propio, este grupo se
-    /// serializaba consigo mismo y las pruebas de paletas de `theme.rs` —que
-    /// también escriben el atómico— seguían entrando por debajo. El síntoma de
-    /// arriba volvió a verse una vez, meses después; no se ha podido reproducir a
-    /// voluntad, así que la razón de este cambio es que la carrera se demuestra
-    /// leyendo. Ver `theme::turno_del_tema`.
+    /// Y EL CERROJO ES EL DEL TEMA, no uno de aquí: las pruebas de paletas de
+    /// `theme.rs` escriben el mismo atómico, y con un cerrojo por módulo cada grupo
+    /// se serializaba consigo mismo y los dos seguían pisándose. Ver
+    /// `theme::turno_del_tema`.
+    ///
+    /// LO PIDEN LAS DOS AYUDANTES QUE PINTAN, y durante meses solo lo pedía una:
+    /// `measure` sí y `pintura` no, que es justo la que compara rellenos con
+    /// `theme::acc()`. El síntoma volvió a verse dos veces en una tarde, las dos en
+    /// pruebas de `pintura`.
     fn turno_del_acento() -> std::sync::MutexGuard<'static, ()> {
         theme::turno_del_tema()
     }
@@ -15382,6 +15498,22 @@ mod layout {
         ancho: f32,
         add: impl Fn(&mut egui::Ui),
     ) -> (Vec<egui::Rect>, Vec<(String, egui::Rect)>) {
+        // EL TURNO, AQUÍ, y aquí es donde faltaba. Esta ayudante reconoce la
+        // píldora comparando su relleno con `theme::acc()` —el único sitio del
+        // módulo que lo hace— y era la única que NO pedía turno: el cerrojo estaba
+        // puesto en `measure`, que no compara colores con nada.
+        //
+        // Leer un global sin turno mientras otras pruebas lo escriben es una
+        // carrera por construcción, y se cierra. Lo que NO puedo decir es que fuera
+        // LA causa del intermitente: el síntoma —cero píldoras— apareció dos veces
+        // en una tarde, las dos en pruebas de `pintura` y ninguna en las de
+        // `measure`, que son mayoría aquí; pero no se deja reproducir. Veinte
+        // pasadas de la suite entera sin que caiga, y doce pasadas de los dos grupos
+        // aislados —con el turno y sin él— con el mismo cero.
+        //
+        // O sea: esto quita una carrera que se demuestra leyendo, y si el síntoma
+        // vuelve, el siguiente en mirarlo ya sabe que no era esto.
+        let _t = turno_del_acento();
         let ctx = egui::Context::default();
         theme::apply(&ctx);
         let input = egui::RawInput {
@@ -19356,6 +19488,221 @@ mod fuente_sin_pruebas {
         // Y NO se lleva por delante lo que hay despues de un modulo de prueba.
         assert!(p.contains("fn cargar_skills()"), "se ha comido codigo de produccion");
         assert!(p.contains("fn pump_chat(&mut self)"), "se ha comido codigo de produccion");
+    }
+}
+
+#[cfg(test)]
+mod llevarse_un_aviso {
+    use super::*;
+    use lucy_core::notify::Registrado;
+    use lucy_core::thresholds::Nivel;
+
+    fn aviso(nivel: Nivel, titulo: &str, cuerpo: &str) -> Registrado {
+        Registrado {
+            // UN ID QUE NO PUEDE COLARSE POR CASUALIDAD. Con `7`, la prueba de
+            // abajo pasaba porque la fecha de este `ts` no lleva ningun 7 — o sea
+            // por suerte, y con otro instante habria dado un falso fallo.
+            id: 424_242,
+            // 2026-09-27 08:14:52 UTC. La prueba no afirma la hora local —depende
+            // del equipo que corra la suite— sino la FORMA y que no sea relativa.
+            ts: 1_790_000_092,
+            titulo: titulo.into(),
+            cuerpo: cuerpo.into(),
+            nivel,
+            equipo: String::new(),
+            clave: "disco:C:".into(),
+            enseñado: true,
+            motivo: String::new(),
+            visto: false,
+        }
+    }
+
+    #[test]
+    fn un_aviso_que_se_lleva_dice_de_que_equipo_es_aunque_sea_de_este() {
+        // «Vacio = este equipo» es un convenio que solo significa algo DENTRO de
+        // Lucy. Un ticket que dice «Equipo:» y nada es peor que no tener la linea.
+        let t = App::aviso_para_ticket(&aviso(Nivel::Critico, "Disco casi lleno", "C: al 94 %"), "SRV-DC01");
+        assert!(t.contains("SRV-DC01"), "{t}");
+        // Y si el aviso trae el suyo, manda el del aviso.
+        let mut a = aviso(Nivel::Aviso, "CPU alta", "87 % diez minutos");
+        a.equipo = "WIN-AD".into();
+        let t = App::aviso_para_ticket(&a, "SRV-DC01");
+        assert!(t.contains("WIN-AD"), "{t}");
+        assert!(!t.contains("SRV-DC01"), "se cuela el equipo de quien lo copia: {t}");
+    }
+
+    #[test]
+    fn la_hora_que_viaja_al_ticket_es_absoluta_porque_el_ticket_se_lee_manana() {
+        // «hace 3 h» leido mañana no se puede resolver. La forma tiene que ser
+        // fecha Y hora, del instante del aviso.
+        let t = App::aviso_para_ticket(&aviso(Nivel::Aviso, "CPU alta", "87 %"), "EQ");
+        assert!(!t.contains("hace "), "la marca es relativa: {t}");
+        assert!(t.contains("2026-"), "no lleva fecha: {t}");
+        // Y la hora sale del instante del aviso y no del reloj de ahora: dos
+        // avisos separados por una hora dan dos marcas distintas.
+        let mut tarde = aviso(Nivel::Aviso, "CPU alta", "87 %");
+        tarde.ts += 3_600;
+        assert_ne!(
+            App::aviso_para_ticket(&tarde, "EQ"),
+            App::aviso_para_ticket(&aviso(Nivel::Aviso, "CPU alta", "87 %"), "EQ"),
+            "la hora no depende del aviso"
+        );
+    }
+
+    #[test]
+    fn la_fecha_y_la_hora_del_ticket_salen_del_mismo_instante() {
+        // LO QUE ESTA PRUEBA EXISTE PARA CAZAR, y que la de arriba no cazaba: la
+        // fecha sacada de un instante y la hora de otro. Con la fecha en UTC y la
+        // hora local, a las 00:30 el ticket diria la fecha de AYER con la hora de
+        // hoy, y nadie que lo lea puede saber cual de las dos es la buena.
+        //
+        // No se puede escribir con un `ts` cualquiera: el desfase de la maquina que
+        // corra la suite decide si ese instante cruza medianoche o no, y con uno que
+        // no la cruce las dos formas dan lo mismo. Asi que se construyen a proposito
+        // los dos instantes que SI la cruzan para cualquier desfase: las 00:30 y las
+        // 23:30 LOCALES. Con desfase al oeste, la de las 23:30 cae ya en el dia
+        // siguiente en UTC; al este, la de las 00:30 cae en el anterior.
+        let off = time::OffsetDateTime::now_local()
+            .map(|t| i64::from(t.offset().whole_seconds()))
+            .unwrap_or(0);
+        // Un dia redondo de epoch, mas la hora local que se busca, menos el desfase.
+        let dia = 1_790_000_092_i64.div_euclid(86_400) * 86_400;
+        for (hhmm, etiqueta) in [(1_800_i64, "00:30"), (84_600, "23:30")] {
+            let ts = dia + hhmm - off;
+            let txt = crate::fecha_hora_local(ts);
+            let (fecha, hora) = txt.split_once(' ').expect("fecha y hora separadas");
+            // La hora es la que se pidio...
+            assert!(hora.starts_with(etiqueta), "{etiqueta} local salio como {txt}");
+            // ...y la fecha es la del MISMO instante desplazado, no la de UTC.
+            assert_eq!(
+                fecha,
+                crate::lv_dia_de(ts + off),
+                "la fecha no es la del instante local: {txt}"
+            );
+        }
+    }
+
+    #[test]
+    fn el_nivel_viaja_como_palabra_porque_un_punto_de_color_no_se_pega() {
+        let c = App::aviso_para_ticket(&aviso(Nivel::Critico, "Disco casi lleno", ""), "EQ");
+        let v = App::aviso_para_ticket(&aviso(Nivel::Aviso, "CPU alta", ""), "EQ");
+        assert!(c.starts_with('['), "el critico no lleva su etiqueta: {c}");
+        assert!(v.starts_with('['), "el aviso no lleva su etiqueta: {v}");
+        assert_ne!(
+            c.lines().next().unwrap().split(']').next(),
+            v.lines().next().unwrap().split(']').next(),
+            "los dos niveles dicen lo mismo"
+        );
+        // Y EL `Ok` NO LA LLEVA, a proposito: el nucleo ya titula las
+        // recuperaciones «Resuelto: …», asi que la etiqueta repetiria la palabra.
+        let r = App::aviso_para_ticket(&aviso(Nivel::Ok, "Resuelto: Disco C:", ""), "EQ");
+        assert_eq!(r.lines().next().unwrap(), "Resuelto: Disco C:", "{r}");
+    }
+
+    #[test]
+    fn lo_que_se_lleva_es_el_cuerpo_entero_y_no_el_recorte_del_globo() {
+        // El recorte de 200 caracteres es del GLOBO, y hay una prueba del nucleo
+        // que fija que el registro se queda con el error completo: volver a
+        // recortarlo aqui la desharia. En un error de WinRM, el final es donde
+        // dice que comprobar.
+        let largo = format!("{}y aqui esta el final que importa", "x".repeat(400));
+        let t = App::aviso_para_ticket(&aviso(Nivel::Critico, "WinRM", &largo), "EQ");
+        assert!(t.contains("el final que importa"), "se recorto el cuerpo");
+    }
+
+    #[test]
+    fn si_el_globo_no_llego_el_ticket_lo_dice_y_si_llego_no_lo_menciona() {
+        // Una linea que sale siempre no informa de nada. Y esta cambia la
+        // urgencia: dice «esto lleva ahi sin que nadie lo viera en pantalla».
+        let mut a = aviso(Nivel::Critico, "Disco casi lleno", "C: al 94 %");
+        assert!(!App::aviso_para_ticket(&a, "EQ").contains("globo"));
+        a.enseñado = false;
+        a.motivo = "notificaciones desactivadas".into();
+        let t = App::aviso_para_ticket(&a, "EQ");
+        assert!(t.contains("notificaciones desactivadas"), "{t}");
+    }
+
+    #[test]
+    fn un_secreto_en_el_cuerpo_de_un_aviso_no_sale_de_la_maquina() {
+        // El cuerpo puede llevar los primeros doscientos caracteres de lo que
+        // imprimio una maquina remota: salida de TERCEROS. El depurado va dentro
+        // del armador para que ningun sitio de llamada pueda saltarselo.
+        let cuerpo = "Get-Service fallo: Password=Sup3rSecreto! al conectar";
+        let t = App::aviso_para_ticket(&aviso(Nivel::Critico, "WinRM", cuerpo), "EQ");
+        assert!(t.contains("fallo"), "se perdio el error: {t}");
+        assert!(!t.contains("Sup3rSecreto"), "la contraseña viaja al portapapeles: {t}");
+    }
+
+    #[test]
+    fn la_clave_de_deduplicacion_y_el_id_de_la_base_no_viajan_al_ticket() {
+        // Uno esta marcado como «no se enseña» y el otro es un rowid que fuera de
+        // esta maquina no significa nada.
+        let t = App::aviso_para_ticket(&aviso(Nivel::Aviso, "Disco", "94 %"), "EQ");
+        assert!(!t.contains("disco:C:"), "viaja la clave: {t}");
+        assert!(!t.contains("424242") && !t.contains("424_242"), "viaja el id: {t}");
+    }
+
+    #[test]
+    fn el_reparto_de_la_fila_deja_sitio_a_los_dos_botones_a_cualquier_ancho() {
+        // LA GUARDIA DE FUENTE VEIA QUE EL REPARTO EXISTIA, no que repartiera: con
+        // los controles en cero pasaba igual, y en pantalla los dos botones se
+        // habrian salido por la derecha. Esto afirma lo que tiene que valer.
+        for total in [280.0_f32, 320.0, 480.0, 900.0] {
+            let (izq, der) = crate::reparto_aviso(total);
+            assert!(
+                der >= 120.0,
+                "a {total} px los controles se quedan con {der}: los dos botones no caben"
+            );
+            assert!(izq >= 60.0, "a {total} px el titulo se queda con {izq}");
+            assert!(
+                izq + der + crate::GAP <= total + 0.5,
+                "a {total} px las dos mitades suman {}",
+                izq + der + crate::GAP
+            );
+        }
+        // Y en una columna absurdamente estrecha se desborda a lo ancho en vez de
+        // dejar el titulo en cero: se ve y se arregla ensanchando la ventana.
+        let (izq, _) = crate::reparto_aviso(100.0);
+        assert!(izq >= 60.0);
+    }
+
+    #[test]
+    fn la_fila_de_la_bandeja_reparte_el_ancho_antes_de_dibujar() {
+        // LA PRUEBA DE MAQUETACION PINTA SU PROPIA COPIA DE LA FILA —no puede hacer
+        // otra cosa sin montar la aplicacion entera—, asi que quitarle el reflujo al
+        // titulo de produccion no la tiraba. Es el mismo agujero que ya dejo
+        // `frase_porque` y se cierra igual: una guardia que ata las dos formas.
+        let p = crate::fuente_sin_pruebas::produccion(include_str!("vista_config.rs"));
+        // El trozo que pinta UNA fila: desde el color del nivel hasta la linea del
+        // globo perdido. `marca_vistos` no sirve de limite — se llama ANTES, en el
+        // boton de marcar los que se ven.
+        let i = p.find("let color = match a.nivel").expect("ya no se pinta la fila de un aviso");
+        let fila = &p[i..];
+        let fila = &fila[..fila.find("el globo no lleg").unwrap_or(fila.len())];
+        // Los dos anchos, calculados ANTES de dibujar: sin ellos no hay reparto, hay
+        // negociacion, y la gana quien dibuje primero.
+        assert!(fila.contains("reparto_aviso("), "la fila ya no reparte el ancho");
+        assert!(fila.contains("set_max_width(w_izq)"), "el titulo ya no tiene tope");
+        // Y el titulo ENVUELVE dentro del suyo: una etiqueta normal en un
+        // `horizontal` no reflowa y empuja la fila hasta donde haga falta.
+        assert!(fila.contains(".wrap()"), "el titulo de la fila ya no envuelve");
+    }
+
+    #[test]
+    fn llevarse_un_aviso_no_lo_marca_leido_porque_no_hay_vuelta() {
+        // `sin_ver` es el unico lector que devuelve filas para la pantalla y
+        // filtra `visto = 0`: no existe ninguna vista de avisos leidos. Marcar al
+        // copiar sacaria el aviso de la interfaz PARA SIEMPRE con el mismo clic con
+        // que se recoge. Es guardia de fuente porque el clic no se puede pulsar.
+        let p = crate::fuente_sin_pruebas::produccion(include_str!("vista_config.rs"));
+        let i = p.find("copy_text(Self::aviso_para_ticket").expect("ya no se copia el aviso");
+        // El manejador del boton de copiar, hasta que se cierra su `if`.
+        let ini = p[..i].rfind("small_button").expect("el boton de copiar no existe");
+        let bloque = &p[ini..i + 200];
+        assert!(!bloque.contains("uno_visto"), "copiar marca el aviso leido:\n{bloque}");
+        assert!(!bloque.contains("marca_vistos"), "copiar marca el aviso leido:\n{bloque}");
+        // Y el tic sigue siendo el unico que marca.
+        assert_eq!(p.matches("uno_visto = Some(a.id)").count(), 1, "hay dos sitios que marcan");
     }
 }
 

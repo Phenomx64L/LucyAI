@@ -908,6 +908,13 @@ pub const FRASES: &[Frase] = &[
     f!("Copiado", "Copied", "Copiado", "Copié", "Kopiert"),
     f!("Copiar", "Copy", "Copiar", "Copier", "Kopieren"),
     f!(
+        "Copiar el aviso para pegarlo en un ticket",
+        "Copy the alert to paste it into a ticket",
+        "Copiar o aviso para colá-lo num ticket",
+        "Copier l'alerte pour la coller dans un ticket",
+        "Die Meldung zum Einfügen in ein Ticket kopieren",
+    ),
+    f!(
         "Copiar el informe en CSV",
         "Copy report as CSV",
         "Copiar o relatório em CSV",
@@ -968,6 +975,13 @@ pub const FRASES: &[Frase] = &[
         "Kristalle und Muster",
     ),
     f!("Crítico", "Critical", "Crítico", "Critique", "Kritisch"),
+    f!(
+        "Cuándo: {cuando}",
+        "When: {cuando}",
+        "Quando: {cuando}",
+        "Quand : {cuando}",
+        "Wann: {cuando}",
+    ),
     f!(
         "Cuánto de la ventana del modelo iba ocupado en el último turno.",
         "How much of the model’s window was in use on the last turn.",
@@ -1431,6 +1445,13 @@ pub const FRASES: &[Frase] = &[
         "Máquina desconhecida",
         "Poste inconnu",
         "Unbekannter Rechner",
+    ),
+    f!(
+        "Equipo: {equipo}",
+        "Machine: {equipo}",
+        "Equipamento: {equipo}",
+        "Machine : {equipo}",
+        "Rechner: {equipo}",
     ),
     f!("Equipos", "Machines", "Máquinas", "Machines", "Rechner"),
     f!(
@@ -4435,6 +4456,13 @@ pub const FRASES: &[Frase] = &[
         "Últimos 30 dias: {apr} comandos foram aprovados por uma pessoa, {solos} lançou-os o automático, {desc} foram propostos e não se executaram.",
         "30 derniers jours : {apr} commandes ont été approuvées par une personne, {solos} lancées par le mode automatique, {desc} proposées et jamais exécutées.",
         "Letzte 30 Tage: {apr} Befehle hat eine Person freigegeben, {solos} hat der Automatikmodus gestartet, {desc} wurden vorgeschlagen und liefen nie.",
+    ),
+    f!(
+        "— aviso del vigilante de Lucy",
+        "— alert from Lucy’s watchdog",
+        "— aviso do vigilante da Lucy",
+        "— alerte de la surveillance de Lucy",
+        "— Meldung von Lucys Wächter",
     ),
     f!(
         "… y {sobran} líneas más",

@@ -229,11 +229,60 @@ impl App {
                                     lucy_core::thresholds::Nivel::Aviso => theme::amber(),
                                     lucy_core::thresholds::Nivel::Ok => theme::txt3(),
                                 };
-                                ui.label(egui::RichText::new("●").color(color).small());
-                                ui.label(egui::RichText::new(&a.titulo).strong());
-                                if !a.equipo.is_empty() {
-                                    ui.label(egui::RichText::new(&a.equipo).small().weak());
-                                }
+                                // ── DOS MITADES CON ANCHO FIJO ──────────────────
+                                //
+                                // La fila se salía de su columna ANTES de que esto
+                                // tuviera dos botones: medido, 321 px en una columna
+                                // de 280 con un título largo, y lo mismo quitando el
+                                // botón nuevo. La causa es que una etiqueta dentro de
+                                // un `horizontal` NO envuelve, así que el título
+                                // empujaba la fila hasta donde hiciera falta.
+                                //
+                                // Con los dos anchos calculados antes de dibujar no
+                                // hay negociación posible: el título envuelve dentro
+                                // de lo suyo y los controles tienen su sitio. Es el
+                                // mismo reparto que `fila` documenta —y por la misma
+                                // razón por la que ahí NO se usa el de derecha a
+                                // izquierda: en ése, lo que no cabe desborda hacia la
+                                // izquierda y las etiquetas salen cortadas por
+                                // delante.
+                                //
+                                // El reparto está en `reparto_aviso`, con su medida
+                                // y su razón, y de ahí lo lee también la prueba de
+                                // maquetación: una copia aquí volvería a dejar la
+                                // prueba midiendo otra cosa que lo que se pinta.
+                                // Solo hace falta el ancho del título: el grupo de la
+                                // derecha se queda con lo que sobra, que es por
+                                // construcción lo que `reparto_aviso` le reservó.
+                                let (w_izq, _) = reparto_aviso(ui.available_width());
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(w_izq, 0.0),
+                                    egui::Layout::top_down(egui::Align::Min),
+                                    |ui| {
+                                        ui.set_max_width(w_izq);
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                egui::RichText::new("●").color(color).small(),
+                                            );
+                                            ui.add(
+                                                egui::Label::new(
+                                                    egui::RichText::new(&a.titulo).strong(),
+                                                )
+                                                .wrap(),
+                                            );
+                                        });
+                                        // EL EQUIPO DEBAJO Y NO AL LADO: en una
+                                        // columna estrecha, al lado es lo primero que
+                                        // se sale, y es el dato que dice de qué
+                                        // máquina habla el aviso.
+                                        if !a.equipo.is_empty() {
+                                            ui.label(
+                                                egui::RichText::new(&a.equipo).small().weak(),
+                                            );
+                                        }
+                                    },
+                                );
+                                ui.add_space(GAP);
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
@@ -243,6 +292,41 @@ impl App {
                                             .clicked()
                                         {
                                             uno_visto = Some(a.id);
+                                        }
+                                        // ── LLEVÁRSELO, Y NO MARCARLO LEÍDO ────
+                                        //
+                                        // El gesto reportado es un aviso → un
+                                        // ticket, y hasta ahora había que
+                                        // seleccionarlo a mano trozo a trozo.
+                                        //
+                                        // Y COPIAR NO ES «YA ESTÁ». `sin_ver` es el
+                                        // único lector que devuelve filas para la
+                                        // pantalla y filtra `visto = 0`: no hay
+                                        // ninguna vista de avisos leídos. Marcar al
+                                        // copiar sacaría el aviso de la interfaz
+                                        // PARA SIEMPRE con el mismo clic con que se
+                                        // recoge — si el pegado falla, si el
+                                        // portapapeles se sobreescribe con el
+                                        // siguiente, si el ticket se cierra sin
+                                        // guardar, no hay dónde volver a buscarlo.
+                                        // El tic de al lado sigue siendo la
+                                        // declaración de «ya lo tengo».
+                                        //
+                                        // Aquí y no en el sitio de arriba porque el
+                                        // portapapeles no toca `self`: se puede
+                                        // hacer dentro del bucle, al contrario que
+                                        // marcar leído.
+                                        if ui
+                                            .small_button(i18n::tr("Copiar"))
+                                            .on_hover_text(i18n::tr(
+                                                "Copiar el aviso para pegarlo en un ticket",
+                                            ))
+                                            .clicked()
+                                        {
+                                            ui.ctx().copy_text(Self::aviso_para_ticket(
+                                                a,
+                                                &lucy_core::system::hostname(),
+                                            ));
                                         }
                                         ui.label(
                                             egui::RichText::new(rel_time(a.ts)).small().weak(),
@@ -1466,4 +1550,78 @@ impl App {
         }
 
     }
+    /// Un aviso en texto, listo para pegar en un ticket, un correo o un cuaderno.
+    ///
+    /// ── POR QUÉ EL PORTAPAPELES Y NO UN FICHERO ─────────────────────────────
+    ///
+    /// Porque es la única forma de llevarse algo que este programa tiene: diez
+    /// sitios copian al portapapeles y NINGUNO escribe un fichero para el operador
+    /// —el único `fs::write` del shell está en pruebas—. Y el destino de los tres
+    /// que se nombran —ticket, correo, cuaderno— acepta un pegado, no un adjunto.
+    ///
+    /// Cada línea defiende una decisión:
+    ///
+    /// · EL NIVEL COMO PALABRA. En pantalla es un punto de color, y un color no se
+    ///   pega. Va delante porque es la línea que acaba en el asunto del ticket.
+    ///   Con `Nivel::Ok` NO se pone: el núcleo ya titula las recuperaciones
+    ///   «Resuelto: …» (`watch.rs`), así que la etiqueta repetiría la palabra. Lo
+    ///   que eso cuesta, dicho: un `Ok` que algún día llegue con otro título
+    ///   viajaría sin su nivel.
+    /// · EL EQUIPO, SIEMPRE. «Vacío = este» es un convenio que solo significa algo
+    ///   DENTRO de Lucy; un ticket que dice «Equipo:» y nada es peor que no tener
+    ///   la línea, así que el llamante pasa el nombre de esta máquina.
+    /// · EL CUERPO ENTERO y no el recorte del globo: ese recorte es del globo, y
+    ///   hay una prueba del núcleo que fija que el registro se queda con el error
+    ///   completo. Volver a recortarlo aquí sería deshacerla.
+    /// · Y DEPURADO, aquí dentro, para que ningún sitio de llamada pueda saltárselo
+    ///   —la misma doctrina que `salidas.rs` y que la salida de NexShell—. No es
+    ///   celo: el cuerpo de un aviso puede llevar los primeros doscientos
+    ///   caracteres de lo que imprimió una máquina remota, o sea salida de
+    ///   terceros. Lo que `scrub` NO quita son rutas y nombres de equipo, que es
+    ///   justo lo que el ticket necesita.
+    ///
+    /// Lo que NO viaja: la clave de deduplicación —marcada como «no se enseña», y
+    /// en un ticket invita a tratarla como un identificador que fuera de Lucy no
+    /// significa nada— y el `id`, que es un rowid de la base local.
+    pub(crate) fn aviso_para_ticket(
+        a: &lucy_core::notify::Registrado,
+        equipo_local: &str,
+    ) -> String {
+        use lucy_core::thresholds::Nivel;
+        let mut s = String::new();
+        match a.nivel {
+            Nivel::Critico => s.push_str(&format!("[{}] ", i18n::tr("Crítico"))),
+            Nivel::Aviso => s.push_str(&format!("[{}] ", i18n::tr("Aviso"))),
+            Nivel::Ok => {}
+        }
+        s.push_str(a.titulo.trim());
+        let equipo = if a.equipo.trim().is_empty() { equipo_local } else { a.equipo.trim() };
+        if !equipo.is_empty() {
+            s.push('\n');
+            s.push_str(&i18n::trf("Equipo: {equipo}", &[("equipo", equipo)]));
+        }
+        s.push('\n');
+        s.push_str(&i18n::trf("Cuándo: {cuando}", &[("cuando", &fecha_hora_local(a.ts))]));
+        let cuerpo = lucy_core::memories::scrub(a.cuerpo.trim());
+        if !cuerpo.is_empty() {
+            s.push('\n');
+            s.push_str(&cuerpo);
+        }
+        // LO QUE NO LLEGÓ A LA PANTALLA, DICHO TAMBIÉN EN EL TICKET: cambia la
+        // urgencia de lo que se lee. Quiere decir «esto lleva ahí sin que nadie lo
+        // viera». Se reutiliza la frase que ya está traducida.
+        if !a.enseñado {
+            s.push('\n');
+            s.push_str(&i18n::trf(
+                "el globo no llegó: {motivo}",
+                &[("motivo", if a.motivo.trim().is_empty() { "—" } else { a.motivo.trim() })],
+            ));
+        }
+        // Y DE DÓNDE SALIÓ, al final: quien lea el ticket tiene que saber que es
+        // una MEDIDA de un vigilante y no el reporte de una persona.
+        s.push('\n');
+        s.push_str(i18n::tr("— aviso del vigilante de Lucy").as_ref());
+        s
+    }
+
 }
