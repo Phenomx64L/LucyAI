@@ -33,8 +33,40 @@ gastado**, y el operador lo ve en la barra; **un paso que cambia algo se
 comprueba**, así que «hecho» ya no quiere decir sólo que el comando salió con
 cero; **cada paso dice para qué**, pegado al comando que hay que aprobar; **se
 puede aprobar un tramo del plan**, que es el punto medio que faltaba entre un clic
-por paso y la cadena entera; y **un aviso se lleva de un clic**, con el texto ya
-armado para pegarlo en un ticket.
+por paso y la cadena entera; **un aviso se lleva de un clic**, con el texto ya
+armado para pegarlo en un ticket; y **se puede ver qué se le manda a Lucy**, sección
+por sección y con lo que pesa cada una.
+
+### Feat — ver qué se le manda a Lucy, sección por sección
+
+El prompt de sistema se arma por secciones, y de eso **no salía nada a la pantalla**:
+el operador no podía saber qué viaja en cada petición, cuánto pesa cada trozo, ni qué
+parte cae del lado que la caché cobra más barato. La medida se calculaba en cada turno
+y se tiraba.
+
+Hay un **quinto carril** en el panel derecho, **Prompt**, con una fila por sección en
+el orden en que viajan: su nombre, los caracteres que ocupa y una barra para
+compararlas de un vistazo. Arriba, el total y el reparto de los dos lados de la marca
+de caché; en medio, la línea que dice dónde está esa marca — de ahí abajo, todo cambia
+en cada turno.
+
+**La caché solo se promete cuando el proveedor la tiene.** La marca la aprovecha
+Anthropic, que recibe el prompt en dos bloques; a los demás se les manda la cadena sin
+marca, así que con Gemini u Ollama el carril dice el tamaño y se calla sobre el ahorro
+en lugar de prometer uno inexistente. Y mira el modelo **del turno**, no el del
+selector, que se puede cambiar mientras un turno corre.
+
+Dos cosas que el carril **no** hace, a propósito. No enseña el **texto** de cada
+sección: ahí dentro están las memorias del operador, su núcleo y su perfil, y eso es
+defendible en su propio panel pero mete ese texto en un sitio desde el que podría
+acabar en un volcado al portapapeles o en una línea de log — lo que falta para
+enseñarlo es decidir dónde no puede acabar. Y no **arma** un prompt para pintarlo: eso
+costaría una consulta al modelo local y, peor, describiría un prompt que nadie mandó.
+Antes del primer turno el carril está vacío y lo dice.
+
+De paso se retira una pieza que llevaba tiempo construida y sin usar: una función que
+listaba las secciones y que, para un visor, habría **mentido** — las lista todas,
+incluidas las que no viajaron.
 
 ### Feat — llevarse un aviso de un clic
 

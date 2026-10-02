@@ -73,7 +73,7 @@ cargo test --manifest-path lucy-core/Cargo.toml
 cargo test --manifest-path lucy-native-proto/lucy-egui/Cargo.toml
 ```
 
-838 in the core and 291 in the shell at the time of writing, plus 11 marked
+845 in the core and 298 in the shell at the time of writing, plus 11 marked
 `#[ignore]` — those are measurements rather than assertions, and they print
 numbers instead of passing or failing. Run one with:
 
