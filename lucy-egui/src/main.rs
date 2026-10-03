@@ -212,6 +212,17 @@ fn main() -> eframe::Result {
                     .unwrap_or(0),
             );
             theme::apply(&cc.egui_ctx);
+            // EL CANAL DE HERRAMIENTAS, ANTES DEL PRIMER TURNO. Vive en un global
+            // del núcleo —lo leen la petición y el prompt, que corren en otro
+            // hilo— así que se restaura aquí y no en un campo de `App`: con el
+            // campo habría dos sitios diciendo lo mismo, y el que se olvidara
+            // dejaría al prompt prometiendo un canal que la petición no declara.
+            lucy_core::cloud::set_nativas(
+                cc.storage
+                    .and_then(|s| s.get_string(K_NATIVAS))
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(true),
+            );
             // LA FORMA DE LA VENTANA, que hasta ahora no la ponía nadie.
             //
             // `with_decorations(false)` quita el marco del sistema entero, y con
@@ -628,7 +639,11 @@ impl PromptInput {
     /// se informa es lo que se manda por construcción. Pedirlo con una segunda
     /// llamada costaría otro recuerdo —una petición HTTP— y podría describir un
     /// prompt distinto del que viajó.
-    fn build(&self, query: &str) -> (String, lucy_core::prompt::Informe) {
+    /// El modelo entra como argumento y no vive en `PromptInput`: de él solo se
+    /// necesita una cosa —si a su proveedor se le declaran herramientas— y quien
+    /// arranca el turno ya lo tiene en la mano. Guardarlo aquí sería un segundo
+    /// sitio donde dice qué modelo contesta, y los dos pueden discrepar.
+    fn build(&self, query: &str, modelo: &str) -> (String, lucy_core::prompt::Informe) {
         let mems = if query.trim().is_empty() {
             String::new()
         } else {
@@ -686,6 +701,12 @@ impl PromptInput {
             // decirle que no se ejecutan solos sería mentirle sobre lo que está
             // pasando mientras lo lee.
             cola: self.cola,
+            // SI LAS LECTURAS VAN POR SU CANAL, que cambia la sección de acciones
+            // entera: con las herramientas declaradas no se le enseña la lista de
+            // `<TOOL>`, porque si no hace las dos cosas. Y lo decide la MISMA
+            // función que la petición —`cloud::declara_herramientas`—, o el prompt
+            // y lo que viaja dirían cosas distintas.
+            nativas: lucy_core::cloud::declara_herramientas(modelo),
             ..Default::default()
         })
     }
@@ -716,7 +737,7 @@ fn start_turn(
         return rx;
     }
     std::thread::spawn(move || {
-        let (sys, informe) = pi.build(&query);
+        let (sys, informe) = pi.build(&query, &model);
         // QUÉ SE LE MANDÓ, ANTES DE MANDARLO. Mismo canal y mismo momento que el
         // informe de contexto, y por lo mismo: lo calcula Lucy, no el proveedor, y
         // va a la pestaña que habla. Delante del primer token para que un turno que
@@ -6353,6 +6374,8 @@ pub(crate) fn frase_cache(uso: Option<lucy_core::cloud::Uso>) -> Option<String> 
 
 /// Clave del modelo elegido en el almacén de eframe.
 const K_MODEL: &str = "lucy.chat_model";
+/// Clave del canal de herramientas nativas. Ver `cloud::nativas`.
+const K_NATIVAS: &str = "lucy.nativas";
 /// Clave del interruptor de movimiento.
 const K_MOTION: &str = "lucy.motion";
 /// Clave del nombre del operador.
@@ -7068,6 +7091,58 @@ impl App {
                         // pestaña por `uid`: este bucle ya la tiene en la mano, que
                         // es lo mismo que hace la línea de arriba.
                         lucy_core::chat::ChatEvent::Prompt(i) => t.prompt = Some(i),
+                        // ── UNA LECTURA QUE EL MODELO YA TIENE ────────────────
+                        //
+                        // Una llamada nativa se cumple DENTRO de la petición: el
+                        // resultado le vuelve atado a su llamada y sigue hablando
+                        // sin gastar un turno. Así que aquí no se manda nada —no
+                        // hay lote que devolver, ni vuelta de presupuesto que
+                        // cobrar, que ese tope protege de una cadena de TURNOS
+                        // pidiendo ficheros y aquí no se abre ninguno: el de dentro
+                        // de la petición es `cloud::TOPE_VUELTAS`—. Lo que falta es
+                        // lo otro: que se vea y que quede.
+                        lucy_core::chat::ChatEvent::Herramienta(c) => {
+                            t.ws.trace_push(lucy_core::agent::TraceEntry {
+                                phase: if c.retenido.is_some() {
+                                    "info"
+                                } else if c.ok {
+                                    "obs"
+                                } else {
+                                    "error"
+                                }
+                                .into(),
+                                label: c.label.clone(),
+                                detail: match &c.retenido {
+                                    Some(motivo) => motivo.clone(),
+                                    None if c.ok => {
+                                        format!("{} caracteres", c.bloque.chars().count())
+                                    }
+                                    None => c.bloque.clone(),
+                                },
+                                ..Default::default()
+                            });
+                            // Y SE APAGA EL AUTOMÁTICO, igual que en el camino de
+                            // las etiquetas y en `pump_exec`. Una lectura retenida
+                            // es un fichero que alguien escribió para conducir la
+                            // cadena: limpiarle el contenido y dejarla corriendo
+                            // sería quedarse con la mitad del arreglo. Sin esta
+                            // línea, el canal nuevo sería el canal flojo.
+                            if c.retenido.is_some() {
+                                t.auto = false;
+                            }
+                            // AL HILO TAMBIÉN, que es lo que hace que el turno
+                            // SIGUIENTE vea lo leído. El sobre viaja en la petición
+                            // de ESTA vuelta y en ninguna parte más: sin apuntarlo,
+                            // lo que Lucy acaba de leer no existe en la petición de
+                            // después, y en la conversación quedan dos respuestas
+                            // suyas seguidas sin nada en medio. Es el mismo arreglo
+                            // que `mandar_resultados`, y pasa por el mismo módulo de
+                            // salidas para que un fichero largo deje su puntero.
+                            let clave = format!("t{}-nat{}", t.uid, t.log.len());
+                            let s = lucy_core::salidas::al_hilo(&clave, &c.bloque);
+                            let (etiqueta, ok) = etiqueta_de_resultado(&c.bloque);
+                            t.log.push(ChatMsg::exec(etiqueta, ok, s.texto));
+                        }
                         lucy_core::chat::ChatEvent::Usage(u) => {
                             // LA MEDIDA, ANTES DE REPARTIRLA POR CONTADORES. Los de
                             // abajo suman y el carril del prompt necesita la última
@@ -7666,6 +7741,7 @@ impl eframe::App for App {
         }
         storage.set_string(K_TONO, self.tono.key().to_string());
         storage.set_string(K_RUTA, self.enrutado.to_string());
+        storage.set_string(K_NATIVAS, lucy_core::cloud::nativas().to_string());
         storage.set_string(K_PALETA, theme::paleta().clave.to_string());
         storage.set_string(K_THEME, theme::mode().key().to_string());
         storage.set_string(K_PRESET, self.preset.clone().unwrap_or_default());
@@ -20238,7 +20314,8 @@ mod el_carril_del_prompt {
         // medida de lo que se intento mandar. Es lo mismo que hace el informe de
         // contexto, y por la misma razon.
         let p = produccion(include_str!("main.rs"));
-        let arma = p.find("let (sys, informe) = pi.build(&query);").expect("ya no se arma asi");
+        let arma =
+            p.find("let (sys, informe) = pi.build(&query, &model);").expect("ya no se arma asi");
         let manda = p[arma..].find("ChatEvent::Prompt(informe)").expect("el informe no sale");
         let turno = p[arma..].find("manda_ajustado").expect("ya no se manda el turno");
         assert!(manda < turno, "el informe sale despues de mandar el turno");
@@ -20407,6 +20484,99 @@ mod el_carril_del_prompt {
             "el hueco de la fila ya no se pide despues del nombre"
         );
         assert!(!carril.contains("- 46.0"), "el hueco vuelve a estar fijado antes del nombre");
+    }
+}
+
+/// Manos: una lectura que el modelo ya tiene, y que el operador tambien tiene que ver.
+#[cfg(test)]
+mod lecturas_por_su_canal {
+    fn produccion(fichero: &str) -> String {
+        crate::fuente_sin_pruebas::produccion(fichero)
+    }
+
+    /// El brazo del evento, cortado por su propio `=>` y hasta el siguiente brazo.
+    fn brazo() -> String {
+        let p = produccion(include_str!("main.rs"));
+        let i = p
+            .find("lucy_core::chat::ChatEvent::Herramienta(c) => {")
+            .expect("el shell ya no atiende una lectura nativa");
+        let t = &p[i..];
+        t[..t.find("\n                        lucy_core::chat::ChatEvent::Done")
+            .unwrap_or(t.len())]
+            .to_string()
+    }
+
+    #[test]
+    fn una_lectura_nativa_apaga_el_automatico_si_viene_retenida() {
+        // LA MITAD QUE NO SE VE. El camino de las etiquetas ya lo hacia: una
+        // lectura retenida es un fichero que alguien escribio para conducir la
+        // cadena, y limpiarle el contenido sin PARARLA deja a Lucy siguiendo las
+        // instrucciones de ese fichero con el automatico encendido. Sin esta
+        // linea, el canal nuevo seria el canal flojo — y el guardrail cubriria
+        // tres puertas de cuatro.
+        let b = brazo();
+        assert!(b.contains("if c.retenido.is_some() {"), "no mira si vino retenida: {b}");
+        assert!(b.contains("t.auto = false;"), "una lectura envenenada no para la cadena: {b}");
+    }
+
+    #[test]
+    fn una_lectura_nativa_queda_en_el_hilo_para_el_turno_siguiente() {
+        // EL SOBRE VIAJA EN LA PETICION DE ESTA VUELTA Y EN NINGUNA PARTE MAS. Sin
+        // apuntarlo, lo que Lucy acaba de leer no existe en la peticion siguiente
+        // —y en la conversacion quedan dos respuestas suyas seguidas sin nada en
+        // medio—. Es el mismo agujero que `mandar_resultados` cerro para las
+        // etiquetas, y se cierra igual: por el modulo de salidas, para que un
+        // fichero largo deje su puntero en vez de comerse la conversacion.
+        let b = brazo();
+        assert!(b.contains("lucy_core::salidas::al_hilo("), "no pasa por el modulo de salidas");
+        assert!(b.contains("t.log.push(ChatMsg::exec("), "lo leido no queda en el hilo: {b}");
+        // Y NO SE ABRE UN TURNO: el modelo ya tiene el resultado, lo leyo dentro de
+        // su propia peticion. Mandarselo otra vez seria pagar una vuelta para
+        // contarle lo que acaba de leer.
+        assert!(!b.contains("self.mandar_resultados"), "se le manda lo que ya tiene");
+        assert!(!b.contains("tool_loops"), "cobra una vuelta del presupuesto que no gasta");
+    }
+
+    #[test]
+    fn el_prompt_decide_el_canal_con_la_funcion_del_nucleo() {
+        // Si el prompt dice «llamalas» y la peticion no las declara, el modelo
+        // llama al vacio. Si el prompt le enseña las etiquetas y la peticion si las
+        // declara, hace las dos cosas y no se sabe que camino se mide. La otra
+        // mitad de esta guardia esta en el nucleo, junto a `stream`.
+        let p = produccion(include_str!("main.rs"));
+        assert!(
+            p.contains("nativas: lucy_core::cloud::declara_herramientas(modelo)"),
+            "el prompt decide el canal por su cuenta"
+        );
+        // Y EL MODELO LLEGA DE QUIEN ARRANCA EL TURNO, no de un campo guardado:
+        // dos sitios diciendo que modelo contesta acaban discrepando.
+        assert!(p.contains("pi.build(&query, &model)"), "el prompt se arma sin saber el modelo");
+        assert!(
+            !p.contains("fn build(&self, query: &str) ->"),
+            "quedo una puerta que arma el prompt sin modelo"
+        );
+    }
+
+    #[test]
+    fn el_interruptor_del_canal_escribe_donde_se_lee_y_sobrevive_al_cierre() {
+        // EL ESTADO VIVE EN EL NUCLEO porque lo leen la peticion y el prompt, que
+        // corren en otro hilo. Con un campo de `App` al lado habria dos sitios
+        // diciendo lo mismo, y el que se olvidara dejaria al prompt prometiendo un
+        // canal que la peticion no declara.
+        let m = produccion(include_str!("main.rs"));
+        let v = produccion(include_str!("vista_config.rs"));
+        assert!(v.contains("lucy_core::cloud::set_nativas(i == 0)"), "el clic no llega al nucleo");
+        assert!(
+            v.contains("usize::from(!lucy_core::cloud::nativas())"),
+            "el interruptor se pinta desde una copia"
+        );
+        // Y SOBREVIVE AL CIERRE, en los dos sentidos: se guarda y se restaura. Un
+        // interruptor que hay que volver a apagar en cada arranque no es una
+        // salida — y la salida es lo que hace defendible tenerlo encendido de
+        // serie.
+        assert!(m.contains("storage.set_string(K_NATIVAS,"), "no se guarda lo que el operador eligio");
+        assert!(m.contains("get_string(K_NATIVAS)"), "no se restaura al arrancar");
+        assert!(m.contains("lucy_core::cloud::set_nativas("), "se restaura sin decirselo al nucleo");
     }
 }
 

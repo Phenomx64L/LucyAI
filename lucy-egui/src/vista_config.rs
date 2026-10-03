@@ -484,6 +484,38 @@ impl App {
                         }
                     },
                 );
+                // ── EL CANAL POR EL QUE LUCY PIDE LEER ──────────────────
+                //
+                // SE PUEDE APAGAR, y es lo que hace defendible tenerlo encendido
+                // de serie. Si el proveedor cambia el formato y las lecturas
+                // dejan de volver, el operador lo apaga aquí y el turno siguiente
+                // ya va por etiquetas, sin recompilar y sin reiniciar.
+                //
+                // La fila sale SIEMPRE, también con un modelo al que no se le
+                // declaran: un interruptor que aparece y desaparece según el
+                // selector no se encuentra cuando hace falta. Lo que dice la
+                // pista es a quién aplica.
+                fila(
+                    ui,
+                    "Pedir lecturas por el canal del proveedor",
+                    Some("solo Gemini \u{b7} apágalo si las lecturas dejan de volver"),
+                    false,
+                    |ui| {
+                        if let Some(i) = segmentado(
+                            ui,
+                            "nativas",
+                            180.0,
+                            &["Activado", "Apagado"],
+                            usize::from(!lucy_core::cloud::nativas()),
+                        ) {
+                            // AL GLOBAL DEL NÚCLEO, no a un campo: es de donde lo
+                            // leen la petición y el prompt. Y en el clic, no al
+                            // final de la función como los demás ajustes, porque
+                            // aquí no hay variable local que recoger.
+                            lucy_core::cloud::set_nativas(i == 0);
+                        }
+                    },
+                );
                 // EL TONO NO TOCA LO QUE SE EJECUTA, solo cómo se redacta. En
                 // mitad de un incidente, tres párrafos antes del comando son
                 // tres párrafos que saltarse con el servicio caído; aprendiendo

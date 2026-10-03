@@ -2645,6 +2645,13 @@ pub const FRASES: &[Frase] = &[
         "Suspendre l'actualisation",
         "Aktualisierung pausieren",
     ),
+    f!(
+        "Pedir lecturas por el canal del proveedor",
+        "Ask for reads through the provider channel",
+        "Pedir leituras pelo canal do fornecedor",
+        "Demander les lectures par le canal du fournisseur",
+        "Lesevorgänge über den Anbieterkanal anfordern",
+    ),
     f!("Pensando…", "Thinking…", "A pensar…", "Réflexion…", "Denkt nach…"),
     f!(
         "Personalidad de Lucy",
@@ -4032,6 +4039,13 @@ pub const FRASES: &[Frase] = &[
         "sem ele, a Lucy lembra-se só por palavras e encontra bastante menos",
         "sans lui, Lucy ne se souvient que par mots et trouve bien moins",
         "ohne ihn erinnert sich Lucy nur über Wörter und findet deutlich weniger",
+    ),
+    f!(
+        "solo Gemini · apágalo si las lecturas dejan de volver",
+        "Gemini only · turn it off if reads stop coming back",
+        "só Gemini · desliga-o se as leituras deixarem de voltar",
+        "Gemini uniquement · désactive-le si les lectures ne reviennent plus",
+        "nur Gemini · schalte es aus, wenn keine Lesungen mehr zurückkommen",
     ),
     f!(
         "solo se encuentran por palabras — pasó si Ollama estaba caído al guardarlas",
