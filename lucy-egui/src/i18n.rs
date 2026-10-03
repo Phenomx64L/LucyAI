@@ -3610,6 +3610,27 @@ pub const FRASES: &[Frase] = &[
          Navigation und die Hilfe sind übersetzt; der Rest folgt",
     ),
     f!(
+        "de la última petición, ninguno de los {total} tokens de entrada salió de caché",
+        "of the last request, none of the {total} input tokens came from the cache",
+        "do último pedido, nenhum dos {total} tokens de entrada saiu da cache",
+        "de la dernière requête, aucun des {total} tokens d'entrée ne venait du cache",
+        "von der letzten Anfrage kam keines der {total} Eingabe-Tokens aus dem Cache",
+    ),
+    f!(
+        "de la última petición, {esc} tokens se escribieron en caché y ninguno se leyó",
+        "of the last request, {esc} tokens were written to the cache and none were read",
+        "do último pedido, {esc} tokens foram escritos na cache e nenhum foi lido",
+        "de la dernière requête, {esc} tokens ont été écrits dans le cache et aucun n'a été lu",
+        "bei der letzten Anfrage wurden {esc} Tokens in den Cache geschrieben und keines gelesen",
+    ),
+    f!(
+        "de la última petición, {lee} de {total} tokens de entrada salieron de caché",
+        "of the last request, {lee} of {total} input tokens came from the cache",
+        "do último pedido, {lee} de {total} tokens de entrada saíram da cache",
+        "de la dernière requête, {lee} des {total} tokens d'entrée venaient du cache",
+        "von der letzten Anfrage kamen {lee} von {total} Eingabe-Tokens aus dem Cache",
+    ),
+    f!(
         "de los manuales ingeridos",
         "from the ingested manuals",
         "dos manuais ingeridos",
@@ -4179,18 +4200,18 @@ pub const FRASES: &[Frase] = &[
         "{ent} Tokens Eingabe, {sal} Ausgabe in diesem Terminal",
     ),
     f!(
+        "{est} estables · {vol} que cambian cada turno",
+        "{est} stable · {vol} that change every turn",
+        "{est} estáveis · {vol} que mudam a cada turno",
+        "{est} stables · {vol} qui changent à chaque tour",
+        "{est} stabil · {vol} ändern sich bei jedem Zug",
+    ),
+    f!(
         "{est} estables · {vol} que cambian cada turno — este proveedor no cachea por secciones",
         "{est} stable · {vol} that change every turn — this provider does not cache by section",
         "{est} estáveis · {vol} que mudam a cada turno — este fornecedor não faz cache por secções",
         "{est} stables · {vol} qui changent à chaque tour — ce fournisseur ne met pas en cache par section",
         "{est} stabil · {vol} ändern sich bei jedem Zug — dieser Anbieter cacht nicht abschnittsweise",
-    ),
-    f!(
-        "{est} estables, que la caché cubre · {vol} que cambian cada turno",
-        "{est} stable, covered by the cache · {vol} that change every turn",
-        "{est} estáveis, que a cache cobre · {vol} que mudam a cada turno",
-        "{est} stables, couverts par le cache · {vol} qui changent à chaque tour",
-        "{est} stabil, vom Cache abgedeckt · {vol} ändern sich bei jedem Zug",
     ),
     f!(
         "{grupos} grupos fundidos · {memorias} memorias marcadas. No se borró ninguna: quedan etiquetadas y fuera de las consultas vivas.",

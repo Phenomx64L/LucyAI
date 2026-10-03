@@ -566,10 +566,11 @@ impl App {
 
         // ── LA CABECERA: LOS DOS LADOS DE LA MARCA ──────────────────────────
         //
-        // Y SOLO SE HABLA DE CACHÉ CUANDO EL PROVEEDOR DEL TURNO LA TIENE. La marca
-        // la aprovecha Anthropic, que recibe el prompt en dos bloques; a los demás
-        // se les manda la cadena sin marca, así que decir «esto lo cubre la caché»
-        // con Gemini u Ollama seleccionado sería prometer un ahorro inexistente. Se
+        // EL REPARTO ES UN HECHO DEL PROMPT —caracteres contados— Y LA CACHÉ NO. Lo
+        // que la marca de corte consiga lo dice el proveedor en su factura, y eso se
+        // enseña debajo con la cifra medida. Lo único que se dice aquí del proveedor
+        // es cuándo la marca ni se le manda: la aprovecha Anthropic, que recibe el
+        // prompt en dos bloques, y a los demás se les manda la cadena sin marca. Se
         // mira el modelo del TURNO y no el del selector: el selector no se bloquea
         // mientras un turno corre, y ése es el mismo fallo de retarifar que ya se
         // cerró una vez.
@@ -589,7 +590,7 @@ impl App {
             ui.label(
                 egui::RichText::new(if cachea {
                     i18n::trf(
-                        "{est} estables, que la caché cubre · {vol} que cambian cada turno",
+                        "{est} estables · {vol} que cambian cada turno",
                         &[("est", &fmt_chars(estable)), ("vol", &fmt_chars(volatil))],
                     )
                 } else {
@@ -602,6 +603,18 @@ impl App {
                 .size(theme::FS_MICRO)
                 .color(theme::faint()),
             );
+        }
+        // LO QUE DE VERDAD SALIÓ DE CACHÉ, debajo del reparto y con la misma letra.
+        // Pegadas se leen como lo que son: arriba cuánto del prompt NO cambia, abajo
+        // qué hizo el proveedor con eso. Leerlas juntas es lo que convierte la marca
+        // de corte en algo comprobable en vez de un acto de fe.
+        //
+        // Y SIN COLOR DE AVISO. El cero es el caso normal de este equipo —la marca de
+        // corte solo se le manda a Anthropic y aquí no se usa— así que pintarlo en
+        // ámbar sería un aviso en cada turno de algo que el operador no puede
+        // arreglar desde aquí.
+        if let Some(f) = frase_cache(self.tabs[self.tab].uso) {
+            ui.label(egui::RichText::new(f).size(theme::FS_MICRO).color(theme::faint()));
         }
         ui.add_space(6.0);
 

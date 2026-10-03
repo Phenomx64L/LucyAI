@@ -1894,6 +1894,32 @@ struct ChatTab {
     /// compañero», y de ahí a que el día que alguien añada un carril más al volcado
     /// se vaya con él la lista de lo que Lucy sabe del operador hay un paso.
     prompt: Option<lucy_core::prompt::Informe>,
+    /// Lo que cobró la ÚLTIMA petición de esta pestaña, tal como lo dijo el
+    /// proveedor. `None` = todavía no ha contestado ninguna.
+    ///
+    /// ESTÁ AQUÍ PARA QUE EL CARRIL DEL PROMPT DEJE DE PROMETER. El reparto por
+    /// secciones sabe cuánto del prompt es estable, y de ahí a decir «esto lo cubre
+    /// la caché» hay un salto que el prompt no puede dar solo: quien decide si una
+    /// lectura de caché ocurrió es el proveedor. Y la marca de corte solo se le
+    /// manda a Anthropic —ver `sistema_json`—: contado sobre la base de este
+    /// equipo, de las 2.044 llamadas de dos meses NINGUNA fue a Anthropic, así que
+    /// la frase prometía un ahorro por una marca que no se mandó ni una vez.
+    ///
+    /// DE LA CACHÉ EN SÍ, ESA BASE CASI NO SABE, y el primer intento de medirla
+    /// salió mal de las dos formas posibles: las columnas se separaron el
+    /// 26-sep-2026, así que un cero anterior dice «no se guardaba» y no «no pasó»
+    /// —solo hay 7 filas posteriores, 4 de nube, todas a cero—; y el filtro «los
+    /// últimos 30 días» devolvía la tabla entera, porque `created_at` es TEXTO y en
+    /// SQLite comparar texto con un entero no falla: el entero es menor que
+    /// cualquier texto. Enseñar la cifra es justo lo que convierte este cuento en
+    /// algo que no hace falta creerse.
+    ///
+    /// SE SUSTITUYE Y NO SE ACUMULA: lo acumulado ya vive en `tokens_in` y en
+    /// `coste`, y lo que esta cifra sirve es «qué pasó la última vez», que es lo
+    /// único comparable con el reparto que se está viendo. Es la última que LLEGÓ,
+    /// por cualquiera de las dos puertas: un turno detenido cobra por
+    /// `pump_cobros`, segundos después del clic.
+    uso: Option<lucy_core::cloud::Uso>,
     /// Tokens cobrados en esta pestaña, para el contador de coste.
     tokens_in: u32,
     tokens_out: u32,
@@ -2051,6 +2077,7 @@ impl ChatTab {
             tr_rx: None,
             contexto: None,
             prompt: None,
+            uso: None,
             tokens_in: 0,
             tokens_out: 0,
             coste: Some(0.0),
@@ -6275,6 +6302,55 @@ pub(crate) fn frase_efecto(e: &lucy_core::verify::Efecto, cmd: &str) -> Option<S
     })
 }
 
+/// Qué dijo el proveedor de la caché en la última petición. `None` cuando todavía
+/// no ha contestado ninguna, que es el único caso en que no hay nada que decir.
+///
+/// AQUÍ Y NO DENTRO DEL CARRIL por lo de siempre en esta casa: la prueba de
+/// maquetación pinta su propia copia de las filas, así que una frase escrita dentro
+/// del `ui` no la juzga nadie. Ver `frase_efecto`, que es el mismo arreglo.
+///
+/// Y LA MEDIDA, NO EL REPARTO. El carril enseñaba «{est} estables, que la caché
+/// cubre» mirando solo si el proveedor del turno era Anthropic. El reparto es cierto
+/// —son caracteres contados del prompt— pero «la caché los cubre» es una promesa
+/// sobre lo que hará el proveedor, y la marca que se la pediría solo se le manda a
+/// Anthropic: de las 2.044 llamadas que lleva este equipo en dos meses, ninguna fue
+/// a Anthropic. Ver el campo `Tab::uso`, que cuenta también cómo se midió mal.
+pub(crate) fn frase_cache(uso: Option<lucy_core::cloud::Uso>) -> Option<String> {
+    let u = uso?;
+    let total = u.entrada_total();
+    if total == 0 {
+        // Una petición que murió antes del primer token no dice nada de la caché, y
+        // «0 de 0 tokens» se lee como un fallo de la pantalla.
+        return None;
+    }
+    // LAS CIFRAS EN CRUDO, SIN `fmt_chars`. Esa redondea a miles —9.700 de 10.000
+    // sale «10k de 10k»— y lo que esta línea viene a enseñar es justo la diferencia.
+    // El contador de tokens de la barra las pinta igual de crudas.
+    let total = &total.to_string();
+    Some(if u.cache_lectura > 0 {
+        i18n::trf(
+            "de la última petición, {lee} de {total} tokens de entrada salieron de caché",
+            &[("lee", &u.cache_lectura.to_string()), ("total", total)],
+        )
+    } else if u.cache_escritura > 0 {
+        // EL TURNO QUE PAGA LA CACHÉ. Escribirla cuesta MÁS que un token normal
+        // —ver `pricing`—, así que este caso no es «no sirvió»: es el peaje de la
+        // primera vez. Sin decirlo, el operador ve un cero de lecturas y no entiende
+        // por qué esa petición salió más cara que las de al lado.
+        i18n::trf(
+            "de la última petición, {esc} tokens se escribieron en caché y ninguno se leyó",
+            &[("esc", &u.cache_escritura.to_string())],
+        )
+    } else {
+        // EL CERO SE DICE, no se calla: es el caso de este equipo entero, y callarlo
+        // dejaría el carril hablando de una mitad estable que no ahorra nada.
+        i18n::trf(
+            "de la última petición, ninguno de los {total} tokens de entrada salió de caché",
+            &[("total", total)],
+        )
+    })
+}
+
 /// Clave del modelo elegido en el almacén de eframe.
 const K_MODEL: &str = "lucy.chat_model";
 /// Clave del interruptor de movimiento.
@@ -6882,6 +6958,7 @@ impl App {
                         // A su pestaña si sigue abierta. Si no, la fila de disco
                         // se escribe igual: lo que se gasto se gasto.
                         if let Some(t) = self.tabs.iter_mut().find(|t| t.uid == c.uid) {
+                            t.uso = Some(u);
                             t.tokens_in += u.entrada_total();
                             t.tokens_out += u.salida;
                             t.coste = suma_coste(
@@ -6992,6 +7069,11 @@ impl App {
                         // es lo mismo que hace la línea de arriba.
                         lucy_core::chat::ChatEvent::Prompt(i) => t.prompt = Some(i),
                         lucy_core::chat::ChatEvent::Usage(u) => {
+                            // LA MEDIDA, ANTES DE REPARTIRLA POR CONTADORES. Los de
+                            // abajo suman y el carril del prompt necesita la última
+                            // tal cual, con sus cuatro cifras separadas: sumada ya
+                            // no se puede saber qué parte salió de caché.
+                            t.uso = Some(u);
                             // La entrada ENTERA en el contador de tokens: lo
                             // cacheado son tokens del prompt igual que los demás.
                             // Lo que cambia es lo que cuestan, y eso lo sabe
@@ -20217,18 +20299,93 @@ mod el_carril_del_prompt {
     }
 
     #[test]
-    fn solo_se_dice_cubierto_por_la_cache_cuando_el_proveedor_la_tiene() {
-        // La marca la aprovecha Anthropic, que recibe el prompt en dos bloques; a
-        // los demas se les manda sin marca. Y el modelo que hay que preguntar es el
-        // del TURNO y no el del selector: el selector no se bloquea mientras un
-        // turno corre, que es el mismo fallo de retarifar que ya se cerro una vez.
+    fn lo_unico_que_se_dice_del_proveedor_sale_del_modelo_del_turno() {
+        // Del proveedor solo se dice cuando la marca de corte NI SE LE MANDA: la
+        // aprovecha Anthropic, que recibe el prompt en dos bloques, y a los demas se
+        // les manda la cadena sin marca. Lo que la cache consiga ya no se deduce del
+        // proveedor —se enseña medido, ver la guardia de abajo—.
+        //
+        // Y el modelo que hay que preguntar es el del TURNO y no el del selector: el
+        // selector no se bloquea mientras un turno corre, que es el mismo fallo de
+        // retarifar que ya se cerro una vez.
         let v = produccion(include_str!("vista_workspace.rs"));
         let i = v.find("pub(crate) fn ws_prompt").expect("ya no hay carril del prompt");
         let carril = &v[i..];
         let carril = &carril[..carril.find("\n    pub(crate) fn ").unwrap_or(carril.len())];
         assert!(carril.contains("provider_of(&self.tabs[self.tab].modelo_turno)"),
-            "la cache se promete sin mirar el proveedor del turno");
+            "la frase del reparto se elige sin mirar el proveedor del turno");
         assert!(!carril.contains("chat_model"), "se mira el selector y no el turno");
+    }
+
+    #[test]
+    fn la_cifra_de_la_cache_es_la_que_cobro_el_proveedor_y_no_el_reparto_del_prompt() {
+        use lucy_core::cloud::Uso;
+        // EL REPARTO NO PUEDE PROMETER UN AHORRO. El carril decia «{est} estables,
+        // que la cache cubre» con solo mirar si el proveedor del turno era Anthropic,
+        // y la marca que pide esa cache solo se le manda a Anthropic: de las 2.044
+        // llamadas que lleva este equipo en dos meses, contadas en su base, NINGUNA
+        // fue a Anthropic. La promesa no se pudo cumplir ni una vez, y el operador no
+        // tenia forma de enterarse.
+        let lee = crate::frase_cache(Some(Uso {
+            entrada: 300,
+            cache_lectura: 9700,
+            cache_escritura: 0,
+            salida: 20,
+        }))
+        .expect("una lectura de cache no se dice");
+        // LAS DOS CIFRAS Y EN CRUDO. `fmt_chars` redondea a miles, y 9.700 de 10.000
+        // sale «10k de 10k»: el redondeo se come justo la diferencia que esta linea
+        // viene a enseñar.
+        assert!(lee.contains("9700"), "no dice cuanto salio de cache: {lee}");
+        assert!(lee.contains("10000"), "no dice de cuanta entrada: {lee}");
+
+        // EL CERO SE DICE, y es el caso de este equipo entero: callarlo dejaria el
+        // carril hablando de una mitad estable que no ahorra nada.
+        let nada = crate::frase_cache(Some(Uso { entrada: 5341, ..Uso::default() }))
+            .expect("un cero de cache no se dice");
+        assert!(nada.contains("5341"), "no dice de cuanto es el cero: {nada}");
+
+        // Y ESCRIBIR LA CACHE NO ES «NO SIRVIO»: cuesta MAS que un token normal, o
+        // sea que es el peaje de la primera vez. Sin decirlo, el operador ve un cero
+        // de lecturas y no entiende por que esa peticion salio mas cara.
+        let esc = crate::frase_cache(Some(Uso {
+            entrada: 100,
+            cache_escritura: 9000,
+            ..Uso::default()
+        }))
+        .expect("escribir la cache no se dice");
+        assert!(esc.contains("9000"), "no dice cuanto se escribio: {esc}");
+
+        // Sin ninguna peticion contestada no hay nada que decir, y «0 de 0 tokens»
+        // se lee como un fallo de la pantalla.
+        assert!(crate::frase_cache(None).is_none(), "habla sin haber medido nada");
+        assert!(crate::frase_cache(Some(Uso::default())).is_none(), "dice «0 de 0»");
+    }
+
+    #[test]
+    fn el_carril_ensena_la_medida_y_la_medida_llega_por_las_dos_puertas() {
+        // La prueba de arriba juzga la FRASE, que es lo que se puede ejecutar. Esto
+        // es lo otro que tiene que ser verdad para que sirva de algo: que el carril
+        // la pinte y que el dato llegue. Con la frase perfecta y una de las dos
+        // mitades suelta, la linea no sale nunca y nada mas lo diria.
+        let v = produccion(include_str!("vista_workspace.rs"));
+        let i = v.find("pub(crate) fn ws_prompt").expect("ya no hay carril del prompt");
+        let carril = &v[i..];
+        let carril = &carril[..carril.find("\n    pub(crate) fn ").unwrap_or(carril.len())];
+        assert!(
+            carril.contains("frase_cache(self.tabs[self.tab].uso)"),
+            "el carril no pinta lo que se midio"
+        );
+        assert!(!carril.contains("la caché cubre"), "el carril vuelve a prometer cache");
+        // LAS DOS PUERTAS POR LAS QUE ENTRA EL GASTO: el turno vivo y el cobro de un
+        // turno detenido, que llega segundos despues del clic y por otro bombeo.
+        // Guardada en una sola, la cifra se queda vieja cada vez que se para un turno.
+        let p = produccion(include_str!("main.rs"));
+        assert_eq!(
+            p.matches("t.uso = Some(u)").count(),
+            2,
+            "la medida no se guarda en las dos puertas por las que llega el gasto"
+        );
     }
 
     #[test]
