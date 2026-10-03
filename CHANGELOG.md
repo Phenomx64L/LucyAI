@@ -37,6 +37,40 @@ por paso y la cadena entera; **un aviso se lleva de un clic**, con el texto ya
 armado para pegarlo en un ticket; y **se puede ver qué se le manda a Lucy**, sección
 por sección y con lo que pesa cada una.
 
+### Fix — la pantalla del prompt medía una mitad y prometía la otra
+
+El carril que enseña qué se le manda a Lucy decía «9.970 estables, **que la caché
+cubre** · 213 que cambian cada turno». La primera mitad es un hecho: son
+caracteres contados de las secciones que viajan. La segunda era una promesa sobre
+lo que iba a hacer el proveedor, y salía de una sola comprobación —que el modelo
+del turno fuera de Anthropic—.
+
+**La marca que parte el prompt en dos bloques solo se le manda a Anthropic**, y
+en esta máquina no se usa Anthropic. Contado en su base, en solo lectura: 2.044
+llamadas en dos meses y **ninguna** a un modelo de Anthropic —1.203 a Gemini
+flash, 447 a Gemini pro, 288 a flash-lite, 65 a 3.6, y 34 locales—. La frase
+prometía un ahorro por una marca que no se mandó ni una vez.
+
+Ahora la cifra la pone el proveedor. Debajo del reparto se lee **«de la última
+petición, ninguno de los 5.341 tokens de entrada salió de caché»** — o cuántos
+salieron, cuando salen. El desglose existía desde que se arregló el coste; lo que
+faltaba era ponerlo al lado de lo que el prompt promete, que es lo que convierte
+la marca de corte en algo comprobable.
+
+Se dicen los tres casos y no uno. El cero **se dice** en vez de callarse, porque
+es el normal en esta máquina. Y escribir la caché tampoco es «no sirvió»: cuesta
+más que un token normal, o sea que es el peaje de la primera vez, y sin decirlo esa
+petición sale más cara sin explicación.
+
+De paso, una lección sobre esa misma tabla, que es la que guarda el gasto: la
+primera medida de esto dijo «cero lecturas de caché en 2.042 llamadas» y era un
+**artefacto**. Las columnas de caché se separaron el 26 de septiembre, así que un
+cero anterior significa «no se guardaba», no «no pasó»; y el filtro «los últimos
+30 días» devolvía la tabla entera, porque la fecha está guardada como texto y
+compararla con un número no da error, da verdad siempre. Queda contado en el
+código, que es donde hará falta la próxima vez que alguien consulte esa tabla —y
+es el argumento del cambio: una promesa no se puede desmentir y una cifra sí.
+
 ### Feat — de dónde salió cada cosa que Lucy recuerda
 
 Una memoria llegaba al prompt como una línea de texto pelada. Una que Lucy apuntó
