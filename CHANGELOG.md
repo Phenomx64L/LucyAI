@@ -37,6 +37,34 @@ por paso y la cadena entera; **un aviso se lleva de un clic**, con el texto ya
 armado para pegarlo en un ticket; y **se puede ver qué se le manda a Lucy**, sección
 por sección y con lo que pesa cada una.
 
+### Feat — de dónde salió cada cosa que Lucy recuerda
+
+Una memoria llegaba al prompt como una línea de texto pelada. Una que Lucy apuntó
+al cerrar un turno —con sus comandos detrás— y una que le **destiló su modelo
+local** resumiendo sesiones anteriores valían exactamente lo mismo al leerlas; y en
+la pantalla de Memoria tampoco había forma de distinguirlas.
+
+**La pregunta ya estaba contestada en la fila.** En toda la tabla de este equipo no
+hay más que tres juegos de etiquetas —65 memorias con `auto`, 15 con
+`crystal,leccion` y 14 con `crystal,sesion`— y son marcas de **procedencia**, no de
+tema. Así que lo que faltaba era leerlas, no una columna nueva.
+
+Ahora las que Lucy se inventó entran marcadas como **[destilada]**, con una línea
+que le explica qué vale esa marca: son una generalización suya, no algo medido en
+esta máquina. Y en la pantalla de Memoria cada hecho dice de dónde viene. Las de
+turno **no** se marcan a propósito: son casi todas, y una marca que sale siempre
+deja de leerse y encima se paga en cada petición.
+
+De paso, el recuerdo **por palabras** —el que corre cuando Ollama no está, o sea el
+único que hay en un equipo sin modelo local— devolvía texto suelto, sin saber de
+qué memoria venía. Eso le costaba dos cosas: lo que entraba por ahí no renovaba su
+plazo (podía caducar aunque viajara en el prompt todos los días) y sus líneas no
+podían decir de dónde salían. Las dos arregladas.
+
+Y el rótulo que dice si un hecho del núcleo está **fresco, envejeciendo o rancio**
+salía en inglés. La prueba que debía haberlo cazado comprobaba que esas palabras
+estuvieran traducidas, no que el sitio que las pinta las tradujera.
+
 ### Fix — un hecho que contradecía a otro lo hacía permanente
 
 Cuando Lucy deduce algo que ya sabía, el duplicado se descarta y el hecho viejo se
