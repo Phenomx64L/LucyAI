@@ -296,6 +296,18 @@ pub fn ensure_schema() -> Result<(), String> {
             // declara aquí también para que una instalación que arranque por el
             // shell nativo tenga la misma tabla que una que arranque por la app.
             "ALTER TABLE agent_memories ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0",
+            // LA CONFIANZA, QUE FALTABA AQUÍ. `schema.rs` la declara —`REAL NOT
+            // NULL DEFAULT 0.5`— y esta lista no, así que qué columnas tiene la
+            // tabla dependía de qué puerta creó la base primero. Y no es una
+            // columna cualquiera: `confirma_en` la escribe en el MISMO `UPDATE`
+            // que el plazo y el contador de accesos, así que sin ella ese UPDATE
+            // falla entero y la función devuelve `None` — ni confirma, ni renueva
+            // el plazo, ni avisa de nada. Toda la confirmación apagada en
+            // silencio por una columna que no existe.
+            //
+            // El mismo valor por defecto que `schema.rs`: con otro, dos
+            // instalaciones partirían de confianzas distintas.
+            "ALTER TABLE agent_memories ADD COLUMN confidence REAL NOT NULL DEFAULT 0.5",
         ] {
             let _ = c.execute(col, []);
         }
@@ -610,16 +622,31 @@ fn texto_dup_tx(
         // Se usa la conexión que ya se tiene y no `confirma`, que abre la suya:
         // pedir una segunda al pool teniéndolo prestado es cómo se llega a un
         // interbloqueo el día que el pool se quede en una sola.
-        let mov = confirma_en(c, id);
+        // Y SOLO CONFIRMA SI NO LA CONTRADICE. Ver `confirma_o_calla`: con un
+        // solo umbral, «es un duplicado» y «confirma al viejo» eran la misma
+        // decisión, así que un hecho con otro valor —otro servidor, otra unidad,
+        // otro porcentaje— subía la confianza del que contradice.
+        let dice_lo_mismo = confirma_o_calla(
+            &format!("{title} {content}"),
+            &format!("{t} {cont}"),
+        );
+        let mov = if dice_lo_mismo { confirma_en(c, id) } else { None };
         return Ok(Some(Guardado {
             id,
             titulo: String::new(),
             etiquetas: Vec::new(),
             accion: Accion::Duplicada {
-                motivo: format!(
-                    "coincide por texto con la memoria {id} (parecido {cont_j:.2}){}",
-                    frase_confianza(mov)
-                ),
+                motivo: if dice_lo_mismo {
+                    format!(
+                        "coincide por texto con la memoria {id} (parecido {cont_j:.2}){}",
+                        frase_confianza(mov)
+                    )
+                } else {
+                    format!(
+                        "coincide por texto con la memoria {id} (parecido {cont_j:.2}), \
+                         pero dice otra cosa: no la confirma"
+                    )
+                },
             },
         }));
     }
@@ -776,6 +803,52 @@ pub const PASO_CONFIRMACION: f64 = 0.25;
 ///
 /// El `CASE` protege lo que ya esté por encima del techo — una memoria que el
 /// operador haya marcado a mano no se BAJA por confirmarse.
+/// Los pedazos de un texto que son un VALOR y no una palabra.
+///
+/// Lo que lleva cifra —«22», «fs01», «192.168.1.30», «v2», «2026»— y las letras
+/// sueltas que no son palabras en español: la unidad de disco de «Disco C lleno».
+/// Las vocales y la «y» se quedan fuera porque ahí sí son palabras.
+fn valores(texto: &str) -> std::collections::BTreeSet<String> {
+    texto
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .filter(|w| {
+            w.chars().any(|c| c.is_ascii_digit())
+                || (w.chars().count() == 1 && !"aeiouy".contains(*w))
+        })
+        .map(|s| s.to_string())
+        .collect()
+}
+
+/// Si un duplicado puede CONFIRMAR al que ya estaba, o solo callarse.
+///
+/// ── DOS PREGUNTAS CON DOS COSTES, Y UN SOLO UMBRAL DECIDÍA LAS DOS ──────────
+///
+/// «¿Esto es un duplicado?» y «¿esto confirma al viejo?» no valen lo mismo si se
+/// fallan. Descartar de más cuesta una redacción perdida. Confirmar de más sube la
+/// confianza del hecho viejo y, a la cuarta, le quita la caducidad y lo mete en el
+/// prompt con el listón rebajado — o sea que un hecho que CONTRADICE a otro lo
+/// hacía permanente. Eso es exactamente al revés.
+///
+/// Lo que se mira son los VALORES: «el servidor de ficheros es SRV-FS01» y «… es
+/// SRV-DATA» comparten casi todas las palabras —y en vectores son casi el mismo
+/// punto— pero uno dice `fs01` y el otro no. Igual «Disco C lleno» contra «Disco D
+/// lleno», que es el caso que este módulo ya conoce por otro sitio: con el filtro
+/// de tres letras, la letra que los distingue se cae y los dos textos quedan
+/// idénticos.
+///
+/// ── LO QUE ESTO NO CAZA, Y HAY QUE DECIRLO ──────────────────────────────────
+///
+/// Dos nombres sin cifras: «el dominio es contoso.local» contra «… es
+/// fabrikam.local». Distinguir eso de una reformulación —«el servicio no arranca»
+/// contra «el servicio no llega a arrancar»— pide saber qué palabra es un dato, y
+/// con una bolsa de palabras no se puede. Se queda para quien sepa resolver el
+/// choque; esto solo quita la confirmación falsa, que es la que hace daño sola.
+pub fn confirma_o_calla(nuevo: &str, viejo: &str) -> bool {
+    valores(nuevo) == valores(viejo)
+}
+
 pub fn confirma(id: i64) -> Option<(f64, f64)> {
     crate::with_db(|c| Ok(confirma_en(c, id))).ok().flatten()
 }
@@ -893,6 +966,22 @@ fn ids_confirmadas() -> std::collections::HashSet<i64> {
 /// resultado que venga de ahí hay que contrastarlo contra la tabla de memorias
 /// antes de creérselo. La app Tauri retira filas escribiendo solo la columna, y
 /// sus vectores se quedan.
+/// El texto de una memoria —título y cuerpo— para compararlo con otro.
+///
+/// `None` si la fila ya no está: quien pregunta decide, y en el camino vectorial
+/// eso significa confiar en el parecido como hasta ahora.
+fn texto_de(id: i64) -> Option<String> {
+    crate::with_db(|c| {
+        c.query_row(
+            "SELECT title || ' ' || content FROM agent_memories WHERE id = ?1",
+            rusqlite::params![id],
+            |r| r.get::<_, String>(0),
+        )
+        .map_err(|e| e.to_string())
+    })
+    .ok()
+}
+
 pub fn viva(id: i64) -> bool {
     crate::with_db(|c| {
         c.query_row(
@@ -935,17 +1024,32 @@ fn cosine_dup(texto: &str) -> Option<Guardado> {
         // O sea que la confirmación MÁS valiosa era justo la que se perdía
         // entera: que Lucy llegue a lo mismo con otra redacción prueba que
         // entendió el hecho, no que repitió una frase.
-        let mov = confirma(id);
+        // Y AQUÍ LA CONFIRMACIÓN FALSA ES LA MÁS PROBABLE DE LAS DOS. Este
+        // camino reconoce el mismo hecho dicho con otras palabras, que es su
+        // valor; el precio es que dos hechos con el MISMO sujeto y otro valor
+        // —«el servidor de ficheros es SRV-FS01» contra «… es SRV-DATA»— son casi
+        // el mismo punto en el espacio de vectores. Se mira el texto del viejo
+        // antes de creerle: ver `confirma_o_calla`.
+        let dice_lo_mismo = texto_de(id).is_none_or(|v| confirma_o_calla(texto, &v));
+        let mov = if dice_lo_mismo { confirma(id) } else { None };
         return Some(Guardado {
             id,
             titulo: String::new(),
             etiquetas: Vec::new(),
             accion: Accion::Duplicada {
-                motivo: format!(
-                    "dice lo mismo que la memoria {id} (parecido {:.2}){}",
-                    m.score,
-                    frase_confianza(mov)
-                ),
+                motivo: if dice_lo_mismo {
+                    format!(
+                        "dice lo mismo que la memoria {id} (parecido {:.2}){}",
+                        m.score,
+                        frase_confianza(mov)
+                    )
+                } else {
+                    format!(
+                        "se parece a la memoria {id} (parecido {:.2}), pero dice otra cosa: \
+                         no la confirma",
+                        m.score
+                    )
+                },
             },
         });
     }
@@ -1881,5 +1985,124 @@ mod respaldo_por_palabras {
     #[test]
     fn sin_nada_de_nada_tambien_corre() {
         assert!(toca_respaldo(&Recuerdo::default()));
+    }
+}
+
+#[cfg(test)]
+mod un_hecho_que_contradice_no_confirma {
+    use super::*;
+
+    #[test]
+    fn dos_hechos_con_el_mismo_sujeto_y_otro_valor_no_se_confirman() {
+        // EL CASO QUE HACE DAÑO SOLO. Los dos textos comparten casi todas las
+        // palabras —y en el espacio de vectores son casi el mismo punto— pero
+        // dicen cosas distintas. Hasta ahora el segundo CONFIRMABA al primero, y a
+        // la cuarta vez el primero perdia su caducidad y entraba en el prompt con
+        // el liston rebajado: una contradiccion hacia permanente lo contradicho.
+        assert!(!confirma_o_calla(
+            "El servidor de ficheros es SRV-FS01",
+            "El servidor de ficheros es SRV-DATA2"
+        ));
+        // La unidad de disco, que es el caso que este modulo ya conocia por otro
+        // sitio: con el filtro de tres letras la letra que los distingue se cae y
+        // los dos textos quedan identicos.
+        assert!(!confirma_o_calla("Disco C lleno al 94 %", "Disco D lleno al 94 %"));
+        // Y la cifra.
+        assert!(!confirma_o_calla("CPU al 22 %", "CPU al 71 %"));
+        assert!(!confirma_o_calla(
+            "El controlador responde en 192.168.1.30",
+            "El controlador responde en 192.168.1.31"
+        ));
+    }
+
+    #[test]
+    fn la_misma_cosa_dicha_con_otras_palabras_si_confirma() {
+        // Es la confirmacion que el modulo llama «la mas valiosa»: que Lucy llegue
+        // a lo mismo con otra redaccion prueba que entendio el hecho, no que
+        // repitio una frase. Quitarla de mas seria cambiar un fallo por otro.
+        assert!(confirma_o_calla(
+            "El servicio de impresion no arranca",
+            "El servicio de impresion no llega a arrancar"
+        ));
+        assert!(confirma_o_calla(
+            "Disco C lleno al 94 %",
+            "La unidad C esta al 94 % de ocupacion"
+        ));
+        assert!(confirma_o_calla("", ""));
+    }
+
+    #[test]
+    fn lo_que_cuenta_como_valor_son_las_cifras_y_las_letras_sueltas() {
+        // Las vocales y la «y» NO: ahi son palabras del idioma, y contarlas haria
+        // que «el disco y la memoria» discrepara de «el disco, la memoria».
+        assert_eq!(valores("el disco y la memoria"), valores("el disco, la memoria"));
+        // Una letra suelta que no es palabra si cuenta: es la unidad.
+        assert!(valores("unidad C").contains("c"));
+        // Y cualquier cosa con cifra: version, puerto, fecha, nombre de equipo.
+        for t in ["v2", "8080", "2026", "srv01", "192.168.1.30"] {
+            assert!(!valores(t).is_empty(), "«{t}» tendria que contar como valor");
+        }
+        // El orden no importa y la caja tampoco.
+        assert_eq!(valores("Disco C al 94"), valores("al 94 disco c"));
+    }
+
+    /// El codigo de PRODUCCION de este fichero: sin su modulo de pruebas.
+    ///
+    /// `include_str!` se trae tambien estas pruebas, asi que cualquier cadena que
+    /// se busque aparece al menos una vez —en la linea que la busca— y la guardia
+    /// pasaria sola. Es el tropiezo que esta casa ya pago cinco veces.
+    fn produccion() -> &'static str {
+        let f = include_str!("memories.rs");
+        &f[..f.find("\n#[cfg(test)]").unwrap_or(f.len())]
+    }
+
+    #[test]
+    fn el_camino_vectorial_tambien_mira_si_el_hecho_contradice() {
+        // POR QUE ESTO ES UNA GUARDIA Y NO UNA PRUEBA EJECUTADA. Para que corra el
+        // camino vectorial hacen falta dos textos que pasen del umbral del coseno,
+        // y eso depende del embebedor que tenga levantado quien ejecute la suite:
+        // una pareja escrita a mano aqui la caza antes el camino de texto —corre
+        // despues, pero con cualquier reformulacion el parecido de palabras ya es
+        // suficiente— y si se escribe lo bastante distinta para que el de texto la
+        // suelte, tampoco hay garantia de que el coseno la coja. Lo dijo una
+        // mutacion que sobrevivio.
+        //
+        // Y es el camino que MAS lo necesita: dos hechos con el mismo sujeto y otro
+        // valor son casi el mismo punto en el espacio de vectores.
+        let p = produccion();
+        let i = p.find("fn cosine_dup(").expect("ya no hay cosine_dup");
+        let cuerpo = &p[i..];
+        let cuerpo = &cuerpo[..cuerpo.find("\nfn ").unwrap_or(cuerpo.len())];
+        assert!(
+            cuerpo.contains("confirma_o_calla(texto"),
+            "el camino vectorial ya no mira si el hecho contradice:\n{cuerpo}"
+        );
+        // Y LA CONFIRMACION CUELGA DE ESA DECISION, fijado con la forma
+        // literal. La primera version comprobaba que la comprobacion EXISTIERA
+        // y que fuera antes de confirmar, y con eso una mutacion que dejara
+        // `let mov = confirma(id);` debajo pasaba igual: el calculo seguia ahi
+        // sin que nadie usara su resultado. Que un dato se calcule no dice que
+        // alguien lo mire.
+        assert!(
+            cuerpo.contains("if dice_lo_mismo { confirma(id) }"),
+            "la confirmacion no cuelga de si el hecho contradice:\n{cuerpo}"
+        );
+    }
+
+    #[test]
+    fn lo_que_esto_no_caza_queda_dicho() {
+        // DOS NOMBRES SIN CIFRAS. Distinguir esto de una reformulacion pide saber
+        // que palabra es un dato, y con una bolsa de palabras no se puede. Esta
+        // prueba NO defiende un comportamiento: fija lo que el arreglo deja fuera,
+        // para que quien lea el modulo no crea que las contradicciones estan
+        // cubiertas.
+        assert!(
+            confirma_o_calla(
+                "El dominio es contoso.local",
+                "El dominio es fabrikam.local"
+            ),
+            "si esto empieza a devolver false, alguien resolvio el caso y hay que \
+             contarlo en el comentario de `confirma_o_calla`"
+        );
     }
 }
