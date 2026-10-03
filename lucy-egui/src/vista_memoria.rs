@@ -15,6 +15,24 @@
 
 use super::*;
 
+/// Cómo se dice de dónde salió una memoria.
+///
+/// El caso lo deduce el núcleo —`memories::procedencia`, la misma función que pone
+/// la marca en el prompt— y la palabra se elige aquí, porque el núcleo no sabe de
+/// idiomas y no debe.
+///
+/// LA DE TURNO NO SE DICE. Es el caso por defecto y son casi todas: un rótulo que
+/// sale siempre deja de leerse en tres días y encima empuja a las etiquetas fuera
+/// de la fila. Lo que hay que poder ver de un vistazo es lo que NO es lo normal.
+fn procedencia_dicha(tags: &str, session_id: &str) -> &'static str {
+    match lucy_core::memories::procedencia(tags, session_id) {
+        lucy_core::memories::Procedencia::Destilada => i18n::tr("la destiló Lucy"),
+        lucy_core::memories::Procedencia::DeUnDocumento => i18n::tr("de un documento"),
+        lucy_core::memories::Procedencia::SinSaber => i18n::tr("sin procedencia"),
+        lucy_core::memories::Procedencia::DeUnTurno => "",
+    }
+}
+
 impl App {
     /// Carga la lista de la pestaña si aún no se ha mirado. Al entrar y al
     /// recargar — nunca por frame.
@@ -444,6 +462,23 @@ impl App {
                                 // así que la pregunta obvia al ver una etiqueta
                                 // —«enséñame las demás de esto»— había que
                                 // teclearla en el filtro.
+                                // DE DÓNDE SALIÓ, con la MISMA deducción que usa
+                                // el prompt: `memories::procedencia` sobre las
+                                // etiquetas y el `session_id` que esta fila ya
+                                // trae. Dos deducciones parecidas acaban
+                                // discrepando, y entonces la pantalla y el modelo
+                                // dirían cosas distintas de la misma memoria.
+                                //
+                                // La palabra se traduce AQUÍ: el núcleo no sabe de
+                                // idiomas y devuelve el caso, no el rótulo.
+                                ui.label(
+                                    egui::RichText::new(procedencia_dicha(
+                                        &m.tags,
+                                        &m.session_id,
+                                    ))
+                                    .size(theme::FS_MICRO)
+                                    .color(theme::faint()),
+                                );
                                 for t in mem_tags(&m.tags) {
                                     if tag_chip(ui, &t) {
                                         nuevo_filtro = Some(t.clone());
@@ -662,9 +697,16 @@ impl App {
                                     // Lo que el decaimiento dice de este hecho, en
                                     // una palabra. Es la diferencia entre «Lucy
                                     // no lo sabe» y «Lucy ya no se lo cree».
+                                    // TRADUCIDO EN EL PUNTO DE USO, como el resto
+                                    // de lo que viene del núcleo: `decay_label`
+                                    // devuelve «fresh», «aging» o «stale», y se
+                                    // pintaba crudo — tres palabras en inglés en
+                                    // una pantalla en español, portugués o alemán.
                                     ui.label(
-                                        egui::RichText::new(lucy_core::memory::decay_label(
-                                            f.decay_score.unwrap_or(1.0),
+                                        egui::RichText::new(i18n::tr(
+                                            lucy_core::memory::decay_label(
+                                                f.decay_score.unwrap_or(1.0),
+                                            ),
                                         ))
                                         .small()
                                         .weak(),

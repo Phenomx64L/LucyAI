@@ -20287,3 +20287,40 @@ mod hojear_no_es_usar {
         );
     }
 }
+
+/// De donde salio una memoria: que la pantalla lo deduzca como el prompt.
+#[cfg(test)]
+mod de_donde_salio_una_memoria {
+    #[test]
+    fn la_pantalla_deduce_la_procedencia_con_la_funcion_del_nucleo() {
+        // DOS DEDUCCIONES PARECIDAS ACABAN DISCREPANDO, y entonces la pantalla y
+        // el modelo dirian cosas distintas de la misma memoria. El caso lo decide
+        // el nucleo; lo unico que elige el shell es la palabra, porque el nucleo no
+        // sabe de idiomas.
+        let v = crate::fuente_sin_pruebas::produccion(include_str!("vista_memoria.rs"));
+        assert!(
+            v.contains("lucy_core::memories::procedencia(tags, session_id)"),
+            "la pantalla volvio a deducir la procedencia por su cuenta"
+        );
+        // Y las cuatro ramas se dicen: una que falte sale en blanco, que es peor
+        // que salir sin traducir porque no se ve.
+        for caso in ["Destilada", "DeUnDocumento", "SinSaber", "DeUnTurno"] {
+            assert!(v.contains(caso), "la pantalla no dice que hacer con {caso}");
+        }
+    }
+
+    #[test]
+    fn el_rotulo_del_decaimiento_se_traduce_donde_se_pinta() {
+        // LA GUARDIA DE i18n NO LO CAZABA, y por eso estuvo meses en ingles: esa
+        // comprueba que las palabras del nucleo ESTEN en la tabla, no que el sitio
+        // que las pinta las traduzca. Y el rascador de cobertura tampoco lo ve,
+        // porque `decay_label(...)` no es un literal.
+        let v = crate::fuente_sin_pruebas::produccion(include_str!("vista_memoria.rs"));
+        let i = v.find("decay_label").expect("ya no se pinta el decaimiento");
+        let antes = &v[i.saturating_sub(120)..i];
+        assert!(
+            antes.contains("i18n::tr("),
+            "el rotulo del decaimiento vuelve a pintarse crudo:\n{antes}"
+        );
+    }
+}

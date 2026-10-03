@@ -3468,6 +3468,13 @@ pub const FRASES: &[Frase] = &[
         "ab welchem Wert gewarnt und ab welchem alarmiert wird",
     ),
     f!("act. {hora}", "upd. {hora}", "atu. {hora}", "maj {hora}", "akt. {hora}"),
+    f!(
+        "aging",
+        "aging",
+        "a envelhecer",
+        "vieillit",
+        "altert",
+    ),
     f!("ahora", "now", "agora", "à l'instant", "jetzt"),
     f!("alta", "high", "alta", "élevée", "hoch"),
     // Una sola, y con el punto medio escrito tal cual. Llegó a haber dos —esta y
@@ -3608,6 +3615,13 @@ pub const FRASES: &[Frase] = &[
         "dos manuais ingeridos",
         "des manuels ingérés",
         "aus den eingelesenen Handbüchern",
+    ),
+    f!(
+        "de un documento",
+        "from a document",
+        "de um documento",
+        "issu d’un document",
+        "aus einem Dokument",
     ),
     f!(
         "desconectado",
@@ -3751,6 +3765,13 @@ pub const FRASES: &[Frase] = &[
         "nach Text filtern — Enter für semantische Suche",
     ),
     f!(
+        "fresh",
+        "fresh",
+        "fresca",
+        "fraîche",
+        "frisch",
+    ),
+    f!(
         "funde memorias que dicen lo mismo; nada se borra",
         "merges memories that say the same thing; nothing is deleted",
         "funde memórias que dizem o mesmo; nada se apaga",
@@ -3810,6 +3831,13 @@ pub const FRASES: &[Frase] = &[
         "o cache economizou {x}",
         "le cache a économisé {x}",
         "der Cache sparte {x}",
+    ),
+    f!(
+        "la destiló Lucy",
+        "Lucy distilled it",
+        "destilou-a a Lucy",
+        "distillée par Lucy",
+        "von Lucy destilliert",
     ),
     f!(
         "las cifras se comprueban una a una contra la medición; hoy con un modelo pequeño la plantilla suele salir mejor",
@@ -3969,6 +3997,13 @@ pub const FRASES: &[Frase] = &[
         "sans modèle de texte, aucune session n'est distillée",
         "ohne Textmodell wird keine Sitzung destilliert",
     ),
+    f!(
+        "sin procedencia",
+        "origin unknown",
+        "sem proveniência",
+        "origine inconnue",
+        "Herkunft unbekannt",
+    ),
     f!("sin saber", "unknown", "por saber", "inconnue", "ungeprüft"),
     f!(
         "sin él, Lucy recuerda solo por palabras y encuentra bastante menos",
@@ -3990,6 +4025,13 @@ pub const FRASES: &[Frase] = &[
         "só se encontram por palavras — aconteceu se o Ollama estava em baixo ao ingerir",
         "on ne les trouve que par mots — arrive si Ollama était en panne à l'ingestion",
         "nur über Wörter auffindbar — passiert, wenn Ollama beim Einlesen aus war",
+    ),
+    f!(
+        "stale",
+        "stale",
+        "rançosa",
+        "périmée",
+        "veraltet",
     ),
     f!(
         "sube {pts} pts/día",
@@ -5534,6 +5576,17 @@ mod tests {
             // propósito: `tr` devuelve el español, que es lo que se quiere.
             if e.label() != "OK" && busca(e.label()).is_none() {
                 faltan.push(e.label());
+            }
+        }
+        // Y las tres palabras del DECAIMIENTO de una memoria del núcleo, que es
+        // justo la familia que esta guardia no miraba: se descubrieron en inglés
+        // en una pantalla en español, que es exactamente lo que este test existe
+        // para que no vuelva a pasar. Enumeradas por su umbral y no a mano, para
+        // que una cuarta variante llegue aquí sola.
+        for s in [1.0_f32, 0.5, 0.0] {
+            let l = lucy_core::memory::decay_label(s);
+            if busca(l).is_none() {
+                faltan.push(l);
             }
         }
         // Los campos que `Host::missing()` nombra —«nombre», «dirección»,
