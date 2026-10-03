@@ -37,6 +37,35 @@ por paso y la cadena entera; **un aviso se lleva de un clic**, con el texto ya
 armado para pegarlo en un ticket; y **se puede ver qué se le manda a Lucy**, sección
 por sección y con lo que pesa cada una.
 
+### Fix — un hecho que contradecía a otro lo hacía permanente
+
+Cuando Lucy deduce algo que ya sabía, el duplicado se descarta y el hecho viejo se
+**confirma**: a la cuarta confirmación deja de caducar y entra en el prompt con el
+listón rebajado. El problema es que «esto es un duplicado» y «esto confirma al
+viejo» los decidía **el mismo umbral**, y no cuestan lo mismo si se fallan.
+
+Así que «el servidor de ficheros es SRV-DATA2», deducido cuatro veces contra un «es
+SRV-FS01» que ya estaba guardado, hacía **permanente el SRV-FS01**. La contradicción
+reforzaba lo contradicho — y por los dos caminos: el que compara palabras y el que
+compara significados, que es el más expuesto, porque dos hechos con el mismo sujeto
+y distinto valor son casi idénticos para una búsqueda por significado.
+
+Ahora un duplicado solo confirma si **dice el mismo valor**: las cifras, las
+direcciones, las versiones y la letra de la unidad —«Disco C lleno» contra «Disco D
+lleno», que hasta para el comparador de textos eran idénticos—. Lo que **no**
+distingue, y queda dicho en el código: dos nombres sin cifras, «contoso.local»
+contra «fabrikam.local». Saber cuál de esas palabras es un dato pide algo más que
+comparar palabras, y resolver el choque pide a una persona decidiendo — las dos
+cosas son otro trabajo. Esto solo quita la confirmación falsa, que es la que hace
+daño por sí sola.
+
+Y de paso, **una columna que faltaba en una de las dos puertas**: la confianza de
+una memoria se declaraba al crear la base por un camino y no por el otro. Como se
+escribe en la misma operación que el plazo y el contador de accesos, en una
+instalación creada por la puerta equivocada esa operación fallaba entera — ni
+confirmaba, ni renovaba el plazo, ni avisaba. Toda la confirmación apagada en
+silencio.
+
 ### Fix — el olvido medía si el operador había buscado cerca
 
 Tres fallos del mismo sitio, los tres silenciosos, y los tres salieron de mapear
