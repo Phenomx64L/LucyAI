@@ -125,7 +125,7 @@ cargo test --manifest-path lucy-core/Cargo.toml
 cargo test --manifest-path lucy-native-proto/lucy-egui/Cargo.toml
 ```
 
-856 tests in the core and 303 in the shell, plus 11 marked `#[ignore]` that
+869 tests in the core and 307 in the shell, plus 11 marked `#[ignore]` that
 print a measurement instead of asserting one.
 
 Note that there is no `Cargo.toml` at the root of this repository — `main` is an

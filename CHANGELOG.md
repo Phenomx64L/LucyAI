@@ -37,6 +37,42 @@ por paso y la cadena entera; **un aviso se lleva de un clic**, con el texto ya
 armado para pegarlo en un ticket; y **se puede ver qué se le manda a Lucy**, sección
 por sección y con lo que pesa cada una.
 
+### Feat — Lucy llama a sus herramientas en vez de escribirlas
+
+Hasta ahora Lucy actuaba **escribiendo etiquetas en medio de su propia respuesta**
+—`<TOOL>readfile:C:\ruta\log.txt</TOOL>`— y un rascador las buscaba en el texto.
+Funcionaba, y es frágil de una forma que ya mordió dos veces: explicar `<LEARN>`
+entre comillas invertidas **ejecutaba** la etiqueta que estaba explicando, y había
+dos formas de escribir un fichero de las que el shell entendía una. Es el mismo
+problema las dos veces — sus manos y su voz eran el mismo canal.
+
+Ahora las cinco herramientas de **lectura** (`readfile`, `listdir`, `readlines`,
+`pdf_search`, `recall`) se le declaran con su esquema y Lucy las **llama**. La
+llamada viaja en su propio campo, así que no se dispara por hablar de ella; el
+resultado le vuelve atado a la llamada **dentro de la misma petición**, sin gastar un
+turno; y puede pedir tres lecturas de una vez. Escribir ficheros y lanzar
+sub-agentes siguen siendo etiquetas, a propósito: pasan por tu puerta.
+
+**Se empieza por Gemini y no por Claude**, que es lo que decía el plan. De las 2.044
+llamadas que lleva este equipo en dos meses, 1.947 son de Gemini y **ninguna** de
+Anthropic: estrenar el protocolo en Claude era estrenarlo donde esta máquina no lo
+corre nunca.
+
+Encendido de serie, con dos salidas. Si el proveedor rechaza la declaración, el
+turno **se repite sin ella** y sale por el canal viejo en vez de morir; y en
+Configuración hay un interruptor —«Pedir lecturas por el canal del proveedor»— que
+lo apaga sin reinstalar nada. Tope de tres lecturas seguidas dentro de un turno: cada
+una reenvía el prompt entero y eso se paga.
+
+Lo que no se puede comprobar desde aquí es **la primera llamada de verdad**. Las
+formas están verificadas contra la documentación de Google campo por campo —y ahí
+apareció lo que habría roto todo en silencio: Gemini 3 exige que se le devuelva la
+«firma de pensamiento» de la llamada, y sin ella contesta un error que se parece
+tanto a otro que mi propia red de seguridad lo habría tapado volviendo a las
+etiquetas, para siempre y sin que nadie lo notara—. Pero un `functionCall` real
+todavía no ha entrado por ese código: conviene mirar el carril de Ejecución la
+primera vez que Lucy lea un fichero.
+
 ### Fix — la pantalla del prompt medía una mitad y prometía la otra
 
 El carril que enseña qué se le manda a Lucy decía «9.970 estables, **que la caché
