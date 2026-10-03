@@ -37,6 +37,15 @@ fn limpia() {
     .expect("limpiar");
 }
 
+/// Si algun RENGLON lleva esa marca.
+///
+/// Y no `bloque.contains("[destilada]")`: la linea que EXPLICA la marca lleva la
+/// palabra dentro, asi que esa comprobacion se cumplia sola aunque ningun renglon
+/// estuviera marcado. Lo dijo una mutacion que sobrevivio.
+fn algun_renglon_marcado(bloque: &str, marca: &str) -> bool {
+    bloque.lines().any(|l| l.starts_with(&format!("- [{marca}]")))
+}
+
 fn cuantas() -> i64 {
     lucy_core::with_db(|c| {
         c.query_row("SELECT COUNT(*) FROM agent_memories", [], |r| r.get(0))
@@ -416,6 +425,58 @@ fn el_camino_de_escritura_entero() {
     assert!(!r.bloque.contains("domingos"));
     let _ = otra;
 
+    // ── LO QUE SE DESTILO SE DICE EN EL RENGLON ────────────────────────────
+    //
+    // Una leccion destilada por el modelo local es una generalizacion de Lucy, no
+    // algo que midiera en una maquina, y hasta ahora entraba en el prompt
+    // indistinguible de un hecho sacado de un comando.
+    limpia();
+    let _destilada = save(&New::nueva(
+        "Reinicios de IIS",
+        "Reiniciar IIS en horario laboral corta las sesiones abiertas de los usuarios",
+    )
+    .con_tags(&["crystal", "leccion"]))
+    .expect("guardar");
+    let r = lucy_core::memories::recall("reiniciar IIS en horario laboral", 5);
+    // SIN EL `if`, y esa es la diferencia entre una prueba y un adorno: la primera
+    // version solo afirmaba la marca SI la memoria aparecia, asi que una
+    // recuperacion que no encontrara nada la daba por buena. Los dos caminos la
+    // encuentran —el semantico por significado y el respaldo por palabras— y los
+    // dos marcan, que es justo lo que se arreglo para poder exigir esto.
+    assert!(
+        r.bloque.contains("sesiones abiertas"),
+        "no se recupero la leccion, asi que esta prueba no vigila nada: {}",
+        r.bloque
+    );
+    {
+        assert!(
+            algun_renglon_marcado(&r.bloque, "destilada"),
+            "una leccion destilada entro sin marca: {}",
+            r.bloque
+        );
+        // Y la linea que dice que vale la marca: una marca que el modelo no sabe
+        // leer es ruido que se paga en cada peticion.
+        assert!(
+            r.bloque.contains("no los midió nadie"),
+            "la marca entra sin decir que significa: {}",
+            r.bloque
+        );
+    }
+    // Y una memoria normal NO la lleva: marcar casi todas seria no marcar ninguna.
+    limpia();
+    let _normal = save(&New::nueva(
+        "Impresora de contabilidad",
+        "La impresora de contabilidad usa el controlador universal de PCL6",
+    )
+    .con_tags(&["auto"]))
+    .expect("guardar");
+    let r = lucy_core::memories::recall("controlador de la impresora de contabilidad", 5);
+    assert!(
+        !algun_renglon_marcado(&r.bloque, "destilada"),
+        "una memoria de turno salio marcada: {}",
+        r.bloque
+    );
+
     // ── Y LO CADUCADO NO VUELVE POR EL RESPALDO POR PALABRAS ───────────────
     //
     // El camino semantico mira el plazo por cada acierto —`viva`— y el respaldo por
@@ -466,4 +527,57 @@ fn el_camino_de_escritura_entero() {
         "una memoria caducada volvio al prompt por el respaldo por palabras: {}",
         r.bloque
     );
+
+    // ── Y EL RESPALDO TAMBIEN MARCA Y TAMBIEN CUENTA COMO USO ──────────────
+    //
+    // Devolvia TEXTOS sin id, y eso le costaba las dos cosas: sus aciertos no
+    // renovaban el plazo —una memoria que entrara en el prompt por aqui todos los
+    // dias caducaba igual que una que no mirara nadie— y sus renglones no podian
+    // decir de donde salian. Las dos se prueban aqui porque es la unica seccion
+    // donde este camino corre de verdad: con el embebedor levantado contesta
+    // siempre el semantico.
+    let leccion = save(&New::nueva(
+        "Reinicios de IIS",
+        "Reiniciar IIS en horario laboral corta las sesiones abiertas de los usuarios",
+    )
+    .con_tags(&["crystal", "leccion"]))
+    .expect("guardar");
+    lucy_core::with_db(|c| {
+        c.execute("DELETE FROM embeddings", []).map_err(|e| e.to_string())?;
+        c.execute(
+            "UPDATE agent_memories SET expires_at = 0, access_count = 0 WHERE id = ?1",
+            [leccion.id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    })
+    .expect("sin vectores y con el contador a cero");
+
+    let r = lucy_core::memories::recall("reiniciar IIS horario laboral sesiones", 5);
+    assert!(r.lexico, "contesto el camino semantico: esta seccion no prueba el respaldo");
+    assert!(
+        r.bloque.contains("sesiones abiertas"),
+        "el respaldo no la encuentra, asi que lo de abajo no vigila nada: {}",
+        r.bloque
+    );
+    assert!(
+        algun_renglon_marcado(&r.bloque, "destilada"),
+        "el respaldo por palabras entrego una leccion destilada sin marca: {}",
+        r.bloque
+    );
+    assert!(
+        r.bloque.contains("no los midió nadie"),
+        "la marca entra sin decir que significa: {}",
+        r.bloque
+    );
+    let accesos: i64 = lucy_core::with_db(|c| {
+        c.query_row(
+            "SELECT COALESCE(access_count, 0) FROM agent_memories WHERE id = ?1",
+            [leccion.id],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())
+    })
+    .expect("leer el contador");
+    assert_eq!(accesos, 1, "entrar en el prompt por el respaldo no conto como uso");
 }

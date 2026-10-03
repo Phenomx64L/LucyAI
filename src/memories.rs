@@ -803,6 +803,79 @@ pub const PASO_CONFIRMACION: f64 = 0.25;
 ///
 /// El `CASE` protege lo que ya esté por encima del techo — una memoria que el
 /// operador haya marcado a mano no se BAJA por confirmarse.
+/// De dónde salió una memoria.
+///
+/// ── SIN COLUMNA NUEVA, PORQUE LAS ETIQUETAS YA LO DICEN ─────────────────────
+///
+/// Medido sobre el corpus real de esta casa —ver `consolidate`—, en toda la tabla
+/// no había más que tres conjuntos de etiquetas: `["auto"]` en 65 memorias,
+/// `["crystal","leccion"]` en 15 y `["crystal","sesion"]` en 14. Con esas palabras:
+/// «son marcas de PROCEDENCIA, no de tema». Más los trozos de manual, que se
+/// reconocen por su `session_id`.
+///
+/// O sea que la pregunta «¿de dónde viene esto?» ya estaba contestada en la fila, y
+/// lo que faltaba era leerla. Una columna nueva habría sido construir para algo que
+/// los datos ya dicen — y en este módulo hay dos columnas que se escriben y no lee
+/// nadie, que es la lección que esto no va a repetir.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Procedencia {
+    /// Lucy la apuntó al cerrar un turno: hubo una pregunta, una respuesta y a
+    /// veces comandos. Es la mayoría, y es el caso por defecto.
+    DeUnTurno,
+    /// La destiló el modelo local de una o varias sesiones. Es una generalización
+    /// de Lucy, no algo que se midiera en una máquina.
+    Destilada,
+    /// Es texto citado de un manual ingerido.
+    DeUnDocumento,
+    /// No lleva nada que lo diga. No es un error: las memorias de antes de que
+    /// existieran las etiquetas caen aquí, y también cualquiera que llegue mañana
+    /// por una puerta nueva.
+    SinSaber,
+}
+
+/// La procedencia de una memoria, leída de lo que ya lleva.
+///
+/// Toma las etiquetas en JSON tal como están en la columna —y como las lleva el
+/// `AgentMemory` que viaja a la interfaz— para que el núcleo y la pantalla
+/// deduzcan lo MISMO. Dos deducciones parecidas acaban discrepando.
+pub fn procedencia(tags_json: &str, session_id: &str) -> Procedencia {
+    if session_id.starts_with("pdf:") || session_id.starts_with("pdf-doc:") {
+        return Procedencia::DeUnDocumento;
+    }
+    let tags: Vec<String> = serde_json::from_str(tags_json).unwrap_or_default();
+    let tiene = |t: &str| tags.iter().any(|x| x.eq_ignore_ascii_case(t));
+    if tiene("crystal") {
+        return Procedencia::Destilada;
+    }
+    if tiene("documento") {
+        return Procedencia::DeUnDocumento;
+    }
+    if tiene("auto") {
+        return Procedencia::DeUnTurno;
+    }
+    Procedencia::SinSaber
+}
+
+impl Procedencia {
+    /// Cómo se marca en el renglón del prompt. `None` = no se marca.
+    ///
+    /// ── SOLO SE MARCA LO QUE NO ES LO NORMAL ────────────────────────────────
+    ///
+    /// Marcar las de turno sería marcar casi todas, y una marca que sale siempre
+    /// no informa de nada — además de costar sus caracteres en cada renglón de
+    /// cada petición. Lo que el modelo necesita saber es cuándo lo que está
+    /// leyendo NO es un hecho que Lucy viera: una lección destilada por el modelo
+    /// local es una generalización suya, y hasta ahora entraba indistinguible de
+    /// algo medido con un comando.
+    pub fn marca(self) -> Option<&'static str> {
+        match self {
+            Self::Destilada => Some("destilada"),
+            // El documento ya tiene la suya, puesta donde se pintan los trozos.
+            _ => None,
+        }
+    }
+}
+
 /// Los pedazos de un texto que son un VALOR y no una palabra.
 ///
 /// Lo que lleva cifra —«22», «fs01», «192.168.1.30», «v2», «2026»— y las letras
@@ -980,6 +1053,38 @@ fn texto_de(id: i64) -> Option<String> {
         .map_err(|e| e.to_string())
     })
     .ok()
+}
+
+/// La procedencia de varias memorias, en UNA consulta.
+///
+/// Para los pocos ids que llegan a entrar en el prompt —cinco como mucho—, y no
+/// una consulta por renglón: este bucle ya hace una por acierto para saber si la
+/// fila sigue viva, y no hacía falta añadir otra tanda.
+fn procedencias(ids: &[i64]) -> std::collections::HashMap<i64, Procedencia> {
+    if ids.is_empty() {
+        return std::collections::HashMap::new();
+    }
+    let lista = ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
+    crate::with_db(|c| {
+        let mut st = c
+            .prepare(&format!(
+                "SELECT id, COALESCE(tags, '[]'), COALESCE(session_id, '')
+                 FROM agent_memories WHERE id IN ({lista})"
+            ))
+            .map_err(|e| e.to_string())?;
+        let v = st
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    procedencia(&r.get::<_, String>(1)?, &r.get::<_, String>(2)?),
+                ))
+            })
+            .map_err(|e| e.to_string())?
+            .filter_map(|x| x.ok())
+            .collect();
+        Ok(v)
+    })
+    .unwrap_or_default()
 }
 
 pub fn viva(id: i64) -> bool {
@@ -1349,6 +1454,10 @@ fn recall_con(query: &str, presupuesto: usize, huella: Huella) -> Recuerdo {
     // Lo que de verdad ENTRÓ en el bloque. Ver `usadas` al final: que a una
     // memoria la recuperen es usarla, y hasta ahora eso no lo anotaba nadie.
     let mut entraron: Vec<i64> = Vec::new();
+    // Cuántos renglones llevan la marca de destilada. Lo cuentan los DOS
+    // caminos —el semántico y el respaldo por palabras— y por eso vive aquí
+    // arriba: la línea que explica la marca se escribe una vez para los dos.
+    let mut destiladas = 0usize;
 
     // ── LAS FIJADAS, ANTES QUE NADA Y SIN PREGUNTARLE AL PARECIDO ────────────
     //
@@ -1391,6 +1500,11 @@ fn recall_con(query: &str, presupuesto: usize, huella: Huella) -> Recuerdo {
             let confirmadas = ids_confirmadas();
             let (mem, _) =
                 crate::vectors::rank_by_cosine(mem_rows, &qvec, &modelo, MIN_CONFIRMADA, n_mem);
+            // DE DÓNDE VIENE CADA UNA, en una sola consulta para las que ya han
+            // ganado su sitio. Ver `Procedencia::marca`.
+            let de_donde = procedencias(
+                &mem.iter().filter_map(|h| h.entity_id.parse::<i64>().ok()).collect::<Vec<_>>(),
+            );
             for h in &mem {
                 // CONTRASTADO CONTRA LA TABLA DE MEMORIAS. Los vectores no saben
                 // de retiradas ni caducidades: sin esto, una memoria supersedida
@@ -1412,14 +1526,42 @@ fn recall_con(query: &str, presupuesto: usize, huella: Huella) -> Recuerdo {
                 // entra con menos parecido que los demás tiene que decir por qué,
                 // o el modelo lo trata como si viniera igual de al caso que el
                 // resto — y no viene: viene porque está establecido.
+                // LAS DOS MARCAS SON DE COSAS DISTINTAS y pueden ir juntas:
+                // «confirmada» dice por qué entró con menos parecido que las
+                // demás, y la procedencia dice de dónde salió el hecho. Una
+                // lección destilada CONFIRMADA es exactamente la que más conviene
+                // marcar dos veces: entra con el listón rebajado y encima no la
+                // midió nadie.
+                let mut marcas = String::new();
                 if confirmada && h.score < MIN_MEMORIA {
-                    lineas.push(format!("- [confirmada] {}", una_linea(&h.text)));
+                    marcas.push_str("[confirmada] ");
                     r.confirmadas += 1;
-                } else {
-                    lineas.push(format!("- {}", una_linea(&h.text)));
                 }
+                if let Some(m) = de_donde.get(&id).and_then(|p| p.marca()) {
+                    marcas.push_str(&format!("[{m}] "));
+                    destiladas += 1;
+                }
+                lineas.push(format!("- {marcas}{}", una_linea(&h.text)));
                 entraron.push(id);
                 r.memorias += 1;
+            }
+
+            // QUÉ VALE LA MARCA, dicho una vez y solo si hay alguna. Es lo mismo
+            // que hace la línea de `[documento]` de abajo, y por lo mismo: una
+            // marca que el modelo no sabe leer no es información, es ruido que se
+            // paga en cada petición.
+            //
+            // Y VA DETRÁS DE LOS RENGLONES a propósito, al contrario que la de los
+            // documentos: ésa advierte de algo que podría leerse como una orden y
+            // tiene que llegar antes; ésta matiza lo que ya se ha leído.
+            if destiladas > 0 {
+                lineas.push(
+                    "Los renglones marcados [destilada] no los midió nadie: los sacó tu \
+                     propio modelo local resumiendo sesiones anteriores. Son una \
+                     generalización tuya, no un hecho comprobado en esta máquina — si uno \
+                     decide algo importante, compruébalo antes."
+                        .to_string(),
+                );
             }
 
             let (docs, _) =
@@ -1469,12 +1611,39 @@ fn recall_con(query: &str, presupuesto: usize, huella: Huella) -> Recuerdo {
     // contador de `lexico` ni la pantalla tenian de que quejarse.
     if toca_respaldo(&r) {
         if let Ok(lex) = lexico(q, n_mem) {
-            for t in &lex {
-                lineas.push(format!("- {}", una_linea(t)));
+            // CON SU PROCEDENCIA Y CONTANDO COMO USO, igual que el camino
+            // semántico. Antes esta rama devolvía textos sueltos: lo que entraba
+            // por aquí no renovaba su plazo —aunque viajara en el prompto todos los
+            // días— ni podía decir de dónde salía. Y es la rama que corre cuando
+            // Ollama no está, o sea la única que hay en un equipo sin modelo local.
+            let de_donde = procedencias(&lex.iter().map(|(id, _)| *id).collect::<Vec<_>>());
+            for (id, t) in &lex {
+                let marca = de_donde
+                    .get(id)
+                    .and_then(|p| p.marca())
+                    .map(|m| format!("[{m}] "))
+                    .unwrap_or_default();
+                lineas.push(format!("- {marca}{}", una_linea(t)));
+                if de_donde.get(id).and_then(|p| p.marca()).is_some() {
+                    destiladas += 1;
+                }
+                entraron.push(*id);
             }
             r.memorias = lex.len();
             r.lexico = !lex.is_empty();
         }
+    }
+    // Y LA LÍNEA QUE EXPLICA LA MARCA, también para este camino: se pone aquí
+    // abajo porque el respaldo corre después del bloque semántico y los dos pueden
+    // haber marcado renglones.
+    if destiladas > 0 && !lineas.iter().any(|l| l.starts_with("Los renglones marcados [destilada]")) {
+        lineas.push(
+            "Los renglones marcados [destilada] no los midió nadie: los sacó tu propio \
+             modelo local resumiendo sesiones anteriores. Son una generalización tuya, no \
+             un hecho comprobado en esta máquina — si uno decide algo importante, \
+             compruébalo antes."
+                .to_string(),
+        );
     }
 
     // QUE TE RECUPEREN ES USARTE. Sin esta línea, la fase del olvido tenía un
@@ -1645,7 +1814,11 @@ pub fn pinned(limite: usize) -> Result<Vec<String>, String> {
 }
 
 /// Recuerdo por palabras, sin ningún servicio detrás.
-fn lexico(query: &str, limite: usize) -> Result<Vec<String>, String> {
+/// Devuelve `(id, texto)` y no solo el texto, y eso cierra dos agujeros que este
+/// módulo llevaba documentados: sus aciertos no contaban como uso —así que una
+/// memoria que entrara en el prompt por aquí todos los días caducaba igual que una
+/// que no mirara nadie— y sus renglones no podían llevar la marca de procedencia.
+fn lexico(query: &str, limite: usize) -> Result<Vec<(i64, String)>, String> {
     let q = consulta_fts(query, "");
     if q.is_empty() {
         return Ok(vec![]);
@@ -1664,7 +1837,7 @@ fn lexico(query: &str, limite: usize) -> Result<Vec<String>, String> {
                 // recuerdo normal, volvía al prompt por aquí. Encima es el
                 // único camino que corre cuando Ollama no está, o sea justo
                 // cuando no hay ranking semántico que la deje atrás.
-                "SELECT am.title || ' — ' || am.content
+                "SELECT am.id, am.title || ' — ' || am.content
                  FROM agent_memories am
                  JOIN agent_memories_fts fts ON am.id = fts.rowid
                  WHERE agent_memories_fts MATCH ?1
@@ -1678,7 +1851,9 @@ fn lexico(query: &str, limite: usize) -> Result<Vec<String>, String> {
             )
             .map_err(|e| format!("recall léxico: {e}"))?;
         let v = st
-            .query_map(rusqlite::params![q, limite as i64], |r| r.get::<_, String>(0))
+            .query_map(rusqlite::params![q, limite as i64], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            })
             .map_err(|e| format!("recall léxico: {e}"))?
             .filter_map(|r| r.ok())
             .collect();
@@ -2104,5 +2279,55 @@ mod un_hecho_que_contradice_no_confirma {
             "si esto empieza a devolver false, alguien resolvio el caso y hay que \
              contarlo en el comentario de `confirma_o_calla`"
         );
+    }
+}
+
+#[cfg(test)]
+mod de_donde_salio_una_memoria {
+    use super::*;
+
+    #[test]
+    fn las_etiquetas_que_ya_estaban_dicen_la_procedencia() {
+        // Los tres conjuntos que el corpus real tiene, medidos en `consolidate`:
+        // 65 memorias con `auto`, 15 con `crystal`+`leccion` y 14 con
+        // `crystal`+`sesion`. No hace falta columna nueva para contestar de donde
+        // viene una memoria: ya estaba contestado en la fila.
+        assert_eq!(procedencia(r#"["auto"]"#, "sesion-1"), Procedencia::DeUnTurno);
+        assert_eq!(
+            procedencia(r#"["crystal","leccion"]"#, "sesion-1"),
+            Procedencia::Destilada
+        );
+        assert_eq!(
+            procedencia(r#"["crystal","sesion"]"#, "sesion-1"),
+            Procedencia::Destilada
+        );
+        assert_eq!(procedencia(r#"["documento"]"#, "sesion-1"), Procedencia::DeUnDocumento);
+        // Los trozos de manual se reconocen por su `session_id` aunque la etiqueta
+        // cambie: es como los distingue el resto del modulo.
+        assert_eq!(procedencia("[]", "pdf:17"), Procedencia::DeUnDocumento);
+        assert_eq!(procedencia("[]", "pdf-doc:17"), Procedencia::DeUnDocumento);
+    }
+
+    #[test]
+    fn lo_que_no_dice_de_donde_viene_no_se_inventa() {
+        // Las memorias de antes de que existieran las etiquetas, y cualquiera que
+        // llegue mañana por una puerta nueva. Inventarles una procedencia seria
+        // peor que no tenerla: el modelo leeria una garantia que nadie dio.
+        assert_eq!(procedencia("[]", "sesion-1"), Procedencia::SinSaber);
+        assert_eq!(procedencia(r#"["incidencias"]"#, "sesion-1"), Procedencia::SinSaber);
+        // Y un JSON roto tampoco revienta: la fila sigue siendo legible.
+        assert_eq!(procedencia("esto no es json", "sesion-1"), Procedencia::SinSaber);
+    }
+
+    #[test]
+    fn solo_se_marca_lo_que_no_es_lo_normal() {
+        // Marcar las de turno seria marcar casi todas —65 de 94 en el corpus real—
+        // y una marca que sale siempre no informa de nada, ademas de costar sus
+        // caracteres en cada renglon de cada peticion.
+        assert_eq!(Procedencia::Destilada.marca(), Some("destilada"));
+        assert_eq!(Procedencia::DeUnTurno.marca(), None);
+        assert_eq!(Procedencia::SinSaber.marca(), None);
+        // El documento ya tiene la suya, puesta donde se pintan sus trozos.
+        assert_eq!(Procedencia::DeUnDocumento.marca(), None);
     }
 }
