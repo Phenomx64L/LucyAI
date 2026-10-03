@@ -312,6 +312,11 @@ fn nube(orden: &str, modelo: &str) -> Result<(String, u32, u32), String> {
             // Igual que el plazo, y por el mismo motivo escrito abajo: un título
             // a medias sigue diciendo de qué va la conversación.
             Ok(ChatEvent::Corte(_)) => {}
+            // Y NINGUNA LECTURA: por aquí no se declaran herramientas —se entra por
+            // `cloud::start`, que es la puerta que no las declara— así que este
+            // evento no llega. Y si algún día llegara, un título no tiene dónde
+            // enseñar un fichero ni bucle con el que seguir.
+            Ok(ChatEvent::Herramienta(_)) => {}
             Ok(ChatEvent::Done) => break,
             Ok(ChatEvent::Error(e)) => return Err(e),
             // Se acabó el plazo o se cayó el hilo. Con lo que haya llegado basta

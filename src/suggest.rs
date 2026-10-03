@@ -516,6 +516,11 @@ fn nube(ctx: &str, modelo: &str) -> Result<(Vec<Chip>, u32, u32, String), String
             // seis se sigue pudiendo pintar la pantalla. Avisar de que una
             // sugerencia que nadie pidió salió corta sería ruido.
             Ok(ChatEvent::Corte(_)) => {}
+            // Y NINGUNA LECTURA: por aquí no se declaran herramientas —se entra por
+            // `cloud::start`, que es la puerta que no las declara— así que este
+            // evento no llega. Y si algún día llegara, un atajo de la paleta no tiene dónde
+            // enseñar un fichero ni bucle con el que seguir.
+            Ok(ChatEvent::Herramienta(_)) => {}
             Ok(ChatEvent::Done) => break,
             Ok(ChatEvent::Error(e)) => return Err(e),
             // Se acabó el plazo o se cayó el hilo. Con lo que haya llegado

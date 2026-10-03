@@ -220,13 +220,53 @@ pub fn start_cancellable(
     turns: Vec<Turn>,
     stop: Arc<AtomicBool>,
 ) -> Receiver<ChatEvent> {
+    arranca(model, turns, stop, false)
+}
+
+/// Igual, DECLARANDO las herramientas de lectura al proveedor que las acepte.
+///
+/// ── POR QUÉ ES OTRA PUERTA Y NO UNA BANDERA GLOBAL ──────────────────────────
+///
+/// Por aquí pasa el turno del agente, que es el único que tiene algo que hacer
+/// con una lectura: un bucle que la aproveche y un carril donde enseñarla.
+///
+/// Por `start_cancellable` pasan el generador de títulos, las sugerencias de la
+/// paleta y tres explicaciones de NexShell: prompts de dos líneas, sin carril y
+/// sin bucle. Declararles `readfile` sería invitar a un modelo a leer ficheros
+/// del disco para ponerle nombre a una conversación, y encima se pagaría la
+/// declaración —cinco esquemas con su descripción— en cada título.
+///
+/// Un interruptor global no podía separarlos: el título se pide en el mismo
+/// proceso y en el mismo segundo que el turno. Lo descubrió el compilador al
+/// obligar a esos dos a decidir qué hacían con el evento nuevo, que es la clase
+/// de pregunta que un `match` exhaustivo hace sola.
+///
+/// Los sub-agentes tampoco entran todavía: tienen su propio bucle de etiquetas y
+/// su propia fase en el plan.
+pub fn start_con_herramientas(
+    model: String,
+    turns: Vec<Turn>,
+    stop: Arc<AtomicBool>,
+) -> Receiver<ChatEvent> {
+    arranca(model, turns, stop, true)
+}
+
+fn arranca(
+    model: String,
+    turns: Vec<Turn>,
+    stop: Arc<AtomicBool>,
+    declara: bool,
+) -> Receiver<ChatEvent> {
     let p = provider_of(&model);
     if p == Provider::Ollama {
+        // Ollama va por su propia caja y de momento no declara nada: la fase de
+        // Manos que le toca pide además que el modelo local tenga herramientas y
+        // una ventana que quepa, y eso no lo decide esta función.
         return crate::chat::start_ollama(model, turns, stop);
     }
     let (tx, rx) = channel();
     std::thread::spawn(move || {
-        if let Err(e) = stream(p, &model, &turns, &tx, &stop) {
+        if let Err(e) = stream(p, &model, &turns, &tx, &stop, declara) {
             let _ = tx.send(ChatEvent::Error(e));
         }
         let _ = tx.send(ChatEvent::Done);
@@ -290,7 +330,9 @@ pub fn manda_ajustado(
         ventana_de(&model),
         sistema,
         conv,
-        |turns| start_cancellable(model.clone(), turns, stop.clone()),
+        // LA PUERTA QUE DECLARA. Este es el turno del agente: el único con bucle
+        // que aproveche una lectura y carril donde pintarla.
+        |turns| start_con_herramientas(model.clone(), turns, stop.clone()),
         manda,
         || parado.load(std::sync::atomic::Ordering::Relaxed),
     );
@@ -449,6 +491,214 @@ pub fn con_reintento<I: IntoIterator<Item = ChatEvent>>(
 /// compatibles con OpenAI lo admiten dentro de `messages` — pero también con su
 /// propio rol. Meterlo en la lista sin más es cómo las instrucciones acaban
 /// leyéndose como algo que dijo el usuario.
+/// EL INTERRUPTOR MAESTRO del canal nativo. No decide QUIÉN declara.
+///
+/// Quién declara es estructural y lo dice la puerta por la que se entra: ver
+/// `start_con_herramientas`. Esto es lo otro —poder apagarlo todo EN CALIENTE el
+/// día que un proveedor cambie su formato, sin recompilar y sin reiniciar, con el
+/// turno siguiente ya por el canal de las etiquetas—, y por eso es un global,
+/// igual que `prompt::disable`.
+///
+/// ENCENDIDO DE SERIE, y la decisión está medida: de las 2.044 llamadas que lleva
+/// este equipo en dos meses, 1.947 son de Gemini y ninguna de Anthropic. Estrenar
+/// el canal nativo en Claude —que es lo que decía el plan— sería estrenarlo donde
+/// esta máquina no lo corre nunca.
+static NATIVAS: AtomicBool = AtomicBool::new(true);
+
+/// Si el canal nativo está encendido.
+pub fn nativas() -> bool {
+    NATIVAS.load(Ordering::Relaxed)
+}
+
+/// Lo enciende o lo apaga para todo lo que venga después.
+pub fn set_nativas(v: bool) {
+    NATIVAS.store(v, Ordering::Relaxed);
+}
+
+/// Las herramientas de lectura en la forma que declara cada casa.
+///
+/// `None` = a este proveedor no se le declara nada, y entonces sigue pidiéndolas
+/// con etiquetas en medio del texto, que es como funcionaba todo. Por eso esto
+/// decide también si el prompt le habla de un canal o del otro: ver
+/// `prompt::Ctx::nativas`.
+///
+/// SOLO LAS DE LECTURA. `writefile` y `editfile` no se declaran, y no es un
+/// olvido: escribir en el disco de alguien pasa por la puerta del operador o por
+/// el guardrail —ver la cabecera de `tools`— y declararlas aquí sería meter la
+/// decisión difícil dentro del sí que se dio a la fácil. Lo que el modelo pida
+/// con otro nombre vuelve con un «por aquí solo van las de lectura».
+pub fn herramientas_json(p: Provider) -> Option<serde_json::Value> {
+    match p {
+        // ── GEMINI, QUE ES DONDE ESTÁ EL TRABAJO DE ESTA CASA ────────────────
+        //
+        // `functionDeclarations` con esquema JSON por herramienta. No se manda
+        // `toolConfig`: el modo de serie es AUTO, o sea que el modelo decide si
+        // llama o contesta, que es exactamente lo que se quiere. Fijarlo en ANY
+        // lo obligaría a llamar a algo en cada turno.
+        Provider::Gemini => {
+            let fns: Vec<serde_json::Value> = crate::tools::ESQUEMAS
+                .iter()
+                .map(|e| {
+                    serde_json::json!({
+                        "name": e.nombre,
+                        "description": e.para,
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                e.parametro: {
+                                    "type": "string",
+                                    "description": e.formato,
+                                }
+                            },
+                            "required": [e.parametro],
+                        }
+                    })
+                })
+                .collect();
+            Some(serde_json::json!([{ "functionDeclarations": fns }]))
+        }
+        // Anthropic y los compatibles con OpenAI aceptan herramientas nativas y
+        // todavía no se les declaran: cada uno tiene su forma de pedirlas y de
+        // devolver el resultado, y una forma sin probar contra su API es una
+        // forma rota. Entran en sus fases, ver el plan de Manos.
+        _ => None,
+    }
+}
+
+/// Si a este modelo se le declaran las herramientas de lectura.
+///
+/// ── UNO, Y LO MIRAN LOS DOS LADOS ───────────────────────────────────────────
+///
+/// El prompt y la petición tienen que estar de acuerdo. Si el prompt dice
+/// «llámalas» y la petición no las declara, el modelo llama al vacío y se queda
+/// esperando un resultado que no llega; si el prompt le enseña la lista de
+/// `<TOOL>` y la petición sí las declara, hace las dos cosas y no hay forma de
+/// saber qué camino se está midiendo. Dos deducciones parecidas acaban
+/// discrepando, así que hay una: ésta. La mira `stream` y la mira quien arma el
+/// prompt — ver `prompt::Ctx::nativas`.
+///
+/// Lo que NO decide es quién tiene derecho a declararlas: eso es la puerta por la
+/// que se entra, `start_con_herramientas`.
+pub fn declara_herramientas(model: &str) -> bool {
+    nativas() && herramientas_json(provider_of(model)).is_some()
+}
+
+/// Las llamadas nativas que trae una trama. Vacío en la inmensa mayoría.
+///
+/// SE LEEN DE LA TRAMA Y NO DEL TEXTO, que es todo el punto: una llamada que
+/// viaja en su propio campo no se puede disparar por accidente explicándola, y
+/// eso pasó dos veces con las etiquetas.
+pub fn llamadas(p: Provider, v: &serde_json::Value) -> Vec<crate::tools::Llamada> {
+    if !matches!(p, Provider::Gemini) {
+        return Vec::new();
+    }
+    v.get("candidates")
+        .and_then(|c| c.get(0))
+        .and_then(|c| c.get("content"))
+        .and_then(|c| c.get("parts"))
+        .and_then(|p| p.as_array())
+        .map(|partes| {
+            partes
+                .iter()
+                .filter_map(|parte| {
+                    let f = parte.get("functionCall")?;
+                    let nombre = f.get("name")?.as_str()?.to_string();
+                    Some(crate::tools::Llamada {
+                        nombre,
+                        // Sin argumentos es un objeto vacío y no un error: que le
+                        // falte el suyo lo dice `Llamada::argumento`, con el
+                        // nombre del que falta y su formato dentro.
+                        args: f.get("args").cloned().unwrap_or(serde_json::json!({})),
+                        // Y LA PARTE ENTERA, SIN TOCAR: ahí viene la firma del
+                        // pensamiento, que Gemini 3 exige de vuelta. Ver
+                        // `tools::Llamada::parte`.
+                        parte: parte.clone(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// El par que cierra un lote de llamadas: lo que el modelo pidió y lo que se le
+/// contesta, en la forma de su casa.
+///
+/// ── EL ECO NO ES REDUNDANTE ─────────────────────────────────────────────────
+///
+/// Hay que devolverle su propia llamada antes del resultado. Sin ella la
+/// conversación tiene una respuesta de función que no responde a nada, y el
+/// proveedor la rechaza o —peor— el modelo lee el resultado sin saber qué lo
+/// pidió. Es la diferencia con el canal de las etiquetas, donde el resultado
+/// llegaba como un turno de usuario suelto.
+///
+/// Y EL LOTE ENTERO DE UNA VEZ: Gemini exige tantas respuestas como llamadas, así
+/// que tres lecturas pedidas en la misma trama se contestan en un solo turno. Es
+/// lo que hace que pedirlas en paralelo salga más barato que una por turno.
+pub fn eco_y_respuesta(
+    p: Provider,
+    lote: &[(crate::tools::Llamada, crate::tools::Cumplida)],
+) -> Vec<serde_json::Value> {
+    if !matches!(p, Provider::Gemini) || lote.is_empty() {
+        return Vec::new();
+    }
+    // EL ECO ES LA PARTE QUE LLEGÓ, LITERAL. Armarla con los dos campos que
+    // interesan tiraba `thoughtSignature`, y Gemini 3 contesta 400 sin ella. Ver
+    // `tools::Llamada::parte`.
+    let eco: Vec<serde_json::Value> = lote.iter().map(|(l, _)| l.parte.clone()).collect();
+    let respuesta: Vec<serde_json::Value> = lote
+        .iter()
+        .map(|(l, c)| {
+            // EL `id`, SOLO SI VENÍA. Es opcional —los ejemplos de Gemini 3 de
+            // Google contestan sin él, y el esquema lo marca «Optional»— y es el
+            // mecanismo de emparejamiento cuando el proveedor lo manda. Inventarlo
+            // o exigirlo serían las dos formas de equivocarse.
+            let mut r = serde_json::json!({
+                "functionResponse": {
+                    "name": l.nombre,
+                    // EL MISMO SOBRE QUE VE EL CANAL DE LAS ETIQUETAS. Dentro
+                    // está la depuración de secretos y el escáner de veneno
+                    // —`guard::tool_result`—, así que mandar el cuerpo pelado por
+                    // aquí dejaría dos niveles de seguridad para la misma lectura.
+                    "response": { "resultado": c.bloque }
+                }
+            });
+            if let Some(id) = l.parte.get("functionCall").and_then(|f| f.get("id")) {
+                r["functionResponse"]["id"] = id.clone();
+            }
+            r
+        })
+        .collect();
+    vec![
+        // El rol del eco es `model` porque lo dijo el modelo. El de la respuesta
+        // es `user`: en la API de Gemini (`v1beta`) un `Content` solo admite
+        // `user` y `model`, y el que no es del modelo es del otro lado.
+        serde_json::json!({ "role": "model", "parts": eco }),
+        serde_json::json!({ "role": "user", "parts": respuesta }),
+    ]
+}
+
+/// Si el proveedor ha rechazado la petición POR las herramientas declaradas.
+///
+/// Un 400 no lo reintenta `con_reintentos` —y hace bien: pedir dos veces lo mismo
+/// mal da el mismo error—. Pero este 400 concreto tiene arreglo sin pedirle nada
+/// al operador: quitar las declaraciones y volver por el canal de las etiquetas,
+/// que es el que funcionaba ayer. El cuerpo del error es lo único que distingue
+/// «sobra el campo tools» de «la petición entera estaba mal».
+fn rechazo_de_herramientas(error: &str) -> bool {
+    let e = error.to_ascii_lowercase();
+    (e.contains("http 400") || e.contains("http 404"))
+        && (e.contains("function") || e.contains("tool"))
+}
+
+/// Cuántas vueltas de lectura se le sirven DENTRO de un turno.
+///
+/// Cada vuelta es una petición pagada que vuelve a mandar el prompt entero: con
+/// los 5.341 tokens de entrada que mide de media una llamada de este equipo, tres
+/// vueltas son dieciséis mil tokens en un turno. Tres es lo que deja encadenar
+/// «lista la carpeta → lee el fichero → lee el tramo que faltaba», que es la
+/// secuencia real de un log, y la cuarta la tiene que pedir hablando.
+const TOPE_VUELTAS: u32 = 3;
+
 fn split_system(turns: &[Turn]) -> (String, &[Turn]) {
     match turns.first() {
         Some(t) if t.who == Who::System => (t.text.clone(), &turns[1..]),
@@ -676,15 +926,49 @@ fn con_reintentos(
     Err(format!("No se pudo llamar a {}", p.label()))
 }
 
-fn stream(
+/// Todo lo que una vuelta necesita y no cambia entre vueltas.
+///
+/// UN STRUCT Y NO DIEZ PARÁMETROS: con los diez sueltos salta
+/// `clippy::too_many_arguments`, y con razón — una firma de diez huecos del mismo
+/// tipo se llama mal una vez y compila.
+#[derive(Clone, Copy)]
+struct Peticion<'a> {
     p: Provider,
-    model: &str,
-    turns: &[Turn],
-    tx: &std::sync::mpsc::Sender<ChatEvent>,
-    stop: &AtomicBool,
-) -> Result<(), String> {
-    let key = api_key(p)?;
-    let (system, hist) = split_system(turns);
+    model: &'a str,
+    key: &'a str,
+    system: &'a str,
+    hist: &'a [Turn],
+    tx: &'a std::sync::mpsc::Sender<ChatEvent>,
+    stop: &'a AtomicBool,
+}
+
+/// Lo que ha dejado una vuelta de petición.
+struct Vuelta {
+    /// Cuántas tramas con texto se mandaron. Un turno que no produce NADA tiene
+    /// que decir por qué, y esto es lo que distingue «no dijo nada» de «dijo».
+    tokens: usize,
+    /// El motivo por el que el proveedor dice haber acabado, si no es el normal.
+    motivo: Option<String>,
+    /// Las lecturas que el modelo ha pedido por el canal nativo.
+    pedidas: Vec<crate::tools::Llamada>,
+    /// Se acabó por fuera: el operador pulsó Detener o la pestaña se cerró. No es
+    /// un error y no hay nada más que mandar.
+    corto: bool,
+}
+
+/// Una vuelta: arma la petición, la manda y lee su flujo hasta el final.
+///
+/// SEPARADA DE `stream` PARA QUE EL BUCLE QUEPA. El bloque que arma la petición
+/// son ciento veinte líneas con las tres casas dentro, y meterlo en un `loop`
+/// habría reindentado las tres. Aquí entra tal cual: la primera línea desvela
+/// `Peticion` en los mismos nombres que tenía como variables locales.
+fn una_vuelta(
+    pet: &Peticion,
+    nativos: &[serde_json::Value],
+    declara: bool,
+    uso: &mut UsoDelTurno,
+) -> Result<Vuelta, String> {
+    let Peticion { p, model, key, system, hist, tx, stop } = *pet;
     let (req, body) = match p {
         Provider::Anthropic => {
             let (id, effort) = resolve_anthropic(model);
@@ -704,14 +988,14 @@ fn stream(
                 "messages": msgs,
             });
             if !system.is_empty() {
-                body["system"] = sistema_json(p, &system);
+                body["system"] = sistema_json(p, system);
             }
             if let Some(e) = effort {
                 body["output_config"] = serde_json::json!({ "effort": e });
             }
             (
                 ureq::post("https://api.anthropic.com/v1/messages")
-                    .set("x-api-key", &key)
+                    .set("x-api-key", key)
                     .set("anthropic-version", "2023-06-01"),
                 body,
             )
@@ -721,7 +1005,7 @@ fn stream(
                 "https://generativelanguage.googleapis.com/v1beta/models/{}:streamGenerateContent?alt=sse",
                 clean_gemini(model)
             );
-            let contents: Vec<serde_json::Value> = hist
+            let mut contents: Vec<serde_json::Value> = hist
                 .iter()
                 .map(|t| {
                     serde_json::json!({
@@ -730,17 +1014,30 @@ fn stream(
                     })
                 })
                 .collect();
+            // LO PEDIDO Y LO CONTESTADO DENTRO DE ESTA PETICIÓN, al final de la
+            // conversación. Va aquí y no en `hist` porque no es historia: no
+            // sobrevive al turno. Ver el comentario de `nativos` en `stream`.
+            contents.extend(nativos.iter().cloned());
             let mut body = serde_json::json!({ "contents": contents });
             if !system.is_empty() {
                 // Sin la marca: Gemini no cachea por punto de corte, y el
                 // comentario HTML solo sería ruido en sus instrucciones.
                 body["systemInstruction"] =
-                    serde_json::json!({ "parts": [{ "text": sistema_json(p, &system) }] });
+                    serde_json::json!({ "parts": [{ "text": sistema_json(p, system) }] });
+            }
+            // LAS HERRAMIENTAS, EN TODAS LAS VUELTAS. La declaración no es un
+            // saludo inicial: en la vuelta que contesta a una lectura el modelo
+            // tiene que poder pedir la siguiente, y sin el campo no sabría que
+            // puede.
+            if declara {
+                if let Some(t) = herramientas_json(p) {
+                    body["tools"] = t;
+                }
             }
             (
                 // La clave va en cabecera y no en la query: una URL con el
                 // secreto dentro acaba en cualquier log de proxy.
-                ureq::post(&url).set("x-goog-api-key", &key),
+                ureq::post(&url).set("x-goog-api-key", key),
                 body,
             )
         }
@@ -753,7 +1050,7 @@ fn stream(
                 // Ollama y los cuatro compatibles con OpenAI: ninguno cachea por
                 // punto de corte, y el comentario se les entregaba literal.
                 msgs.push(
-                    serde_json::json!({ "role": "system", "content": sistema_json(p, &system) }),
+                    serde_json::json!({ "role": "system", "content": sistema_json(p, system) }),
                 );
             }
             msgs.extend(
@@ -789,26 +1086,18 @@ fn stream(
             )
         }
     };
-
-    let req = req.set("content-type", "application/json");
-    // `send_string` y no `send_json`: ureq entra aquí sin su característica
+    // La petición entera a texto. `serde_json` sabe serializar; `ureq` necesita
     // `json`, igual que en el resto de la caja. Serializar a mano cuesta una
     // línea; añadir la característica arrastra otra copia de serde al binario
     // para lo mismo.
     let cuerpo = body.to_string();
     let Some(resp) = con_reintentos(p, req, &cuerpo, stop)? else {
         // Se pulso Detener mientras se esperaba a reintentar.
-        return Ok(());
+        return Ok(Vuelta { tokens: 0, motivo: None, pedidas: Vec::new(), corto: true });
     };
 
     let reader = BufReader::new(resp.into_reader());
-    // Un turno que no produce NADA tiene que decir por qué. Sin esto, un
-    // bloqueo del proveedor se ve como una burbuja vacía y diez segundos
-    // perdidos: ni error, ni respuesta, ni pista. Es lo que pasó.
-    let mut tokens = 0usize;
-    let mut motivo: Option<String> = None;
-    // Se acumula aquí y sale UNA vez, al soltarse. Ver `UsoDelTurno`.
-    let mut uso = UsoDelTurno::nuevo(tx);
+    let mut v = Vuelta { tokens: 0, motivo: None, pedidas: Vec::new(), corto: false };
 
     for line in reader.lines() {
         let line = line.map_err(|e| format!("Se cortó el flujo de {}: {e}", p.label()))?;
@@ -819,16 +1108,16 @@ fn stream(
         if data.is_empty() || data == "[DONE]" {
             continue;
         }
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(data) else {
+        let Ok(valor) = serde_json::from_str::<serde_json::Value>(data) else {
             continue;
         };
-        if let Some(r) = stop_reason(p, &v) {
-            motivo = Some(r);
+        if let Some(r) = stop_reason(p, &valor) {
+            v.motivo = Some(r);
         }
         // Cada casa lo manda a su ritmo —Gemini en cada trama y acumulado,
         // Anthropic partido en dos, los demás una vez al final— así que aquí
         // solo se anota. Quien decide qué sale es `UsoDelTurno`.
-        if let Some(u) = usage(p, &v) {
+        if let Some(u) = usage(p, &valor) {
             uso.anota(u);
         }
         // ── LA PARADA SE MIRA AQUI, DESPUES DE ANOTAR EL USO ─────────────────
@@ -846,18 +1135,126 @@ fn stream(
         // Despues de anotar y antes de mandar texto: el uso de esa trama se
         // queda, y lo que el operador no queria ver no se manda.
         if stop.load(Ordering::Relaxed) {
-            return Ok(());
+            v.corto = true;
+            uso.cierra_vuelta();
+            return Ok(v);
         }
-        if let Some(t) = extract_delta(p, &v) {
+        // LAS LLAMADAS NATIVAS, ANTES DEL TEXTO Y SIN TOCARLO. Una trama puede
+        // llevar las dos cosas —Gemini manda la frase y la llamada en partes
+        // distintas del mismo mensaje— y lo que las separa es el campo en el que
+        // vienen, no un rascador.
+        v.pedidas.extend(llamadas(p, &valor));
+        if let Some(t) = extract_delta(p, &valor) {
             if !t.is_empty() {
-                tokens += 1;
+                v.tokens += 1;
                 if tx.send(ChatEvent::Token(t)).is_err() {
                     // El receptor se fue —se cerró la pestaña— y no tiene
                     // sentido seguir consumiendo el flujo.
-                    return Ok(());
+                    v.corto = true;
+                    uso.cierra_vuelta();
+                    return Ok(v);
                 }
             }
         }
+    }
+    // LA VUELTA SE CIERRA AQUÍ, y es lo que hace que un turno con tres lecturas
+    // no cobre la última tres veces: dentro de una vuelta el uso se FUNDE por
+    // campo —Gemini manda el acumulado en cada trama— y entre vueltas se SUMA.
+    uso.cierra_vuelta();
+    Ok(v)
+}
+
+fn stream(
+    p: Provider,
+    model: &str,
+    turns: &[Turn],
+    tx: &std::sync::mpsc::Sender<ChatEvent>,
+    stop: &AtomicBool,
+    declara: bool,
+) -> Result<(), String> {
+    let key = api_key(p)?;
+    let (system, hist) = split_system(turns);
+    let pet = Peticion { p, model, key: &key, system: &system, hist, tx, stop };
+
+    // ── LO QUE SE AÑADE A LA CONVERSACIÓN DENTRO DE ESTA MISMA PETICIÓN ──────
+    //
+    // Las lecturas que el modelo haya pedido por el canal nativo y lo que se le
+    // ha contestado, en la forma de su casa. Vacío en el camino de siempre.
+    //
+    // DENTRO DE LA PETICIÓN Y NO EN LA CONVERSACIÓN GUARDADA, que es lo que hace
+    // esta fase pequeña: el resultado vuelve por el mismo canal por el que se
+    // pidió —atado a la llamada— sin tocar `Turn`, y con él `fit`, la sesión en
+    // disco y los tres constructores de contenido. Lo que el turno SIGUIENTE verá
+    // de esta lectura es el sobre de texto que el shell apunta al recibir
+    // `ChatEvent::Herramienta`, que es exactamente lo que ve hoy con las
+    // etiquetas: la historia no cambia de forma, solo el canal de ida.
+    let mut nativos: Vec<serde_json::Value> = Vec::new();
+    // Si a este proveedor se le declaran. Puede caerse a `false` en caliente, ver
+    // `rechazo_de_herramientas`.
+    let mut declara = declara && declara_herramientas(model);
+    let mut vueltas = 0u32;
+    // Se acumula aquí y sale UNA vez, al soltarse. Ver `UsoDelTurno`.
+    let mut uso = UsoDelTurno::nuevo(tx);
+    let mut tokens = 0usize;
+    let mut motivo: Option<String> = None;
+
+    loop {
+        let v = match una_vuelta(&pet, &nativos, declara, &mut uso) {
+            Ok(v) => v,
+            // ── UNA VEZ MÁS, SIN HERRAMIENTAS ────────────────────────────────
+            //
+            // Es la red que justifica tenerlo encendido de serie. Si el proveedor
+            // rechaza la declaración —cambió el nombre del campo, el modelo de
+            // turno no las acepta—, el turno NO muere: se repite sin ellas y sale
+            // por el canal de las etiquetas, que es el que funcionaba ayer. El
+            // operador no ve el primer error, igual que no ve el reintento con la
+            // mitad de la historia cuando el proveedor dice que no cabía.
+            //
+            // Y SE TIRA LO ACUMULADO: lo que hay en `nativos` son partes con
+            // `functionCall` dentro, y una petición sin declaraciones no las puede
+            // llevar. Lo leído se pierde; el modelo lo volverá a pedir con una
+            // etiqueta, que es lo que hubiera hecho desde el principio.
+            Err(e) if declara && rechazo_de_herramientas(&e) => {
+                declara = false;
+                nativos.clear();
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        tokens += v.tokens;
+        if v.motivo.is_some() {
+            motivo = v.motivo;
+        }
+        if v.corto {
+            return Ok(());
+        }
+        if v.pedidas.is_empty() {
+            break;
+        }
+        if vueltas >= TOPE_VUELTAS {
+            // SE LE DICE, no se calla. El modelo acaba de pedir una lectura más y
+            // no la va a tener: sin motivo, lo que queda en pantalla es una
+            // respuesta que se corta sin explicación — y es el mismo agujero que
+            // `Corte` vino a cerrar. La cola de abajo lo pinta pegado al mensaje
+            // si hubo texto, y lo mete en el error si no hubo ninguno.
+            motivo = Some(format!("tope de {TOPE_VUELTAS} lecturas seguidas en un turno"));
+            break;
+        }
+        vueltas += 1;
+        // POR LA PUERTA ÚNICA: `tools::cumple` es la misma que usa el canal de las
+        // etiquetas, con el sobre y el filtro de secretos dentro.
+        let lote: Vec<(crate::tools::Llamada, crate::tools::Cumplida)> =
+            v.pedidas.iter().map(|l| (l.clone(), crate::tools::cumple(l))).collect();
+        for (_, c) in &lote {
+            // AL SHELL TAMBIÉN, y no solo al modelo. Es lo que pinta el carril de
+            // Trace y lo que apunta el sobre en la conversación para el turno
+            // siguiente: una lectura que solo ve el modelo deja al operador
+            // mirando una respuesta que cita un fichero que nadie le enseñó.
+            if tx.send(ChatEvent::Herramienta(c.clone())).is_err() {
+                return Ok(());
+            }
+        }
+        nativos.extend(eco_y_respuesta(p, &lote));
     }
 
     // ── LA RESPUESTA LLEGÓ, PERO NO ENTERA ──────────────────────────────────
@@ -895,6 +1292,7 @@ fn stream(
     }
     Ok(())
 }
+
 
 /// Tokens de entrada y salida, cuando el proveedor los declara.
 ///
@@ -1110,12 +1508,35 @@ fn funde_uso(antes: Uso, nuevo: Uso) -> Uso {
 /// segundo el acumulado en todas.
 struct UsoDelTurno<'a> {
     tx: &'a std::sync::mpsc::Sender<ChatEvent>,
+    /// La vuelta en curso, FUNDIDA por campo. Ver `funde_uso`.
     uso: Option<Uso>,
+    /// Las vueltas ya cerradas, SUMADAS.
+    ///
+    /// ── FUNDIR DENTRO Y SUMAR ENTRE, Y LA DIFERENCIA ES LA FACTURA ──────────
+    ///
+    /// Dentro de una vuelta hay que fundir: Gemini manda el recuento acumulado en
+    /// todas las tramas, así que sumarlas cobra una serie creciente —medido: 9,4×
+    /// la entrada real—. Entre vueltas hay que sumar: un turno con tres lecturas
+    /// son tres peticiones de verdad, cada una con su prompt entero dentro, y
+    /// fundirlas cobraría solo la más gorda. Son los dos errores opuestos y el
+    /// mismo campo los separa.
+    total: Uso,
 }
 
 impl<'a> UsoDelTurno<'a> {
     fn nuevo(tx: &'a std::sync::mpsc::Sender<ChatEvent>) -> Self {
-        Self { tx, uso: None }
+        Self { tx, uso: None, total: Uso::default() }
+    }
+
+    /// Cierra la vuelta en curso y la suma al total.
+    ///
+    /// Se llama al acabar de leer un flujo, no al mandar: una vuelta que muere a
+    /// media lectura ya ha gastado sus tokens de entrada y el proveedor los va a
+    /// cobrar igual.
+    fn cierra_vuelta(&mut self) {
+        if let Some(u) = self.uso.take() {
+            self.total = self.total.mas(u);
+        }
     }
 
     fn anota(&mut self, nuevo: Uso) {
@@ -1128,10 +1549,13 @@ impl<'a> UsoDelTurno<'a> {
 
 impl Drop for UsoDelTurno<'_> {
     fn drop(&mut self) {
+        // La vuelta que quede abierta entra también: las salidas tempranas de
+        // `una_vuelta` la cierran, pero un `?` en medio de la lectura no.
+        self.cierra_vuelta();
         // Un (0, 0) no se manda: no dice nada y el shell escribe una fila en la
         // tabla de gasto por cada evento que recibe.
-        if let Some(u) = self.uso.take().filter(|u| !u.vacio()) {
-            let _ = self.tx.send(ChatEvent::Usage(u));
+        if !self.total.vacio() {
+            let _ = self.tx.send(ChatEvent::Usage(self.total));
         }
     }
 }
@@ -1961,8 +2385,14 @@ mod un_recuento_por_llamada {
         // Se mira el orden en el fuente porque reproducirlo pide un proveedor de
         // verdad y un clic a mitad de la espera.
         let fuente = include_str!("cloud.rs");
-        let firma = "\nfn stream(";
-        assert_eq!(fuente.matches(firma).count(), 1, "stream ya no esta donde se busca");
+        //
+        // EL BUCLE DE TRAMAS SE MUDO A `una_vuelta`, que es la que manda UNA
+        // peticion y lee su flujo; `stream` es ahora el bucle de vueltas. Esta
+        // guardia se mudo con el, y la mudanza la encontro ella misma: lo que
+        // vigila es un orden dentro de la lectura de tramas, no el nombre de la
+        // funcion que la contiene.
+        let firma = "\nfn una_vuelta(";
+        assert_eq!(fuente.matches(firma).count(), 1, "una_vuelta ya no esta donde se busca");
         let c = fuente.split(firma).nth(1).unwrap();
         let c = &c[..c.find("\nfn ").unwrap_or(c.len())];
         let bucle = c.find("for line in reader.lines() {").expect("ya no hay bucle de tramas");
@@ -2225,5 +2655,290 @@ mod desbordamiento {
             corre(vec![vec![ChatEvent::Token("a".into()), ChatEvent::Error(NO_CABE.into()), ChatEvent::Done]]);
         assert_eq!(lanzados.len(), 1);
         assert_eq!(llegado.len(), 3);
+    }
+}
+
+/// Manos: la llamada nativa de Gemini, de ida y de vuelta.
+#[cfg(test)]
+mod herramientas_nativas {
+    use super::*;
+    use serde_json::json;
+
+    /// El fuente de produccion de este fichero.
+    ///
+    /// LAS GUARDIAS DE ABAJO MIRAN EL FUENTE y `include_str!` trae tambien las
+    /// pruebas, asi que una cadena buscada casa con el literal de la propia prueba
+    /// —ya ha pasado en esta casa— . Aqui se evita cortando por la FIRMA de la
+    /// funcion y parando en el siguiente `fn` de primer nivel: todo lo de este
+    /// modulo va indentado y queda fuera del corte.
+    fn cuerpo(firma: &str) -> String {
+        let f = include_str!("cloud.rs");
+        let t = f.split(firma).nth(1).unwrap_or_else(|| panic!("ya no existe {firma:?}"));
+        let fin = t.find("\npub fn ").unwrap_or(t.len()).min(t.find("\nfn ").unwrap_or(t.len()));
+        t[..fin].to_string()
+    }
+
+    fn cumplida(nombre: &str) -> crate::tools::Cumplida {
+        crate::tools::Cumplida {
+            nombre: nombre.to_string(),
+            args: "C:\\x".into(),
+            bloque: format!("<TOOL_RESULT tool=\"{nombre}\">cuerpo</TOOL_RESULT>"),
+            retenido: None,
+            label: nombre.to_string(),
+            ok: true,
+        }
+    }
+
+    #[test]
+    fn solo_se_declaran_donde_estan_probadas_y_en_la_forma_de_esa_casa() {
+        // UNA CASA Y NO CUATRO, a proposito. Anthropic y los compatibles con
+        // OpenAI aceptan herramientas nativas y cada uno tiene su forma de
+        // pedirlas y de devolver el resultado; una forma escrita de memoria y sin
+        // probar contra su API es una forma rota, y rota en el camino por el que
+        // pasa cada turno. Entran en sus fases.
+        //
+        // Y GEMINI ES LA PRIMERA PORQUE ES LA QUE SE USA: 1.947 de las 2.044
+        // llamadas que lleva este equipo en dos meses.
+        for p in [Provider::Anthropic, Provider::OpenAi, Provider::DeepSeek, Provider::Ollama] {
+            assert!(herramientas_json(p).is_none(), "{p:?} declara una forma sin probar");
+        }
+        let t = herramientas_json(Provider::Gemini).expect("Gemini no declara nada");
+        let fns = t[0]["functionDeclarations"].as_array().expect("sin functionDeclarations");
+        assert_eq!(fns.len(), crate::tools::ESQUEMAS.len());
+        for (f, e) in fns.iter().zip(crate::tools::ESQUEMAS) {
+            assert_eq!(f["name"], e.nombre);
+            assert_eq!(f["description"], e.para);
+            // EL ARGUMENTO, DECLARADO Y OBLIGATORIO. Sin `required` el modelo puede
+            // llamar sin ruta, y lo que vuelve es un error en vez de un fichero:
+            // una vuelta pagada para nada.
+            assert_eq!(f["parameters"]["type"], "object");
+            assert_eq!(f["parameters"]["properties"][e.parametro]["type"], "string");
+            assert_eq!(f["parameters"]["properties"][e.parametro]["description"], e.formato);
+            assert_eq!(f["parameters"]["required"][0], e.parametro);
+            // Y NADA QUE EL ESQUEMA DE GEMINI NO TENGA. Su `Schema` tiene
+            // veintidos campos contados y `additionalProperties`, `$ref`, `oneOf`
+            // y `const` no estan entre ellos: un campo de mas es un 400 en el
+            // camino de cada turno.
+            let txt = f["parameters"].to_string();
+            for prohibido in ["additionalProperties", "$ref", "oneOf", "allOf", "const"] {
+                assert!(!txt.contains(prohibido), "{prohibido} no existe en el Schema de Gemini");
+            }
+        }
+    }
+
+    #[test]
+    fn una_llamada_se_lee_de_su_campo_y_no_del_texto() {
+        // TODO EL PUNTO DE LA FASE. Con las etiquetas, las manos y la voz eran el
+        // mismo canal: explicar `<LEARN>` entre comillas EJECUTABA la etiqueta que
+        // se estaba explicando. Una parte `functionCall` no se dispara por hablar
+        // de ella, y el texto de la misma trama sigue siendo texto.
+        let trama = json!({"candidates": [{"content": {"parts": [
+            {"text": "Miro el log de instalacion."},
+            {"functionCall": {"name": "readfile", "args": {"ruta": "C:\\log.txt"}}}
+        ]}}]});
+        let l = llamadas(Provider::Gemini, &trama);
+        assert_eq!(l.len(), 1, "{l:?}");
+        assert_eq!(l[0].nombre, "readfile");
+        assert_eq!(l[0].argumento().unwrap(), "C:\\log.txt");
+        assert_eq!(
+            extract_delta(Provider::Gemini, &trama).as_deref(),
+            Some("Miro el log de instalacion."),
+            "el texto de la trama se perdio"
+        );
+        // Una trama normal no trae ninguna, y a los demas proveedores no se les lee
+        // este campo porque no se les declara nada.
+        let solo_texto = json!({"candidates": [{"content": {"parts": [{"text": "hola"}]}}]});
+        assert!(llamadas(Provider::Gemini, &solo_texto).is_empty());
+        assert!(llamadas(Provider::Anthropic, &trama).is_empty());
+        // Y DOS EN LA MISMA TRAMA SON DOS: asi llegan las paralelas, como varias
+        // partes del mismo `parts[]`. Pedir tres lecturas de una vez y que se
+        // cumpla una sola seria peor que no poder pedirlas.
+        let dos = json!({"candidates": [{"content": {"parts": [
+            {"functionCall": {"name": "listdir", "args": {"ruta": "C:\\a"}}},
+            {"functionCall": {"name": "listdir", "args": {"ruta": "C:\\b"}}}
+        ]}}]});
+        assert_eq!(llamadas(Provider::Gemini, &dos).len(), 2);
+    }
+
+    #[test]
+    fn el_eco_devuelve_la_parte_tal_como_llego_con_su_firma_dentro() {
+        // ESTO ES LO QUE HABRIA ROTO EL CANAL ENTERO, y en silencio. Gemini 3
+        // EXIGE de vuelta la `thoughtSignature` de la primera parte con llamada de
+        // cada paso del turno —«the request will fail with a 400 error»— y la
+        // firma es un campo HERMANO de `functionCall` dentro de la parte. El eco
+        // se armaba con los dos campos que interesaban, `{name, args}`, asi que la
+        // tiraba: la vuelta siguiente moria con un 400 que ADEMAS se parece a un
+        // rechazo de la declaracion, o sea que el reintento sin herramientas lo
+        // habria tapado volviendo a las etiquetas. El canal no habria funcionado
+        // nunca y nadie lo habria visto. Lo encontro una verificacion contra la
+        // documentacion, no una prueba.
+        //
+        // La regla general de su documentacion es «si recibes una firma,
+        // devuelvela exactamente como llego», y la forma de cumplirla es no
+        // interpretar la parte.
+        let trama = json!({"candidates": [{"content": {"parts": [{
+            "functionCall": {"id": "fc-1", "name": "readfile", "args": {"ruta": "C:\\l.txt"}},
+            "thoughtSignature": "CvcBAdHtim9kZXIgb2YgdGhl"
+        }]}}]});
+        let l = llamadas(Provider::Gemini, &trama);
+        let parte_original = trama["candidates"][0]["content"]["parts"][0].clone();
+        assert_eq!(l[0].parte, parte_original, "la parte no se guardo tal cual");
+
+        let lote = vec![(l[0].clone(), cumplida("readfile"))];
+        let v = eco_y_respuesta(Provider::Gemini, &lote);
+        assert_eq!(v[0]["parts"][0], parte_original, "el eco no devuelve la parte literal");
+        assert_eq!(
+            v[0]["parts"][0]["thoughtSignature"], "CvcBAdHtim9kZXIgb2YgdGhl",
+            "la firma del pensamiento se quedo por el camino: 400 en la vuelta siguiente"
+        );
+        // EL `id`, SOLO SI VENIA. Es opcional —los ejemplos de Gemini 3 de Google
+        // contestan sin el— y es el emparejamiento cuando el proveedor lo manda.
+        // Inventarlo o exigirlo son las dos formas de equivocarse.
+        assert_eq!(v[1]["parts"][0]["functionResponse"]["id"], "fc-1");
+        let sin_id = json!({"candidates": [{"content": {"parts": [
+            {"functionCall": {"name": "listdir", "args": {"ruta": "C:\\a"}}}
+        ]}}]});
+        let l2 = llamadas(Provider::Gemini, &sin_id);
+        let v2 = eco_y_respuesta(Provider::Gemini, &[(l2[0].clone(), cumplida("listdir"))]);
+        assert!(
+            v2[1]["parts"][0]["functionResponse"].get("id").is_none(),
+            "se inventa un id que el proveedor no mando"
+        );
+    }
+
+    #[test]
+    fn el_eco_va_delante_y_hay_una_respuesta_por_llamada_y_en_su_orden() {
+        // EL ECO NO ES REDUNDANTE: sin el, la conversacion lleva una respuesta de
+        // funcion que no responde a nada, y el proveedor contesta «function
+        // response turn comes immediately after a function call turn». Y el ORDEN
+        // es el de llegada: la frase de la guia que dice que da igual esta escrita
+        // con el vocabulario de OTRA API de Google —`function_result`, `call_id`—,
+        // asi que pesa menos que el flujo que si habla de `contents`.
+        let lote: Vec<_> = ["readfile", "listdir", "recall"]
+            .iter()
+            .map(|n| {
+                let parte = json!({ "functionCall": { "name": n, "args": { "ruta": "C:\\x" } } });
+                (
+                    crate::tools::Llamada {
+                        nombre: n.to_string(),
+                        args: json!({ "ruta": "C:\\x" }),
+                        parte,
+                    },
+                    cumplida(n),
+                )
+            })
+            .collect();
+        let v = eco_y_respuesta(Provider::Gemini, &lote);
+        assert_eq!(v.len(), 2, "el eco y la respuesta son dos turnos");
+        assert_eq!(v[0]["role"], "model", "el eco no se dice en nombre del modelo");
+        // NI «function» NI «tool»: no existen en el esquema de v1beta. Es folclore
+        // de la epoca de Vertex, y es el primer consejo que sale al buscar el 400
+        // del orden de turnos — justo el que rompe esto.
+        assert_eq!(v[1]["role"], "user", "la respuesta usa un rol que v1beta no admite");
+        // TANTAS COMO LLAMADAS, y en el mismo orden.
+        assert_eq!(v[0]["parts"].as_array().unwrap().len(), 3);
+        assert_eq!(v[1]["parts"].as_array().unwrap().len(), 3);
+        for (i, n) in ["readfile", "listdir", "recall"].iter().enumerate() {
+            assert_eq!(v[0]["parts"][i]["functionCall"]["name"], *n);
+            assert_eq!(v[1]["parts"][i]["functionResponse"]["name"], *n);
+        }
+        // Y DENTRO VA EL SOBRE, no el cuerpo pelado: ahi esta la depuracion de
+        // secretos y el escaner de veneno.
+        let r = v[1]["parts"][0]["functionResponse"]["response"]["resultado"].as_str().unwrap();
+        assert!(r.starts_with("<TOOL_RESULT"), "{r}");
+        // A nadie mas se le contesta en esta forma.
+        assert!(eco_y_respuesta(Provider::Anthropic, &lote).is_empty());
+    }
+
+    #[test]
+    fn un_rechazo_de_la_declaracion_se_distingue_de_un_error_cualquiera() {
+        // DE ESTO CUELGA QUE SE PUEDA TENER ENCENDIDO DE SERIE: si el proveedor
+        // rechaza la declaracion, el turno se repite sin ella y sale por el canal
+        // de las etiquetas en vez de morir. Pero solo ESE 400: repetir cualquier
+        // otro sin herramientas seria pagar dos veces el mismo error.
+        assert!(rechazo_de_herramientas(
+            "Gemini respondió HTTP 400: Invalid JSON payload received. Unknown name \
+             \"functionDeclarations\""
+        ));
+        assert!(rechazo_de_herramientas(
+            "Gemini respondió HTTP 400: Function calling is not enabled for this model"
+        ));
+        assert!(!rechazo_de_herramientas("Gemini respondió HTTP 400: API key not valid"));
+        assert!(!rechazo_de_herramientas("Gemini respondió HTTP 429: quota exceeded"));
+        // Un 500 tampoco: eso ya lo reintenta `con_reintentos` tal cual, y
+        // quitarle las herramientas le haria perder lo leido por nada.
+        assert!(!rechazo_de_herramientas(
+            "Gemini respondió HTTP 500: internal error in function handling"
+        ));
+    }
+
+    #[test]
+    fn el_uso_se_funde_dentro_de_una_vuelta_y_se_suma_entre_vueltas() {
+        // LOS DOS ERRORES OPUESTOS, y el mismo campo los separa. Gemini manda el
+        // recuento ACUMULADO en cada trama, asi que sumar las tramas de una vuelta
+        // cobra una serie creciente —medido: 9,4× la entrada real—. Y un turno con
+        // tres lecturas son tres peticiones de verdad, cada una con el prompt
+        // entero dentro, asi que fundirlas cobraria solo la mas gorda.
+        let (tx, rx) = std::sync::mpsc::channel();
+        {
+            let mut u = UsoDelTurno::nuevo(&tx);
+            // Vuelta 1: dos tramas acumuladas de la misma peticion.
+            u.anota(Uso { entrada: 2000, salida: 1, ..Uso::default() });
+            u.anota(Uso { entrada: 2000, salida: 40, ..Uso::default() });
+            u.cierra_vuelta();
+            // Vuelta 2: otra peticion, con el prompt otra vez dentro.
+            u.anota(Uso { entrada: 2300, salida: 12, ..Uso::default() });
+            u.cierra_vuelta();
+            // Vuelta 3, sin cerrar: la suelta el `Drop`.
+            u.anota(Uso { entrada: 2400, salida: 80, ..Uso::default() });
+        }
+        match rx.try_recv().expect("no salio el uso del turno") {
+            ChatEvent::Usage(u) => {
+                assert_eq!(u.entrada, 6700, "las vueltas no se suman");
+                assert_eq!(u.salida, 132, "la salida no se suma");
+            }
+            otro => panic!("salio otra cosa en vez del uso: {otro:?}"),
+        }
+        assert!(rx.try_recv().is_err(), "sale mas de un uso por turno");
+    }
+
+    #[test]
+    fn el_titulo_y_los_atajos_no_declaran_herramientas_y_el_turno_si() {
+        // DOS PUERTAS, y fue el compilador el que lo pregunto: al añadir el evento,
+        // `titles` y `suggest` dejaron de compilar — y son dos que pasan por este
+        // mismo `stream`. Con una bandera global, a un modelo que esta poniendole
+        // nombre a una conversacion se le declaraba `readfile`, y se pagaba la
+        // declaracion en cada titulo.
+        let sc = cuerpo("pub fn start_cancellable(");
+        assert!(sc.contains("arranca(model, turns, stop, false)"), "el recado declara: {sc}");
+        let con = cuerpo("pub fn start_con_herramientas(");
+        assert!(con.contains("arranca(model, turns, stop, true)"), "el turno no declara: {con}");
+        // Y EL TURNO DEL AGENTE ENTRA POR LA QUE DECLARA.
+        let ma = cuerpo("pub fn manda_ajustado(");
+        assert!(
+            ma.contains("start_con_herramientas(model.clone(), turns, stop.clone())"),
+            "el turno del agente volvio a la puerta sin herramientas"
+        );
+    }
+
+    #[test]
+    fn el_prompt_y_la_peticion_lo_deciden_con_la_misma_funcion() {
+        // Si el prompt dice «llamalas» y la peticion no las declara, el modelo
+        // llama al vacio y espera un resultado que no llega. Si el prompt le
+        // enseña la lista de etiquetas y la peticion si las declara, hace las dos
+        // cosas y no se sabe que camino se esta midiendo. Dos deducciones
+        // parecidas acaban discrepando: hay una.
+        assert!(
+            cuerpo("\nfn stream(").contains("declara && declara_herramientas(model)"),
+            "la peticion decide por su cuenta"
+        );
+        assert!(declara_herramientas("gemini-3.5-flash"), "no declara donde se usa");
+        assert!(!declara_herramientas("claude-opus-5"), "declara una forma sin probar");
+        // Y EL INTERRUPTOR MAESTRO APAGA LAS DOS A LA VEZ, que es lo que lo hace
+        // util: con el prompt por un lado y la peticion por el otro, apagar solo
+        // uno seria el peor de los dos estados.
+        set_nativas(false);
+        assert!(!declara_herramientas("gemini-3.5-flash"), "el interruptor maestro no apaga");
+        set_nativas(true);
     }
 }

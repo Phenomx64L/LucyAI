@@ -291,6 +291,20 @@ pub enum ChatEvent {
     /// pantalla NO es lo que el modelo iba a decir. Callarlos deja al operador
     /// creyendo que Lucy contestó eso.
     Corte(String),
+    /// Una lectura que Lucy pidió por el canal NATIVO y que ya se cumplió.
+    ///
+    /// ── POR QUÉ LLEGA AL SHELL SI EL MODELO YA LA TIENE ─────────────────────
+    ///
+    /// Una llamada nativa se resuelve DENTRO de la petición: el resultado vuelve
+    /// atado a la llamada y el modelo sigue hablando sin gastar un turno. Eso
+    /// dejaría al operador leyendo una respuesta que cita un fichero que nadie le
+    /// enseñó, y es justo lo que el carril de Trace existe para evitar.
+    ///
+    /// Y hay una segunda razón, menos visible: el sobre que viaja aquí es el que
+    /// el shell apunta en la conversación, así que el turno SIGUIENTE ve la
+    /// lectura igual que la ve hoy con las etiquetas. La historia no cambia de
+    /// forma — solo el canal de ida. Ver `cloud::stream`.
+    Herramienta(crate::tools::Cumplida),
     Done,
     Error(String),
 }

@@ -216,6 +216,22 @@ pub struct Ctx<'a> {
     /// sin visto bueno y espera un clic — y eso también se le dice, porque es la
     /// diferencia entre esto y el automático.
     pub cola: bool,
+    /// A este proveedor se le DECLARAN las herramientas de lectura, así que no
+    /// tiene que pedirlas con etiquetas.
+    ///
+    /// ── POR QUÉ ES UN CAMPO Y NO SE DEDUCE AQUÍ ─────────────────────────────
+    ///
+    /// Depende de tres cosas que este módulo no conoce: el proveedor del turno
+    /// —solo Gemini, por ahora—, el interruptor maestro `cloud::nativas`, y la
+    /// puerta por la que se entró, porque el generador de títulos y las
+    /// sugerencias de la paleta pasan por el mismo `stream` y a ellos no se les
+    /// declara nada. Quien arma el prompt sabe las tres; `Ctx` solo trae la
+    /// respuesta.
+    ///
+    /// Y HAY QUE DECÍRSELO, O HACE LAS DOS COSAS. Con las herramientas declaradas
+    /// y la lista de `<TOOL>` delante, el modelo escribe la etiqueta, o llama, o
+    /// las dos — y entonces no hay forma de saber qué camino se está midiendo.
+    pub nativas: bool,
     /// Si la cadena avanza sola. Solo significa algo junto a `can_execute`.
     ///
     /// Decírselo NO es cortesía. Con el automático encendido y sin esta línea,
@@ -247,6 +263,7 @@ impl Default for Ctx<'_> {
             idioma: Idioma::Es,
             weak_model: false,
             can_execute: false,
+            nativas: false,
             cola: false,
             auto: false,
         }
@@ -557,23 +574,51 @@ impl Section for Actions {
              Una consulta al registro va SIEMPRE en <EXECUTE_REG> y NUNCA en <EXECUTE_WMIC>: \
              WMI no es el registro.\n\
              Si necesitas razonar antes de responder, hazlo dentro de <THOUGHT>…</THOUGHT>: \
-             se guarda aparte y no ensucia la respuesta.\n\
-             Herramientas de lectura, cuyo resultado te vuelve en el turno siguiente:\n\
-             · <TOOL>readfile:C:\\ruta\\fichero.log</TOOL> — el texto del fichero\n\
-             · <TOOL>listdir:C:\\ruta</TOOL> — qué hay en esa carpeta\n\
-             · <TOOL>readlines:C:\\ruta|desde|cuántas</TOOL> — un tramo concreto. Es lo que \
-             usas cuando `readfile` te avise de que recortó: lo que buscas en un log casi \
-             siempre está al final, no en los primeros miles de caracteres.\n\
-             · <TOOL>pdf_search:qué buscar</TOOL> — los manuales y guías que el operador ha \
-             ingerido. ÚSALA sin que te lo pidan cuando la pregunta sea sobre un producto, \
-             un procedimiento o una configuración concreta: si hay un manual de eso, dice \
-             más y mejor que lo que tú recuerdes, y citarlo es la diferencia entre una \
-             respuesta y una respuesta comprobable.\n\
-             · <TOOL>recall:qué buscar</TOOL> — lo que ya sabes de otras veces. Lo que \
-             venía al caso de la pregunta inicial ya lo tienes más arriba, sin pedirlo; \
-             ésta es para cuando te haga falta algo del pasado A MITAD de una \
-             investigación, que es donde el recuerdo automático ya no llega.\n\
-             Y dos para cambiar ficheros, que NO escriben solas: preparan el cambio en \
+             se guarda aparte y no ensucia la respuesta.\n",
+        );
+        // ── LAS LECTURAS: POR SU CANAL, O POR ETIQUETA ──────────────────────
+        //
+        // AQUÍ Y NO AL FINAL, aunque partir el literal cueste tres líneas: lo que
+        // viene justo detrás es «Esas y ninguna más: lo que pidas con otro nombre
+        // no lo va a cumplir nadie», y esa frase habla de ESTA lista. Mandada al
+        // final del bloque, la advertencia se quedaría sin sujeto.
+        //
+        // LOS NOMBRES SALEN DE `tools::ESQUEMAS` y no escritos a mano: es la misma
+        // tabla que se le declara al proveedor y la misma que `run` despacha. Ya
+        // pasó que una herramienta estuviera anunciada en esta sección, escrita,
+        // probada y sin despachar — y lo que se nota entonces no es un error, es
+        // un callejón sin salida en silencio.
+        if c.nativas {
+            let nombres: Vec<&str> = crate::tools::ESQUEMAS.iter().map(|e| e.nombre).collect();
+            s.push_str(&format!(
+                "LECTURAS. Tienes herramientas de verdad, declaradas con su esquema: {}. \
+                 LLÁMALAS; no las escribas en el texto. El resultado te vuelve EN ESTE MISMO \
+                 TURNO, atado a tu llamada y sin gastar una vuelta de la conversación, así que \
+                 pide varias a la vez cuando no dependan unas de otras. Lo que necesita cada \
+                 una lo dice su propia descripción.\n",
+                nombres.join(", ")
+            ));
+        } else {
+            s.push_str(
+                "Herramientas de lectura, cuyo resultado te vuelve en el turno siguiente:\n\
+                 · <TOOL>readfile:C:\\ruta\\fichero.log</TOOL> — el texto del fichero\n\
+                 · <TOOL>listdir:C:\\ruta</TOOL> — qué hay en esa carpeta\n\
+                 · <TOOL>readlines:C:\\ruta|desde|cuántas</TOOL> — un tramo concreto. Es lo \
+                 que usas cuando `readfile` te avise de que recortó: lo que buscas en un log \
+                 casi siempre está al final, no en los primeros miles de caracteres.\n\
+                 · <TOOL>pdf_search:qué buscar</TOOL> — los manuales y guías que el operador \
+                 ha ingerido. ÚSALA sin que te lo pidan cuando la pregunta sea sobre un \
+                 producto, un procedimiento o una configuración concreta: si hay un manual de \
+                 eso, dice más y mejor que lo que tú recuerdes, y citarlo es la diferencia \
+                 entre una respuesta y una respuesta comprobable.\n\
+                 · <TOOL>recall:qué buscar</TOOL> — lo que ya sabes de otras veces. Lo que \
+                 venía al caso de la pregunta inicial ya lo tienes más arriba, sin pedirlo; \
+                 ésta es para cuando te haga falta algo del pasado A MITAD de una \
+                 investigación, que es donde el recuerdo automático ya no llega.\n",
+            );
+        }
+        s.push_str(
+            "Y dos para cambiar ficheros, que NO escriben solas: preparan el cambio en \
              el panel de Artefactos con su diff. De ahí sale al disco por una de dos \
              puertas: la aprueba el operador, o —si tiene el automático encendido— la \
              escribe el propio bucle, y eso solo pasa con ficheros NUEVOS dentro del \
@@ -2349,5 +2394,39 @@ mod presupuesto_del_bucle {
         // sugiere un limite que no existe.
         let p = build(&Ctx { presupuesto: None, ..Default::default() });
         assert!(!p.contains("puntos de ejecución"), "habla de presupuesto sin cadena");
+    }
+}
+
+/// Manos: con el canal nativo, la seccion de acciones cambia de contrato.
+#[cfg(test)]
+mod lecturas_por_su_canal {
+    use super::*;
+
+    #[test]
+    fn con_el_canal_nativo_no_se_le_ensena_la_lista_de_etiquetas() {
+        // CON LAS DOS COSAS DELANTE HACE LAS DOS COSAS: escribe la etiqueta, o
+        // llama, o las dos segun el turno — y entonces no hay forma de saber que
+        // camino se esta midiendo. Asi que la lista no se queda «por si acaso».
+        let con = build(&Ctx { nativas: true, ..Default::default() });
+        let sin = build(&Ctx { nativas: false, ..Default::default() });
+
+        assert!(!con.contains("<TOOL>readfile:"), "le enseña la etiqueta y la herramienta");
+        assert!(sin.contains("<TOOL>readfile:"), "sin canal nativo se queda sin lecturas");
+
+        // Y LOS NOMBRES SALEN DE LA MISMA TABLA que se le declara: escritos a mano
+        // aqui, el dia que entre una herramienta mas se queda sin anunciar — que
+        // es lo que ya paso con `readlines`, anunciada y sin despachar.
+        for e in crate::tools::ESQUEMAS {
+            assert!(con.contains(e.nombre), "no le dice que tiene «{}»", e.nombre);
+        }
+        assert!(con.contains("LLÁMALAS"), "no le dice que son llamadas y no texto: {con}");
+
+        // LO QUE NO CAMBIA EN NINGUNO DE LOS DOS: escribir sigue siendo una
+        // etiqueta, porque pasa por la puerta del operador y no se declara.
+        for s in [&con, &sin] {
+            assert!(s.contains("<TOOL>writefile:"), "se perdio la escritura");
+            assert!(s.contains("fork_task"), "se perdieron los sub-agentes");
+            assert!(s.contains("Esas y ninguna más"), "se perdio el aviso de la lista");
+        }
     }
 }
