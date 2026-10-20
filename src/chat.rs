@@ -177,6 +177,301 @@ pub fn ventana_de_show(j: &serde_json::Value) -> Option<u32> {
         .map(|n| n.min(u64::from(u32::MAX)) as u32)
 }
 
+/// Si la plantilla de este modelo SOSTIENE una declaración de herramientas.
+///
+/// ── POR QUÉ NO SE MIRA `capabilities` ───────────────────────────────────────
+///
+/// Porque miente, y no en un caso raro. Medido en esta máquina contra Ollama
+/// 0.35.1, renderizando en seco con la declaración delante:
+///
+/// - `mistral:latest` (completion,tools) → el esquema aparece en el prompt ✓
+/// - `qwen3:latest` y `qwen3:0.6b` (completion,tools,thinking) → aparece ✓
+/// - `deepseek-r1:1.5b` y `deepseek-r1:7b` (tools,thinking,completion) → **NO**:
+///   254 caracteres de prompt renderizado y ni rastro del esquema.
+///
+/// Los dos deepseek declaran la capacidad y su plantilla tira la declaración
+/// entera. Un canal montado sobre `capabilities` les habría declarado cinco
+/// herramientas que no iban a poder pedir nunca, con un 200 por respuesta y sin
+/// nada que lo dijera — y el prompt, encima, les habría quitado las etiquetas.
+///
+/// LA COMPROBACIÓN ES EL PROPIO RENDERIZADO. `_debug_render_only` devuelve el
+/// prompt que se le iba a dar al modelo sin generar un token: es gratis, es local
+/// y es la verdad. Se pregunta una vez por modelo y por sesión.
+pub fn soporta_herramientas(modelo: &str) -> bool {
+    soporta_herramientas_con(modelo, || {
+        let cuerpo = serde_json::json!({
+            "model": modelo,
+            "messages": [{ "role": "user", "content": "." }],
+            "tools": crate::cloud::herramientas_json(crate::cloud::Provider::Ollama),
+            "stream": false,
+            "_debug_render_only": true,
+            // CON SU CONTEXTO, COMO TODO EL QUE HABLA CON OLLAMA. Lo pidió una
+            // guardia que recorre el módulo contando peticiones a `/api/chat`, y
+            // hace bien: aunque renderizar en seco no genere un token, una
+            // petición sin `num_ctx` deja que el servidor elija por VRAM, y ese
+            // número se le queda al modelo cargado. `num_ctx_para` nunca baja,
+            // así que pedir el mínimo aquí no le quita contexto a nadie.
+            "options": { "num_ctx": num_ctx_para(modelo, 0) },
+        });
+        ureq::post(&format!("{OLLAMA}/api/chat"))
+            .set("content-type", "application/json")
+            // TREINTA Y NO DIEZ. Renderizar no genera un token, pero el servidor
+            // puede estar cargando otro modelo en la VRAM cuando se le pregunta:
+            // visto con diez, `qwen3:latest` contestó tarde justo después de que
+            // `mistral` se cargara, y el plazo se leyó como «este modelo no
+            // sostiene la declaración» — un falso negativo que apaga el canal del
+            // turno. No se guarda en la caché, así que el turno siguiente lo vuelve
+            // a preguntar, pero más vale esperar que decidir mal.
+            .timeout(std::time::Duration::from_secs(30))
+            .send_string(&cuerpo.to_string())
+            .ok()
+            .and_then(|r| r.into_string().ok())
+    })
+}
+
+/// Igual, con la consulta inyectada: la sonda se prueba sin un Ollama.
+pub(crate) fn soporta_herramientas_con(
+    modelo: &str,
+    pide: impl FnOnce() -> Option<String>,
+) -> bool {
+    static SABIDOS: std::sync::Mutex<Option<std::collections::HashMap<String, bool>>> =
+        std::sync::Mutex::new(None);
+    if let Some(v) =
+        SABIDOS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(modelo))
+    {
+        return *v;
+    }
+    // NO SE GUARDA EL «NO SÉ». Un Ollama que no contestó una vez —se estaba
+    // cargando otro modelo, se reinició— dejaría a ese modelo sin canal el resto
+    // de la sesión. Mismo criterio que `ventana_ollama`.
+    let Some(txt) = pide() else { return false };
+    let v = esquema_en_el_render(&txt);
+    SABIDOS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(std::collections::HashMap::new)
+        .insert(modelo.to_string(), v);
+    v
+}
+
+/// Si el prompt renderizado lleva dentro el esquema que se declaró.
+///
+/// ── LA CLAVE ES `_debug_info.rendered_template`, Y NO `prompt` ──────────────
+///
+/// Esto lo cazó la prueba de extremo a extremo, no una lectura: leyendo `prompt`
+/// la sonda devolvía `false` para TODOS los modelos —la clave no existe en la
+/// respuesta— así que el canal en local no se habría encendido nunca y nadie lo
+/// habría notado. Medido contra Ollama 0.35.1, las claves que vuelven son
+/// `_debug_info`, `created_at`, `done`, `message` y `model`.
+///
+/// Y la diferencia que decide, con las cinco declaradas:
+///
+/// - `mistral:latest` → 1.282 caracteres que empiezan por
+///   `[AVAILABLE_TOOLS] [{"type":"function","function":{"name":"readfile",…`
+/// - `deepseek-r1:7b` → **22 caracteres**: `<｜User｜>.<｜Assistant｜>`. La
+///   declaración desaparece entera, y sus capacidades dicen `tools`.
+///
+/// Se buscan TODOS los nombres del catálogo y no uno: una plantilla que se quede
+/// con la primera herramienta y tire las demás es un canal a medias, y media
+/// declaración es peor que ninguna — el prompt ya le ha quitado las etiquetas.
+pub fn esquema_en_el_render(respuesta: &str) -> bool {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(respuesta) else { return false };
+    let render = v
+        .get("_debug_info")
+        .and_then(|d| d.get("rendered_template"))
+        .and_then(|p| p.as_str())
+        .unwrap_or("");
+    !render.is_empty() && crate::tools::ESQUEMAS.iter().all(|e| render.contains(e.nombre))
+}
+
+/// Si este modelo RAZONA, que es lo que decide si se le puede mandar `think`.
+///
+/// LAS DOS DIRECCIONES DAN PROBLEMA. Omitir `think` en un modelo que razona deja
+/// que el servidor lo ponga en `true` y el turno se va en tramas de razonamiento
+/// antes de la llamada; mandárselo a uno que no razona es un 400. Así que hay que
+/// saberlo, y lo dice `/api/show` en `capabilities` — que para ESTO no miente: lo
+/// que no se puede creer es que `tools` implique que la plantilla las sostenga.
+pub fn razona_ollama(modelo: &str) -> bool {
+    razona_ollama_con(modelo, || {
+        ureq::post(&format!("{OLLAMA}/api/show"))
+            .set("content-type", "application/json")
+            .timeout(std::time::Duration::from_secs(5))
+            .send_string(&serde_json::json!({ "model": modelo }).to_string())
+            .ok()
+            .and_then(|r| r.into_string().ok())
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+    })
+}
+
+/// Igual, con la consulta inyectada.
+pub(crate) fn razona_ollama_con(
+    modelo: &str,
+    pide: impl FnOnce() -> Option<serde_json::Value>,
+) -> bool {
+    static SABIDOS: std::sync::Mutex<Option<std::collections::HashMap<String, bool>>> =
+        std::sync::Mutex::new(None);
+    if let Some(v) =
+        SABIDOS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(modelo))
+    {
+        return *v;
+    }
+    let Some(j) = pide() else { return false };
+    let v = j
+        .get("capabilities")
+        .and_then(|c| c.as_array())
+        .is_some_and(|a| a.iter().any(|c| c.as_str() == Some("thinking")));
+    SABIDOS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(std::collections::HashMap::new)
+        .insert(modelo.to_string(), v);
+    v
+}
+
+/// Las llamadas que trae una trama de Ollama. Vacío en la inmensa mayoría.
+///
+/// ── AQUÍ NO HAY QUE ACUMULAR NADA, Y ESO LO DICE UN VOLCADO ─────────────────
+///
+/// Medido contra el Ollama 0.35.1 de esta máquina, con `mistral` y con `qwen3`: la
+/// llamada llega ENTERA en UNA trama y sus argumentos vienen como OBJETO ya
+/// parseado, no como cadena a trozos. Literal de la trama:
+///
+/// ```json
+/// {"message":{"role":"assistant","content":"","tool_calls":[
+///   {"id":"call_bnf1kck9","function":{"index":0,"name":"readfile",
+///    "arguments":{"ruta":"C:\\temp\\instalacion.log"}}}]},"done":false}
+/// ```
+///
+/// Es la diferencia con las casas de la nube —Anthropic y los compatibles con
+/// OpenAI trocean los argumentos en JSON parcial— y por eso aquí no se escribe un
+/// acumulador: sería código muerto que puede introducir fallos.
+///
+/// Y EL `index` VA DENTRO DE `function`, no al lado del `id` como en OpenAI. Se lee
+/// por nombre y no por posición, así que da igual; queda dicho porque la
+/// documentación de los dos sitios sugiere lo contrario.
+pub fn llamadas_ollama(v: &serde_json::Value) -> Vec<crate::tools::Llamada> {
+    v.get("message")
+        .and_then(|m| m.get("tool_calls"))
+        .and_then(|t| t.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|l| {
+                    let f = l.get("function")?;
+                    let nombre = f.get("name")?.as_str()?.to_string();
+                    Some(crate::tools::Llamada {
+                        nombre,
+                        args: f.get("arguments").cloned().unwrap_or(serde_json::json!({})),
+                        // LA PARTE ENTERA, para devolverla tal cual en el eco. Aquí
+                        // no hay firma de pensamiento que preservar —eso es Gemini—
+                        // pero sí un `id` que algunas plantillas futuras usarán, y
+                        // reenviar los argumentos como CADENA en vez de objeto da un
+                        // 400 que parece un fallo de parseo. Ver `eco_ollama`.
+                        parte: l.clone(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// La llamada que el modelo escribió como TEXTO, cuando debería haber usado el
+/// canal.
+///
+/// ── POR QUÉ ESTO NO ES VOLVER AL RASCADOR ───────────────────────────────────
+///
+/// Es un RESCATE, no un canal. Corre solo cuando se declararon herramientas y la
+/// respuesta no trajo ninguna llamada: lo que se intenta leer no es prosa con una
+/// etiqueta dentro, es la respuesta ENTERA interpretada como el JSON que el modelo
+/// acaba de ver en la declaración. Si no parsea, no pasa nada.
+///
+/// Y HACE FALTA, medido: con `mistral:latest`, la llamada sale por el canal UNA de
+/// seis veces —y fijar la temperatura a 0 la deja en cero de tres—. La plantilla
+/// de Mistral espera un `[TOOL_CALLS]` delante que el modelo se salta, así que
+/// Ollama deja el JSON en `content` y `tool_calls` llega vacío. `qwen3:latest`
+/// acierta 6 de 6, así que esto no es «los modelos locales no saben»: es uno sí y
+/// otro no, y el operador tiene los dos instalados.
+///
+/// Sin rescate esos turnos quedarían PEOR que antes de esta fase: con etiquetas el
+/// rascador cazaba la petición, y aquí el operador vería un churro de JSON como
+/// respuesta de Lucy y se quedaría sin lectura.
+///
+/// Lo que el rescate NO arregla: el churro ya se pintó, porque el texto va saliendo
+/// token a token mientras llega. La lectura se cumple y la respuesta buena viene
+/// detrás, y en el carril queda la fila de la lectura para que se entienda qué pasó.
+pub fn llamadas_del_texto(texto: &str) -> Vec<crate::tools::Llamada> {
+    let t = texto.trim();
+    if t.is_empty() || !(t.starts_with('[') || t.starts_with('{')) {
+        return Vec::new();
+    }
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(t) else { return Vec::new() };
+    let uno_a_uno: Vec<&serde_json::Value> = match &v {
+        serde_json::Value::Array(a) => a.iter().collect(),
+        otro => vec![otro],
+    };
+    uno_a_uno
+        .iter()
+        .filter_map(|l| {
+            // La forma que escriben: `{"name":…,"arguments":{…}}`. Y también se
+            // admite la anidada, que es la que tiene la declaración delante.
+            let f = l.get("function").unwrap_or(l);
+            let nombre = f.get("name")?.as_str()?;
+            // SOLO LO DECLARADO. Un objeto JSON cualquiera en una respuesta —una
+            // tabla, un ejemplo de configuración— no es una llamada, y confundirlo
+            // sería ejecutar lo que el modelo estaba enseñando.
+            crate::tools::esquema(nombre)?;
+            let args = f.get("arguments").cloned().unwrap_or(serde_json::json!({}));
+            if !args.is_object() {
+                return None;
+            }
+            Some(crate::tools::Llamada {
+                nombre: nombre.to_string(),
+                args: args.clone(),
+                // EL ECO SE SINTETIZA, porque no hubo parte que guardar: se le
+                // devuelve en la forma que su plantilla sí sabe leer, que es la que
+                // habría llegado si el canal hubiera funcionado. Es lo que hace que
+                // la vuelta siguiente le llegue bien aunque la ida viniera torcida.
+                parte: serde_json::json!({
+                    "function": { "name": nombre, "arguments": args }
+                }),
+            })
+        })
+        .collect()
+}
+
+/// El par de mensajes que cierra un lote de llamadas, en la forma de Ollama.
+///
+/// EL ECO ES CASI OBLIGATORIO EN LA PRÁCTICA aunque la API lo acepte sin él: con
+/// `mistral`, en la segunda vuelta la plantilla deja de emitir la lista de
+/// herramientas disponibles —medido: 593 caracteres de prompt en la ida y 406 en la
+/// vuelta— y el eco es lo único que vuelve a nombrar la herramienta.
+///
+/// EL EMPAREJAMIENTO ES POR ORDEN. `tool_name` y el `id` se mandan porque son
+/// baratos y algún modelo futuro los usará, pero las plantillas de `qwen3` y de
+/// `mistral` no los leen: lo que casa un resultado con su llamada es la posición.
+pub fn eco_ollama(
+    lote: &[(crate::tools::Llamada, crate::tools::Cumplida)],
+) -> Vec<serde_json::Value> {
+    if lote.is_empty() {
+        return Vec::new();
+    }
+    let llamadas: Vec<serde_json::Value> = lote.iter().map(|(l, _)| l.parte.clone()).collect();
+    let mut v = vec![serde_json::json!({
+        "role": "assistant",
+        // Vacío y no ausente: los ejemplos de Ollama lo mandan así, y una clave
+        // que falta en una plantilla que la interpola sale como «<nil>».
+        "content": "",
+        "tool_calls": llamadas,
+    })];
+    for (l, c) in lote {
+        v.push(serde_json::json!({
+            "role": "tool",
+            "content": c.bloque,
+            "tool_name": l.nombre,
+        }));
+    }
+    v
+}
+
 /// Lo que ya se le ha pedido a cada modelo en este proceso.
 static CTX_PEDIDO: std::sync::Mutex<Option<std::collections::HashMap<String, u32>>> =
     std::sync::Mutex::new(None);
@@ -341,6 +636,119 @@ fn trama_ollama(v: &serde_json::Value) -> Vec<ChatEvent> {
 /// Lanza un turno de chat en STREAMING. Devuelve un `Receiver` que el GUI drena
 /// por frame. El hilo hace `POST /api/chat` (stream) y parsea el NDJSON de Ollama
 /// token a token.
+/// Lo que ha dejado una vuelta de Ollama.
+struct VueltaOllama {
+    /// El recuento de ESTA peticion. Entre vueltas se suma: cada una lleva el
+    /// prompt entero dentro, igual que en la nube.
+    uso: crate::cloud::Uso,
+    /// Las lecturas que el modelo ha pedido.
+    pedidas: Vec<crate::tools::Llamada>,
+    /// Lo que dijo, entero. Se guarda —y no solo «si dijo algo»— porque de aqui
+    /// sale el rescate de la llamada que el modelo escribio como texto. Ver
+    /// `llamadas_del_texto`.
+    texto: String,
+    /// Se acabo por fuera: el operador pulso Detener o la pestaña se cerro.
+    corto: bool,
+}
+
+/// Una vuelta: manda la peticion y lee su NDJSON hasta el final.
+///
+/// SEPARADA DE `start_ollama` PARA QUE EL BUCLE QUEPA, igual que `cloud::una_vuelta`.
+/// Los mensajes se arman UNA vez y se le pasan prestados: lo que cambia entre
+/// vueltas es lo que se le añade al final.
+fn una_vuelta_ollama(
+    model: &str,
+    msgs: &[serde_json::Value],
+    tools: Option<&serde_json::Value>,
+    piensa: bool,
+    tamano: usize,
+    tx: &std::sync::mpsc::Sender<ChatEvent>,
+    stop: &std::sync::atomic::AtomicBool,
+) -> Result<VueltaOllama, String> {
+    let mut body = serde_json::json!({
+        "model": model,
+        "messages": msgs,
+        "stream": true,
+        // SIN ESTO, Ollama sirve 4096 y tira el sistema por el principio.
+        // Ver `num_ctx`: está medido contra un Ollama de verdad.
+        "options": { "num_ctx": num_ctx_para(model, tamano) },
+    });
+    if let Some(t) = tools {
+        // LAS HERRAMIENTAS, EN TODAS LAS VUELTAS. Con `mistral`, la plantilla deja
+        // de emitir la lista en la segunda vuelta —medido: 593 caracteres de prompt
+        // en la ida y 406 en la vuelta— asi que sin volver a mandarlas el modelo se
+        // queda sin saber que puede pedir otra.
+        body["tools"] = t.clone();
+    }
+    if piensa {
+        // `think: false` EXPLICITO, y solo si el modelo razona. Omitirlo deja que
+        // el servidor lo ponga en `true` y el turno se va en tramas de
+        // razonamiento antes de la llamada; mandarselo a un modelo que no razona es
+        // un 400. Lo dice `capabilities`, ver `razona_ollama`.
+        body["think"] = serde_json::json!(false);
+    }
+    let resp = ureq::post(&format!("{OLLAMA}/api/chat"))
+        .set("content-type", "application/json")
+        .send_string(&body.to_string())
+        .map_err(|e| format!("Ollama inalcanzable en {OLLAMA} — ¿está corriendo? · {e}"))?;
+
+    let mut v = VueltaOllama {
+        uso: crate::cloud::Uso::default(),
+        pedidas: Vec::new(),
+        texto: String::new(),
+        corto: false,
+    };
+    let reader = BufReader::new(resp.into_reader());
+    for line in reader.lines() {
+        if stop.load(std::sync::atomic::Ordering::Relaxed) {
+            v.corto = true;
+            return Ok(v);
+        }
+        let line = match line {
+            Ok(l) => l,
+            Err(_) => break,
+        };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Ok(trama) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
+        // ── UN FALLO EN BANDA, SOBRE UN 200 ─────────────────────────────────
+        //
+        // Ollama no siempre contesta con un codigo: un modelo que no cabe, o que no
+        // existe, puede llegar como una linea con `error` dentro y el flujo se
+        // termina sin `done`. Sin esto, el turno se cerraba en silencio.
+        if let Some(e) = trama.get("error").and_then(|e| e.as_str()) {
+            return Err(format!("Ollama: {e}"));
+        }
+        // LAS LECTURAS, ANTES DEL TEXTO Y SIN TOCARLO. La trama que las trae puede
+        // ser la final, asi que se leen siempre y no solo mientras `done` es falso.
+        v.pedidas.extend(llamadas_ollama(&trama));
+        for ev in trama_ollama(&trama) {
+            match ev {
+                // El recuento NO se manda aqui: se acumula y sale una vez por
+                // turno, porque un turno puede ser tres peticiones.
+                ChatEvent::Usage(u) => v.uso = v.uso.mas(u),
+                // Ni el final: lo decide el bucle de vueltas.
+                ChatEvent::Done => {}
+                ChatEvent::Token(t) => {
+                    v.texto.push_str(&t);
+                    if tx.send(ChatEvent::Token(t)).is_err() {
+                        v.corto = true;
+                        return Ok(v);
+                    }
+                }
+                otro => {
+                    if tx.send(otro).is_err() {
+                        v.corto = true;
+                        return Ok(v);
+                    }
+                }
+            }
+        }
+    }
+    Ok(v)
+}
+
 pub fn start_ollama(
     model: String,
     turns: Vec<crate::turns::Turn>,
@@ -391,51 +799,441 @@ pub fn start_ollama(
             .iter()
             .map(|t| t.text.chars().count() + t.images.len() * TOKENS_POR_IMAGEN)
             .sum();
-        let body = serde_json::json!({
-            "model": model,
-            "messages": msgs,
-            "stream": true,
-            // SIN ESTO, Ollama sirve 4096 y tira el sistema por el principio.
-            // Ver `num_ctx`: está medido contra un Ollama de verdad.
-            "options": { "num_ctx": num_ctx_para(&model, tamano) },
-        });
-        let resp = match ureq::post(&format!("{OLLAMA}/api/chat"))
-            .set("content-type", "application/json")
-            .send_string(&body.to_string())
-        {
-            Ok(r) => r,
-            Err(e) => {
-                let _ = tx.send(ChatEvent::Error(format!(
-                    "Ollama inalcanzable en {OLLAMA} — ¿está corriendo? · {e}"
-                )));
-                return;
-            }
+        // ── EL CANAL NATIVO, SI ESTE MODELO LO SOSTIENE ─────────────────────
+        //
+        // `capabilities` no basta: la sonda renderiza en seco y mira si el esquema
+        // llega al prompt. Medido en esta maquina, los dos `deepseek-r1` dicen
+        // `tools` y su plantilla tira la declaracion entera.
+        let declara = crate::cloud::nativas() && soporta_herramientas(&model);
+        let tools = if declara {
+            crate::cloud::herramientas_json(crate::cloud::Provider::Ollama)
+        } else {
+            None
         };
-        let reader = BufReader::new(resp.into_reader());
-        for line in reader.lines() {
-            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+        let piensa = razona_ollama(&model);
+        // Lo pedido y lo contestado DENTRO de este turno. Vacio en el camino de
+        // siempre. Ver el comentario de `nativos` en `cloud::stream`: la
+        // conversacion guardada no cambia de forma, solo el canal de ida.
+        let mut extra: Vec<serde_json::Value> = Vec::new();
+        let mut vueltas = 0u32;
+        let mut uso = crate::cloud::Uso::default();
+        loop {
+            let mut todos = msgs.clone();
+            todos.extend(extra.iter().cloned());
+            let v = match una_vuelta_ollama(
+                &model,
+                &todos,
+                tools.as_ref(),
+                piensa,
+                tamano,
+                &tx,
+                &stop,
+            ) {
+                Ok(v) => v,
+                Err(e) => {
+                    let _ = tx.send(ChatEvent::Error(e));
+                    break;
+                }
+            };
+            uso = uso.mas(v.uso);
+            if v.corto {
                 break;
             }
-            let line = match line {
-                Ok(l) => l,
-                Err(_) => break,
-            };
-            if line.trim().is_empty() {
-                continue;
+            // ── LA GENERACION QUE OLLAMA SE COME ────────────────────────────
+            //
+            // Si el modelo genero tokens y no llego ni texto ni llamada, Ollama
+            // descarto la salida entera: pasa cuando la etiqueta de su plantilla no
+            // empieza por `{` ni por `[`. Es un 200 con una burbuja vacia, o sea el
+            // fallo que no se ve. Se dice, y no se reintenta solo: reintentar lo
+            // mismo da lo mismo, y el operador tiene que saber que ese modelo no
+            // sirve para esto.
+            if v.uso.salida > 0 && v.texto.is_empty() && v.pedidas.is_empty() {
+                let _ = tx.send(ChatEvent::Error(format!(
+                    "{model} generó {} tokens y Ollama los descartó: su plantilla no \
+                     entiende lo que el modelo escribió. Prueba otro modelo local.",
+                    v.uso.salida
+                )));
+                break;
             }
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) {
-                for ev in trama_ollama(&v) {
-                    let fin = ev == ChatEvent::Done;
-                    let _ = tx.send(ev);
-                    if fin {
-                        return;
-                    }
+            // ── EL RESCATE, ANTES DE DARSE POR VENCIDO ──────────────────────
+            //
+            // Si se declararon herramientas y no vino ninguna llamada, puede que
+            // el modelo la haya escrito como texto: con `mistral` pasa cinco de
+            // cada seis veces. Ver `llamadas_del_texto`.
+            let pedidas = if v.pedidas.is_empty() && declara {
+                llamadas_del_texto(&v.texto)
+            } else {
+                v.pedidas
+            };
+            if pedidas.is_empty() {
+                break;
+            }
+            if vueltas >= crate::cloud::TOPE_VUELTAS {
+                let _ = tx.send(ChatEvent::Corte(format!(
+                    "tope de {} lecturas seguidas en un turno",
+                    crate::cloud::TOPE_VUELTAS
+                )));
+                break;
+            }
+            vueltas += 1;
+            // POR LA PUERTA UNICA, la misma que el canal de las etiquetas y que
+            // Gemini: `tools::cumple`, con el sobre y el filtro de secretos dentro.
+            let lote: Vec<(crate::tools::Llamada, crate::tools::Cumplida)> =
+                pedidas.iter().map(|l| (l.clone(), crate::tools::cumple(l))).collect();
+            let mut se_fue = false;
+            for (_, c) in &lote {
+                if tx.send(ChatEvent::Herramienta(c.clone())).is_err() {
+                    se_fue = true;
+                    break;
                 }
             }
+            if se_fue {
+                break;
+            }
+            extra.extend(eco_ollama(&lote));
+        }
+        // Un (0, 0) no se manda: el shell escribe una fila en la tabla de gasto por
+        // cada evento que recibe.
+        if !uso.vacio() {
+            let _ = tx.send(ChatEvent::Usage(uso));
         }
         let _ = tx.send(ChatEvent::Done);
     });
     rx
+}
+
+/// Manos 4: las piezas del canal local, con tramas de verdad.
+///
+/// Las tramas y los renderizados de estas pruebas no son inventados: son los que
+/// devolvio el Ollama 0.35.1 de esta maquina, copiados tal cual.
+#[cfg(test)]
+mod llamar_en_local {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn una_llamada_llega_entera_en_una_trama_y_con_los_argumentos_ya_parseados() {
+        // ES LA DIFERENCIA CON LA NUBE, y por eso aqui no hay acumulador: Anthropic
+        // y los compatibles con OpenAI trocean los argumentos en JSON parcial y hay
+        // que concatenarlos; Ollama los manda como OBJETO en una sola trama. Un
+        // acumulador aqui seria codigo muerto que puede introducir fallos.
+        //
+        // Trama literal de `mistral:latest`, 3-oct-2026.
+        let trama = json!({
+            "model": "mistral:latest",
+            "message": {"role": "assistant", "content": "", "tool_calls": [
+                {"id": "call_bnf1kck9", "function": {
+                    "index": 0, "name": "readfile",
+                    "arguments": {"ruta": "C:\\temp\\instalacion.log"}}}]},
+            "done": false
+        });
+        let l = llamadas_ollama(&trama);
+        assert_eq!(l.len(), 1, "{l:?}");
+        assert_eq!(l[0].nombre, "readfile");
+        assert_eq!(l[0].argumento().unwrap(), "C:\\temp\\instalacion.log");
+        // Y LA PARTE SE GUARDA ENTERA, con el `id` dentro: el eco la devuelve tal
+        // cual, y reenviar los argumentos como CADENA en vez de objeto da un 400
+        // que parece un fallo de parseo.
+        assert_eq!(l[0].parte["id"], "call_bnf1kck9");
+        assert!(l[0].parte["function"]["arguments"].is_object(), "los argumentos dejaron de ser objeto");
+        // Una trama normal no trae ninguna.
+        assert!(llamadas_ollama(&json!({"message": {"content": "hola"}, "done": false})).is_empty());
+    }
+
+    #[test]
+    fn el_esquema_se_busca_donde_ollama_lo_pone_de_verdad() {
+        // LA CLAVE ES `_debug_info.rendered_template`. Leyendo `prompt` —que es lo
+        // que sugeria la documentacion— la sonda daba `false` para TODOS los
+        // modelos y el canal en local no se habria encendido nunca. Lo cazo la
+        // prueba de extremo a extremo, no una lectura.
+        let bueno = json!({
+            "model": "mistral:latest",
+            "_debug_info": {"rendered_template":
+                "[AVAILABLE_TOOLS] [{\"type\":\"function\",\"function\":{\"name\":\"readfile\"}},\
+                 {\"name\":\"listdir\"},{\"name\":\"readlines\"},{\"name\":\"pdf_search\"},\
+                 {\"name\":\"recall\"}][/AVAILABLE_TOOLS]"},
+            "done": true
+        });
+        assert!(esquema_en_el_render(&bueno.to_string()));
+        // Y el de `deepseek-r1:7b`, literal: la declaracion desaparece entera.
+        let malo = json!({
+            "model": "deepseek-r1:7b",
+            "_debug_info": {"rendered_template": "<｜User｜>.<｜Assistant｜>"},
+            "done": true
+        });
+        assert!(!esquema_en_el_render(&malo.to_string()), "un modelo que tira el esquema pasa");
+        // MEDIA DECLARACION TAMBIEN ES NO. Una plantilla que se quede con la
+        // primera herramienta deja al modelo sin las otras cuatro, y el prompt ya
+        // le ha quitado las etiquetas: es peor que no declarar nada.
+        let media = json!({"_debug_info": {"rendered_template": "tools: readfile"}, "done": true});
+        assert!(!esquema_en_el_render(&media.to_string()), "media declaracion pasa por entera");
+        // Y lo que no es JSON, o viene sin la clave, no sostiene nada.
+        assert!(!esquema_en_el_render("no soy json"));
+        assert!(!esquema_en_el_render(&json!({"prompt": "readfile listdir readlines pdf_search recall"}).to_string()),
+            "se lee la clave que la documentacion sugeria y no la que Ollama usa");
+    }
+
+    #[test]
+    fn la_sonda_no_se_cree_las_capacidades_y_no_guarda_el_no_se() {
+        // `capabilities` MIENTE: medido, los dos `deepseek-r1` dicen `tools` y su
+        // plantilla tira la declaracion. Lo que decide es el renderizado.
+        //
+        // Y UN SILENCIO NO SE GUARDA: un Ollama que no contesto una vez —cargando
+        // otro modelo en la VRAM— dejaria a ese modelo sin canal el resto de la
+        // sesion. Se contesta `false` para ese turno y se vuelve a preguntar.
+        let render = |n: &str| {
+            json!({"_debug_info": {"rendered_template": format!(
+                "{} readfile listdir readlines pdf_search recall", n)}}).to_string()
+        };
+        assert!(soporta_herramientas_con("modelo-de-prueba-si", || Some(render("tools:"))));
+        assert!(!soporta_herramientas_con("modelo-de-prueba-no", || Some("{}".to_string())));
+        assert!(!soporta_herramientas_con("modelo-callado", || None), "un silencio pasa por un si");
+        // Y lo sabido se recuerda sin volver a preguntar: el segundo cierre
+        // entraria en panico si se llamara.
+        assert!(soporta_herramientas_con("modelo-de-prueba-si", || panic!("volvio a preguntar")));
+        assert!(
+            soporta_herramientas_con("modelo-callado", || Some(render("tools:"))),
+            "el silencio se guardo: este modelo se queda sin canal el resto de la sesion"
+        );
+    }
+
+    #[test]
+    fn se_rescata_la_llamada_que_el_modelo_escribio_como_texto() {
+        // MEDIDO: `mistral:latest` saca la llamada por el canal UNA de seis veces.
+        // El resto escribe esto como respuesta, literal:
+        let texto = " [{\"name\":\"readfile\",\"arguments\":\
+                     {\"ruta\":\"C:\\\\Users\\\\eleue\\\\AppData\\\\Local\\\\Temp\\\\x.log\"}}]";
+        let l = llamadas_del_texto(texto);
+        assert_eq!(l.len(), 1, "no se rescato la llamada: {l:?}");
+        assert_eq!(l[0].nombre, "readfile");
+        assert!(l[0].argumento().unwrap().ends_with("x.log"), "{:?}", l[0].argumento());
+        // EL ECO SE SINTETIZA en la forma que su plantilla sabe leer, o la vuelta
+        // siguiente le llega torcida tambien.
+        assert_eq!(l[0].parte["function"]["name"], "readfile");
+        assert!(l[0].parte["function"]["arguments"].is_object());
+        // La forma anidada tambien, que es la que tiene delante en la declaracion.
+        assert_eq!(
+            llamadas_del_texto("{\"function\":{\"name\":\"listdir\",\"arguments\":{\"ruta\":\"C:\\\\\"}}}")
+                .len(),
+            1
+        );
+
+        // ── Y LO QUE NO ES UNA LLAMADA, NO LO ES ────────────────────────────
+        //
+        // Esto es lo que separa un rescate de volver al rascador. Un objeto JSON
+        // cualquiera en una respuesta —una tabla, un ejemplo de configuracion que
+        // Lucy esta ENSEÑANDO— no se ejecuta.
+        assert!(llamadas_del_texto("Para arreglarlo edita {\"logging\": {\"level\": \"debug\"}}").is_empty());
+        assert!(llamadas_del_texto("[{\"name\":\"Get-Service\",\"arguments\":{\"x\":1}}]").is_empty(),
+            "se ejecuta un nombre que no esta declarado");
+        assert!(llamadas_del_texto("[{\"name\":\"writefile\",\"arguments\":{\"ruta\":\"C:\\\\x\"}}]").is_empty(),
+            "se rescata una ESCRITURA, que no se declara nunca");
+        assert!(llamadas_del_texto("{\"name\":\"readfile\",\"arguments\":\"C:\\\\x\"}").is_empty(),
+            "unos argumentos que no son objeto pasan");
+        assert!(llamadas_del_texto("El servicio se detuvo con codigo 7041.").is_empty());
+        assert!(llamadas_del_texto("").is_empty());
+    }
+
+    #[test]
+    fn el_bucle_local_tiene_las_tres_cosas_que_no_se_pueden_probar_sin_servidor() {
+        // Tres propiedades del bucle que piden un Ollama para ejecutarse, y que si
+        // desaparecen no rompen ninguna prueba. Cada una cuesta dinero o silencio:
+        //
+        // 1. EL TOPE, y es el MISMO que el de la nube: lo que acota es cuantas
+        //    lecturas se sirven sin que el operador vea nada, y eso no depende de
+        //    quien contesta. Sin tope, un modelo que pida el mismo fichero en bucle
+        //    se lleva el turno entero.
+        // 2. `think: false` SOLO si el modelo razona: omitirlo deja que el servidor
+        //    lo ponga en true y el turno se va en razonamiento antes de la llamada;
+        //    mandarselo a uno que no razona es un 400.
+        // 3. LA GENERACION PERDIDA: si el modelo genero tokens y no llego ni texto
+        //    ni llamada, Ollama descarto la salida. Es un 200 con una burbuja
+        //    vacia, o sea el fallo que no se ve.
+        let f = include_str!("chat.rs");
+        let t = f.split("\npub fn start_ollama(").nth(1).expect("desaparecio start_ollama");
+        let turno = &t[..t.find("\n/// ").unwrap_or(t.len())];
+        assert!(
+            turno.contains("vueltas >= crate::cloud::TOPE_VUELTAS"),
+            "el bucle local se queda sin tope de lecturas"
+        );
+        assert!(
+            turno.contains("v.texto.is_empty() && v.pedidas.is_empty()"),
+            "la generacion que Ollama descarta vuelve a ser una burbuja vacia"
+        );
+        let p = f.split("\nfn una_vuelta_ollama(").nth(1).expect("desaparecio una_vuelta_ollama");
+        let vuelta = &p[..p.find("\npub fn ").unwrap_or(p.len())];
+        let gate = vuelta.find("if piensa {").expect("el razonamiento se manda sin preguntar");
+        let think = vuelta.find("body[\"think\"]").expect("ya no se apaga el razonamiento");
+        assert!(gate < think, "`think` se manda fuera de la condicion que lo protege");
+    }
+
+    #[test]
+    fn el_eco_vuelve_tal_como_llego_y_el_resultado_se_empareja_por_orden() {
+        // EL EMPAREJAMIENTO ES POR ORDEN: las plantillas de `qwen3` y de `mistral`
+        // no leen `tool_name` ni el `id`. Se mandan porque son baratos y algun
+        // modelo futuro los usara, pero lo que casa un resultado con su llamada es
+        // la posicion.
+        let lote: Vec<_> = ["readfile", "listdir"]
+            .iter()
+            .map(|n| {
+                let parte = json!({"id": format!("call_{n}"), "function": {
+                    "name": n, "arguments": {"ruta": "C:\\x"}}});
+                (
+                    crate::tools::Llamada {
+                        nombre: n.to_string(),
+                        args: json!({"ruta": "C:\\x"}),
+                        parte,
+                    },
+                    crate::tools::Cumplida {
+                        nombre: n.to_string(),
+                        args: "C:\\x".into(),
+                        bloque: format!("<TOOL_RESULT tool=\"{n}\">cuerpo</TOOL_RESULT>"),
+                        retenido: None,
+                        label: n.to_string(),
+                        ok: true,
+                    },
+                )
+            })
+            .collect();
+        let v = eco_ollama(&lote);
+        assert_eq!(v.len(), 3, "un eco y dos resultados");
+        assert_eq!(v[0]["role"], "assistant");
+        assert_eq!(v[0]["content"], "", "el eco va con content vacio, no ausente");
+        // VERBATIM, con el id dentro y los argumentos como OBJETO: reenviarlos como
+        // cadena da un 400 que parece un fallo de parseo.
+        assert_eq!(v[0]["tool_calls"][0], lote[0].0.parte);
+        assert!(v[0]["tool_calls"][1]["function"]["arguments"].is_object());
+        // Y UN RESULTADO POR LLAMADA, EN SU ORDEN.
+        assert_eq!(v[1]["role"], "tool");
+        assert_eq!(v[1]["tool_name"], "readfile");
+        assert_eq!(v[2]["tool_name"], "listdir");
+        assert!(v[1]["content"].as_str().unwrap().starts_with("<TOOL_RESULT"));
+        assert!(eco_ollama(&[]).is_empty());
+    }
+}
+
+/// Manos 4: el canal nativo en local, probado contra el Ollama de verdad.
+///
+/// ── LO QUE ESTO ES Y LA NUBE NO PUEDE SER ───────────────────────────────────
+///
+/// De Gemini, Anthropic y los compatibles con OpenAI solo se puede verificar la
+/// FORMA contra su documentacion: probar el canal pide una clave, gasta dinero del
+/// operador y no se puede meter en una suite. Ollama corre aqui, es gratis, y
+/// ademas tiene renderizado en seco. Asi que esta es la unica casa donde se puede
+/// ver una llamada de herramienta entrar por el codigo de Lucy y volver contestada.
+///
+/// Van con `#[ignore]` porque necesitan el servidor levantado y los modelos
+/// instalados:
+///
+/// ```text
+/// cargo test --lib -- --ignored manos_en_local --nocapture
+/// ```
+#[cfg(test)]
+mod manos_en_local {
+    use super::*;
+
+    /// Que modelos sostienen de verdad la declaracion, preguntandoselo a ellos.
+    ///
+    /// MEDIDO ASI EL 3-OCT-2026 contra Ollama 0.35.1: mistral y los dos qwen3 la
+    /// sostienen; los dos deepseek-r1 DICEN `tools` en sus capacidades y su
+    /// plantilla la tira. Es la razon de que la sonda renderice en vez de creerse
+    /// el catalogo.
+    #[test]
+    #[ignore = "instrumento: necesita Ollama levantado"]
+    fn que_modelos_sostienen_la_declaracion() {
+        let instalados = list_models();
+        assert!(!instalados.is_empty(), "Ollama no contesta o no hay modelos");
+        for m in &instalados {
+            // Los de embeddings no hablan, y preguntarselo da un 400.
+            if m.starts_with("nomic-embed") {
+                continue;
+            }
+            println!(
+                "{:<26} sostiene: {:<5} razona: {}",
+                m,
+                soporta_herramientas(m),
+                razona_ollama(m)
+            );
+        }
+    }
+
+    /// El canal entero: declaracion, llamada, puerta unica, sobre, eco y respuesta.
+    #[test]
+    #[ignore = "instrumento: necesita Ollama levantado y mistral instalado"]
+    fn una_lectura_de_verdad_entra_y_vuelve_contestada() {
+        let modelo = "mistral:latest";
+        assert!(
+            soporta_herramientas(modelo),
+            "{modelo} no sostiene la declaracion en esta maquina"
+        );
+
+        // Un fichero de verdad, con algo que el modelo no pueda adivinar.
+        let ruta = std::env::temp_dir().join("lucy-manos-local.log");
+        std::fs::write(&ruta, "2026-10-03 19:44:02  servicio Spooler detenido con codigo 7041\n")
+            .expect("no se pudo escribir el fichero de prueba");
+
+        let turnos = vec![
+            crate::turns::Turn {
+                who: crate::turns::Who::System,
+                text: "Eres Lucy, administradora de sistemas Windows. Usa tus herramientas \
+                       para leer ficheros en vez de pedirselos al operador."
+                    .into(),
+                images: Vec::new(),
+                origen: crate::turns::Origen::Arnes,
+            },
+            crate::turns::Turn::orden(format!(
+                "Lee el fichero {} y dime con que codigo se detuvo el servicio.",
+                ruta.display()
+            )),
+        ];
+
+        let rx = start_ollama(
+            modelo.to_string(),
+            turnos,
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        );
+        let mut texto = String::new();
+        let mut lecturas: Vec<crate::tools::Cumplida> = Vec::new();
+        let mut uso = crate::cloud::Uso::default();
+        let mut error = None;
+        let limite = std::time::Duration::from_secs(180);
+        loop {
+            match rx.recv_timeout(limite) {
+                Ok(ChatEvent::Token(t)) => texto.push_str(&t),
+                Ok(ChatEvent::Herramienta(c)) => lecturas.push(c),
+                Ok(ChatEvent::Usage(u)) => uso = u,
+                Ok(ChatEvent::Error(e)) => error = Some(e),
+                Ok(ChatEvent::Done) => break,
+                Ok(_) => {}
+                Err(e) => panic!("el turno no termino: {e}"),
+            }
+        }
+        println!("--- texto ---\n{texto}");
+        println!("--- uso: {uso:?}");
+        for c in &lecturas {
+            println!("--- lectura: {} «{}» ok={} ", c.nombre, c.args, c.ok);
+            println!("    sobre: {}", c.bloque.replace('\n', " | "));
+        }
+        assert!(error.is_none(), "el turno dio error: {error:?}");
+
+        // 1. LA LLAMADA LLEGO Y SE CUMPLIO POR LA PUERTA UNICA.
+        assert_eq!(lecturas.len(), 1, "se esperaba UNA lectura, llegaron {}", lecturas.len());
+        let c = &lecturas[0];
+        assert_eq!(c.nombre, "readfile");
+        assert!(c.ok, "la lectura fallo: {}", c.bloque);
+        // 2. CON SU SOBRE, que es donde viven el filtro de secretos y el escaner.
+        assert!(c.bloque.starts_with("<TOOL_RESULT tool=\"readfile\""), "{}", c.bloque);
+        assert!(c.bloque.contains("7041"), "el sobre no lleva lo leido: {}", c.bloque);
+        // 3. Y EL MODELO LO LEYO: la respuesta lleva el dato que solo estaba en el
+        // fichero. Es lo unico que prueba que el eco y el resultado volvieron en
+        // una forma que su plantilla entiende.
+        assert!(
+            texto.contains("7041"),
+            "el modelo no vio el resultado de su propia lectura: {texto}"
+        );
+        // 4. Y SE COBRO UNA VEZ, con las dos peticiones sumadas.
+        assert!(uso.entrada > 0, "no se apunto el gasto del turno");
+    }
 }
 
 /// Modelos instalados en Ollama (`GET /api/tags`). Bloqueante y rápido; devuelve
@@ -641,10 +1439,18 @@ mod el_contexto_que_se_le_pide_a_ollama {
     fn el_streaming_del_chat_pasa_por_trama_ollama() {
         // `trama_ollama` se prueba con tramas de verdad; esto fija que el chat
         // la use. El bucle leía las tramas a mano y tiraba el recuento.
+        //
+        // EL LECTOR SE MUDO A `una_vuelta_ollama`, que es la que manda UNA peticion
+        // y lee su NDJSON; `start_ollama` es ahora el bucle de vueltas. La guardia
+        // se muda con el: lo que vigila es que el lector no se escriba a mano, no
+        // en que funcion vive.
         let p = produccion(include_str!("chat.rs"));
-        let c = p.split("\npub fn start_ollama(").nth(1).expect("desaparecio start_ollama");
+        let c = p.split("\nfn una_vuelta_ollama(").nth(1).expect("desaparecio una_vuelta_ollama");
         let c = &c[..c.find("\npub fn ").unwrap_or(c.len())];
-        assert!(c.contains("for ev in trama_ollama(&v)"), "el chat vuelve a leer las tramas a mano");
+        assert!(
+            c.contains("for ev in trama_ollama(&trama)"),
+            "el chat vuelve a leer las tramas a mano"
+        );
     }
 
     #[test]
@@ -814,29 +1620,47 @@ mod el_contexto_que_se_le_pide_a_ollama {
         // mas abajo en este mismo modulo: el tramo que examinaba acababa siendo
         // el fichero casi entero, asi que comprobaba «aparece en algun sitio» y
         // no «aparece en la peticion». Cazaba el fallo por casualidad.
+        //
+        // Y SE MUDO CON EL CUERPO: quien arma la peticion es `una_vuelta_ollama`
+        // desde que el chat tiene bucle de vueltas. Por eso el ancla es su firma y
+        // el calculo se mira con el nombre que tiene ahi el modelo, que es prestado.
         let fuente = include_str!("chat.rs");
-        let firma = "\npub fn start_ollama(";
-        assert_eq!(fuente.matches(firma).count(), 1, "la firma de start_ollama ya no es unica");
-        let tras = fuente.split(firma).nth(1).expect("ya no existe start_ollama");
+        let firma = "\nfn una_vuelta_ollama(";
+        assert_eq!(fuente.matches(firma).count(), 1, "la firma de una_vuelta_ollama ya no es unica");
+        let tras = fuente.split(firma).nth(1).expect("ya no existe una_vuelta_ollama");
         // Desde la firma hasta la llamada: justo el trozo que arma el cuerpo.
-        let arma = &tras[..tras.find("ureq::post").expect("start_ollama ya no hace la peticion")];
+        let arma =
+            &tras[..tras.find("ureq::post").expect("una_vuelta_ollama ya no hace la peticion")];
         assert!(
             arma.contains("\"num_ctx\""),
-            "el cuerpo de start_ollama sale sin num_ctx:\n{arma}"
+            "el cuerpo de la peticion sale sin num_ctx:\n{arma}"
         );
         assert!(
-            arma.contains("num_ctx_para(&model, tamano)"),
+            arma.contains("num_ctx_para(model, tamano)"),
             "se manda un num_ctx que no sale de la funcion que lo calcula por modelo"
         );
-        // Y que el tamano NO se mida sobre el JSON ya serializado: ahi las
+        // Y QUE EL TAMANO NO SE MIDA SOBRE EL JSON YA SERIALIZADO: ahi las
         // imagenes van en base64, y una captura de 200 KB medida asi son 266.722
         // caracteres — el techo, por una imagen que en tokens vale mil.
+        //
+        // ESTO SE MIRA EN `start_ollama` Y NO EN LA PETICION, porque el tamano se
+        // calcula UNA vez por turno y la peticion lo recibe prestado: con tres
+        // vueltas de herramienta, medirlo en cada una recargaria el modelo a mitad
+        // de turno. Las dos mitades de la pieza tienen que estar en su sitio, y por
+        // eso la guardia mira los dos sitios.
+        let turno = fuente
+            .split("
+pub fn start_ollama(")
+            .nth(1)
+            .expect("ya no existe start_ollama");
+        let turno = &turno[..turno.find("
+/// ").unwrap_or(turno.len())];
         assert!(
-            !arma.contains("msgs.iter().map(|m| m.to_string()"),
+            !turno.contains("msgs.iter().map(|m| m.to_string()"),
             "el tamano se vuelve a medir sobre el base64 de las imagenes"
         );
         assert!(
-            arma.contains("TOKENS_POR_IMAGEN"),
+            turno.contains("TOKENS_POR_IMAGEN"),
             "las imagenes ya no se cuentan por lo que gastan en tokens"
         );
     }

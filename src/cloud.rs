@@ -233,8 +233,9 @@ pub fn start_cancellable(
 /// Por `start_cancellable` pasan el generador de títulos, las sugerencias de la
 /// paleta y tres explicaciones de NexShell: prompts de dos líneas, sin carril y
 /// sin bucle. Declararles `readfile` sería invitar a un modelo a leer ficheros
-/// del disco para ponerle nombre a una conversación, y encima se pagaría la
-/// declaración —cinco esquemas con su descripción— en cada título.
+/// del disco para ponerle nombre a una conversación, y encima se pagarían los 511
+/// tokens de la declaración —medidos, ver `herramientas_json`— en cada título y en
+/// cada tanda de atajos de la paleta, que se piden solos.
 ///
 /// Un interruptor global no podía separarlos: el título se pide en el mismo
 /// proceso y en el mismo segundo que el turno. Lo descubrió el compilador al
@@ -522,6 +523,17 @@ pub fn set_nativas(v: bool) {
 /// decide también si el prompt le habla de un canal o del otro: ver
 /// `prompt::Ctx::nativas`.
 ///
+/// LO QUE CUESTA, MEDIDO (ver el instrumento `cuanto_pesa_declarar_las_herramientas`):
+/// la declaración son **2.044 caracteres, ~511 tokens**, y viaja en TODAS las
+/// peticiones de un turno con herramientas. A cambio, la sección de acciones del
+/// prompt se queda sin la lista de etiquetas de lectura y adelgaza 656 caracteres,
+/// así que el neto es **+1.388 caracteres, ~+347 tokens por petición** — un 6,5%
+/// sobre los 5.341 tokens de entrada que mide de media una llamada de este equipo.
+///
+/// Y el trato sale a favor por una razón que no está en esa cifra: una lectura
+/// cumplida DENTRO de la petición ahorra un turno entero, o sea otros ~5.341 tokens
+/// de entrada. Una sola lectura paga el recargo de quince turnos.
+///
 /// SOLO LAS DE LECTURA. `writefile` y `editfile` no se declaran, y no es un
 /// olvido: escribir en el disco de alguien pasa por la puerta del operador o por
 /// el guardrail —ver la cabecera de `tools`— y declararlas aquí sería meter la
@@ -557,10 +569,127 @@ pub fn herramientas_json(p: Provider) -> Option<serde_json::Value> {
                 .collect();
             Some(serde_json::json!([{ "functionDeclarations": fns }]))
         }
-        // Anthropic y los compatibles con OpenAI aceptan herramientas nativas y
-        // todavía no se les declaran: cada uno tiene su forma de pedirlas y de
-        // devolver el resultado, y una forma sin probar contra su API es una
-        // forma rota. Entran en sus fases, ver el plan de Manos.
+        // ── OLLAMA, EN LA FORMA DE OPENAI ANIDADA ───────────────────────────
+        //
+        // `tools` en la raíz, con `{"type":"function","function":{…}}`. Se manda
+        // `type` siempre y con descripción y parámetros completos: la API los
+        // acepta vacíos y algunas plantillas los copian VERBATIM al prompt, así
+        // que un `"type":""` acaba delante de los ojos del modelo.
+        //
+        // Y CADA UNA CON AL MENOS UN PARÁMETRO. El parser de Ollama no sabe leer
+        // una llamada sin la clave `arguments` y la descarta entera; las cinco de
+        // lectura tienen el suyo, así que esto hoy es una propiedad y no una
+        // comprobación — la fija el test del catálogo.
+        //
+        // Quién puede usarla no se decide aquí: `capabilities` dice `tools` en
+        // modelos cuya plantilla tira la declaración. Ver `chat::soporta_herramientas`.
+        Provider::Ollama => {
+            let fns: Vec<serde_json::Value> = crate::tools::ESQUEMAS
+                .iter()
+                .map(|e| {
+                    serde_json::json!({
+                        "type": "function",
+                        "function": {
+                            "name": e.nombre,
+                            "description": e.para,
+                            "parameters": {
+                                "type": "object",
+                                "properties": {
+                                    e.parametro: {
+                                        "type": "string",
+                                        "description": e.formato,
+                                    }
+                                },
+                                "required": [e.parametro],
+                            }
+                        }
+                    })
+                })
+                .collect();
+            Some(serde_json::Value::Array(fns))
+        }
+        // ── ANTHROPIC: LISTA PLANA, Y EL ESQUEMA SE LLAMA `input_schema` ─────
+        //
+        // Sin envoltorio y sin `type: "custom"`. `description` es opcional en la
+        // referencia y se manda siempre: su propia documentación insiste en que sea
+        // lo más detallada posible, porque es lo único que el modelo tiene para
+        // decidir cuándo usarla.
+        //
+        // NADA DE `strict: true`. Existe, pero compila el esquema a una gramática y
+        // solo admite un subconjunto de JSON Schema —`additionalProperties: false`
+        // obligatorio en cada objeto, ni `minLength` ni `maximum` ni recursión—, así
+        // que encenderlo sin tocar el esquema son 400 sistemáticos.
+        Provider::Anthropic => {
+            let fns: Vec<serde_json::Value> = crate::tools::ESQUEMAS
+                .iter()
+                .map(|e| {
+                    serde_json::json!({
+                        "name": e.nombre,
+                        "description": e.para,
+                        "input_schema": {
+                            "type": "object",
+                            "properties": {
+                                e.parametro: {
+                                    "type": "string",
+                                    "description": e.formato,
+                                }
+                            },
+                            "required": [e.parametro],
+                        }
+                    })
+                })
+                .collect();
+            Some(serde_json::Value::Array(fns))
+        }
+        // ── OPENAI Y xAI: LA FORMA ANIDADA ──────────────────────────────────
+        //
+        // `{"type":"function","function":{…}}`. La PLANA —`{"type":"function",
+        // "name":…}`— es la de la API de Responses, que es otra, y es la que sale en
+        // los ejemplos de las dos guías: copiarla de ahí es el error fácil.
+        //
+        // Y NO SE MANDA `tool_choice`: con `tools` presente el defecto ya es `auto`,
+        // que es lo que se quiere. Tampoco `parallel_tool_calls`, que está activado
+        // de serie.
+        //
+        // DEEPSEEK Y NVIDIA QUEDAN FUERA, y no por falta de ganas:
+        //
+        // - DeepSeek, con `tools` en la petición, exige que se le devuelva el
+        //   `reasoning_content` de TODOS los turnos anteriores —incluso de los que no
+        //   llamaron a nada— o contesta 400. Eso pide que `Turn` guarde un campo que
+        //   hoy no existe, o sea otra fase.
+        // - NVIDIA no fija el formato: remite a vLLM, el troceado lo decide el
+        //   parser de cada modelo, las herramientas están apagadas de serie en
+        //   autoalojado y su propia documentación avisa de que el modelo puede
+        //   serializar la llamada como texto.
+        //
+        // Los dos se quedan con las etiquetas, que les funcionan. Y de los dos hay
+        // cero llamadas en la base de este equipo, así que lo que se pospone no lo
+        // usa nadie.
+        Provider::OpenAi | Provider::Xai => {
+            let fns: Vec<serde_json::Value> = crate::tools::ESQUEMAS
+                .iter()
+                .map(|e| {
+                    serde_json::json!({
+                        "type": "function",
+                        "function": {
+                            "name": e.nombre,
+                            "description": e.para,
+                            "parameters": {
+                                "type": "object",
+                                "properties": {
+                                    e.parametro: {
+                                        "type": "string",
+                                        "description": e.formato,
+                                    }
+                                },
+                                "required": [e.parametro],
+                            }
+                        }
+                    })
+                })
+                .collect();
+            Some(serde_json::Value::Array(fns))
+        }
         _ => None,
     }
 }
@@ -580,7 +709,25 @@ pub fn herramientas_json(p: Provider) -> Option<serde_json::Value> {
 /// Lo que NO decide es quién tiene derecho a declararlas: eso es la puerta por la
 /// que se entra, `start_con_herramientas`.
 pub fn declara_herramientas(model: &str) -> bool {
-    nativas() && herramientas_json(provider_of(model)).is_some()
+    if !nativas() {
+        return false;
+    }
+    match provider_of(model) {
+        // ── EN LOCAL NO BASTA CON QUE EXISTA LA FORMA ───────────────────────
+        //
+        // Un modelo de Ollama puede declarar la capacidad `tools` y tirar la
+        // declaración en su plantilla: medido en esta máquina, `deepseek-r1` deja
+        // un prompt renderizado de 254 caracteres sin rastro del esquema y
+        // contestaría 200 sin llamar a nada, para siempre. Así que aquí se
+        // pregunta a la sonda, que lo comprueba una vez por sesión renderizando en
+        // seco. Ver `chat::soporta_herramientas`.
+        //
+        // SÍ, HACE E/S: la misma que `ventana_de`, cacheada igual y por la misma
+        // razón —lo que hay instalado depende de la máquina— y se llama desde el
+        // hilo del turno, nunca desde el que pinta.
+        Provider::Ollama => crate::chat::soporta_herramientas(model),
+        p => herramientas_json(p).is_some(),
+    }
 }
 
 /// Las llamadas nativas que trae una trama. Vacío en la inmensa mayoría.
@@ -620,6 +767,184 @@ pub fn llamadas(p: Provider, v: &serde_json::Value) -> Vec<crate::tools::Llamada
         .unwrap_or_default()
 }
 
+/// Una llamada A MEDIO LLEGAR.
+///
+/// ── POR QUÉ HACE FALTA, Y SOLO EN DOS CASAS ─────────────────────────────────
+///
+/// Gemini manda la llamada entera en una trama y Ollama también —medido, con los
+/// argumentos ya en forma de objeto—. Anthropic y los compatibles con OpenAI NO:
+/// mandan los argumentos como trozos de JSON SIN PARSEAR que hay que concatenar, y
+/// los cortes caen en medio de los tokens. Un lector que parsee un trozo produce
+/// argumentos a medias, y uno que cree una llamada por trama produce llamadas
+/// repetidas.
+#[derive(Debug, Default)]
+struct EnObras {
+    /// El identificador que la casa le dio, para devolverlo en el resultado.
+    id: String,
+    nombre: String,
+    /// Los trozos, pegados. Se parsea UNA vez, al cerrar.
+    json: String,
+}
+
+/// Junta en `obras` lo que trae esta trama, y devuelve lo que YA queda cerrado.
+///
+/// LA CLAVE DEL MAPA ES EL ÍNDICE que da la propia casa, y es un mapa y no una
+/// lista: el acumulador de ejemplo de OpenAI usa la posición en el array del delta
+/// y se corrompe con índices desordenados o dispersos.
+fn junta_llamadas(
+    p: Provider,
+    v: &serde_json::Value,
+    obras: &mut std::collections::BTreeMap<u64, EnObras>,
+) -> Vec<crate::tools::Llamada> {
+    match p {
+        // Las dos que mandan la llamada entera: no hay nada que juntar.
+        Provider::Gemini | Provider::Ollama => llamadas(p, v),
+        Provider::Anthropic => {
+            let i = v.get("index").and_then(|i| i.as_u64());
+            match v.get("type").and_then(|t| t.as_str()) {
+                Some("content_block_start") => {
+                    let b = v.get("content_block");
+                    if b.and_then(|b| b.get("type")).and_then(|t| t.as_str()) == Some("tool_use") {
+                        if let (Some(i), Some(b)) = (i, b) {
+                            obras.insert(
+                                i,
+                                EnObras {
+                                    id: cadena(b.get("id")),
+                                    nombre: cadena(b.get("name")),
+                                    // El `input` del arranque suele venir vacío y los
+                                    // argumentos llegan en los deltas. Si no llega
+                                    // ninguno, esto es lo que hay.
+                                    json: match b.get("input") {
+                                        Some(x) if x.is_object() && x != &serde_json::json!({}) => {
+                                            x.to_string()
+                                        }
+                                        _ => String::new(),
+                                    },
+                                },
+                            );
+                        }
+                    }
+                    Vec::new()
+                }
+                Some("content_block_delta") => {
+                    if v.get("delta").and_then(|d| d.get("type")).and_then(|t| t.as_str())
+                        == Some("input_json_delta")
+                    {
+                        if let (Some(i), Some(t)) = (
+                            i,
+                            v.get("delta").and_then(|d| d.get("partial_json")).and_then(|x| x.as_str()),
+                        ) {
+                            // El primer trozo puede ser cadena vacía y eso NO
+                            // significa que haya acabado.
+                            if let Some(o) = obras.get_mut(&i) {
+                                o.json.push_str(t);
+                            }
+                        }
+                    }
+                    Vec::new()
+                }
+                // Y NO SE CIERRA AQUÍ, aunque `content_block_stop` diga que el
+                // bloque acabó. Cerrarlo aquí Y al final del flujo eran dos caminos
+                // para lo mismo que se tapaban entre sí: lo dijo una pareja de
+                // mutaciones que sobrevivieron por separado. El del final no se
+                // puede quitar —los compatibles con OpenAI no tienen evento de
+                // cierre— y éste no añadía nada: los índices de Anthropic no se
+                // reutilizan dentro de un mensaje, y un JSON completo parsea igual
+                // ahora que tres tramas después.
+                _ => Vec::new(),
+            }
+        }
+        // Los compatibles con OpenAI: se junta y no se cierra nada hasta el final
+        // del flujo. Ver `cierra_pendientes`.
+        _ => {
+            let Some(arr) = v
+                .get("choices")
+                .and_then(|c| c.get(0))
+                .and_then(|c| c.get("delta"))
+                .and_then(|d| d.get("tool_calls"))
+                .and_then(|t| t.as_array())
+            else {
+                return Vec::new();
+            };
+            for l in arr {
+                // El índice es el ÚNICO campo obligatorio de la entrada. Sin él, la
+                // trama está mal y se tira: inventarle un cero juntaría dos llamadas
+                // distintas en una.
+                let Some(i) = l.get("index").and_then(|i| i.as_u64()) else { continue };
+                let o = obras.entry(i).or_default();
+                // El `id` y el `name` vienen en el PRIMER trozo de cada llamada y no
+                // se repiten; los argumentos se concatenan. Un delta posterior puede
+                // traer solo `{index, function:{arguments}}`.
+                if o.id.is_empty() {
+                    o.id = cadena(l.get("id"));
+                }
+                let f = l.get("function");
+                if o.nombre.is_empty() {
+                    o.nombre = cadena(f.and_then(|f| f.get("name")));
+                }
+                if let Some(t) = f.and_then(|f| f.get("arguments")).and_then(|a| a.as_str()) {
+                    o.json.push_str(t);
+                }
+            }
+            Vec::new()
+        }
+    }
+}
+
+/// Lo que quede a medias al acabar el flujo.
+///
+/// En los compatibles con OpenAI es LO NORMAL: no hay un evento que cierre cada
+/// llamada, así que se cierran todas al final. En Anthropic esto es una red: si un
+/// `content_block_stop` no llegó, más vale una llamada cerrada aquí que una perdida.
+fn cierra_pendientes(
+    p: Provider,
+    obras: &mut std::collections::BTreeMap<u64, EnObras>,
+) -> Vec<crate::tools::Llamada> {
+    std::mem::take(obras).into_values().filter_map(|o| cerrada(p, o)).collect()
+}
+
+/// Una llamada acumulada, ya con sus argumentos parseados. `None` si no cierra.
+///
+/// QUE EL JSON NO CIERRE ES UN CASO REAL, no una paranoia: un turno cortado por el
+/// tope de salida deja los argumentos a medias, y una llamada de herramienta no se
+/// puede recuperar a trozos. Se tira, y el modelo la volverá a pedir — que es mucho
+/// mejor que leer el fichero que diga un JSON reparado a mano.
+fn cerrada(p: Provider, o: EnObras) -> Option<crate::tools::Llamada> {
+    if o.nombre.is_empty() {
+        return None;
+    }
+    let args: serde_json::Value = if o.json.trim().is_empty() {
+        serde_json::json!({})
+    } else {
+        serde_json::from_str(&o.json).ok()?
+    };
+    if !args.is_object() {
+        return None;
+    }
+    // LA PARTE, EN LA FORMA DE SU CASA, porque es lo que se devuelve en el eco. Aquí
+    // sí se arma a mano —al contrario que en Gemini y Ollama, donde llega hecha— y
+    // ésa es la razón de que Anthropic necesite además tirar los bloques de
+    // pensamiento: lo que no se recibió entero no se puede devolver entero.
+    let parte = match p {
+        Provider::Anthropic => {
+            serde_json::json!({ "type": "tool_use", "id": o.id, "name": o.nombre, "input": args })
+        }
+        // Y aquí los argumentos van como CADENA, al contrario que en Ollama, donde
+        // mandarlos así da un 400.
+        _ => serde_json::json!({
+            "id": o.id,
+            "type": "function",
+            "function": { "name": o.nombre, "arguments": args.to_string() }
+        }),
+    };
+    Some(crate::tools::Llamada { nombre: o.nombre, args, parte })
+}
+
+/// Una cadena de un campo que puede no estar.
+fn cadena(v: Option<&serde_json::Value>) -> String {
+    v.and_then(|x| x.as_str()).unwrap_or_default().to_string()
+}
+
 /// El par que cierra un lote de llamadas: lo que el modelo pidió y lo que se le
 /// contesta, en la forma de su casa.
 ///
@@ -637,8 +962,80 @@ pub fn llamadas(p: Provider, v: &serde_json::Value) -> Vec<crate::tools::Llamada
 pub fn eco_y_respuesta(
     p: Provider,
     lote: &[(crate::tools::Llamada, crate::tools::Cumplida)],
+    texto: &str,
 ) -> Vec<serde_json::Value> {
-    if !matches!(p, Provider::Gemini) || lote.is_empty() {
+    if lote.is_empty() {
+        return Vec::new();
+    }
+    // ── ANTHROPIC ───────────────────────────────────────────────────────────
+    //
+    // El eco va PRIMERO y los `tool_result` VAN PRIMEROS DENTRO de su turno:
+    // cualquier texto detrás de ellos, nunca delante, o es un 400.
+    //
+    // Y SE TIRAN TODOS LOS BLOQUES DE PENSAMIENTO, a propósito. Su API valida la
+    // firma de cada bloque `thinking` contra el prefijo entero —el `system`, el
+    // `tools` y todos los mensajes anteriores— y la devuelve rechazada si algo
+    // cambió; además hay que devolverlos SIN TOCAR, incluidos los que llegan con el
+    // texto vacío y solo la firma dentro. Esta caja lee el flujo y no guarda los
+    // bloques enteros, así que devolver uno a medias sería el 400 garantizado.
+    //
+    // Su propia documentación da esta salida con todas las letras: «If you never
+    // send thinking blocks back, the prefix check has nothing to reject». El precio
+    // es que el modelo pierde su razonamiento de la vuelta anterior dentro del
+    // turno. Lo que NO vale nunca es quedarse con unos y tirar otros: quitar uno del
+    // medio invalida todos los que vengan después.
+    if matches!(p, Provider::Anthropic) {
+        let mut eco: Vec<serde_json::Value> = Vec::new();
+        if !texto.trim().is_empty() {
+            eco.push(serde_json::json!({ "type": "text", "text": texto }));
+        }
+        eco.extend(lote.iter().map(|(l, _)| l.parte.clone()));
+        let resultados: Vec<serde_json::Value> = lote
+            .iter()
+            .map(|(l, c)| {
+                serde_json::json!({
+                    "type": "tool_result",
+                    "tool_use_id": l.parte.get("id").and_then(|i| i.as_str()).unwrap_or(""),
+                    // El sobre, como en todas: ahí viven el filtro de secretos y el
+                    // escáner de veneno.
+                    "content": c.bloque,
+                    // `is_error` cuando la lectura falló, con el motivo dentro del
+                    // sobre. Sin esto, un fichero que no existe se lee como un
+                    // fichero vacío y el modelo sigue adelante sobre nada.
+                    "is_error": !c.ok,
+                })
+            })
+            .collect();
+        return vec![
+            serde_json::json!({ "role": "assistant", "content": eco }),
+            serde_json::json!({ "role": "user", "content": resultados }),
+        ];
+    }
+    // ── OPENAI Y xAI ────────────────────────────────────────────────────────
+    //
+    // El eco del `assistant` con sus `tool_calls`, y DETRÁS un mensaje por llamada.
+    // Sin el eco es un 400: «messages with role 'tool' must be a response to a
+    // preceeding message with 'tool_calls'» —la falta de ortografía es suya—.
+    //
+    // El mensaje `tool` lleva exactamente tres campos y los tres obligatorios:
+    // `role`, `tool_call_id` y `content`. Nada de `name`, que no está en su
+    // contrato; y `content` vacío antes que ausente.
+    if matches!(p, Provider::OpenAi | Provider::Xai) {
+        let mut v = vec![serde_json::json!({
+            "role": "assistant",
+            "content": texto,
+            "tool_calls": lote.iter().map(|(l, _)| l.parte.clone()).collect::<Vec<_>>(),
+        })];
+        v.extend(lote.iter().map(|(l, c)| {
+            serde_json::json!({
+                "role": "tool",
+                "tool_call_id": l.parte.get("id").and_then(|i| i.as_str()).unwrap_or(""),
+                "content": c.bloque,
+            })
+        }));
+        return v;
+    }
+    if !matches!(p, Provider::Gemini) {
         return Vec::new();
     }
     // EL ECO ES LA PARTE QUE LLEGÓ, LITERAL. Armarla con los dos campos que
@@ -697,7 +1094,12 @@ fn rechazo_de_herramientas(error: &str) -> bool {
 /// vueltas son dieciséis mil tokens en un turno. Tres es lo que deja encadenar
 /// «lista la carpeta → lee el fichero → lee el tramo que faltaba», que es la
 /// secuencia real de un log, y la cuarta la tiene que pedir hablando.
-const TOPE_VUELTAS: u32 = 3;
+///
+/// LO MIRA TAMBIEN LA CAJA DE OLLAMA, que tiene su propio bucle porque su
+/// transporte es otro —NDJSON contra SSE, y otro cuerpo—. El tope es el mismo a
+/// propósito: lo que acota es cuántas lecturas se le sirven sin que el operador
+/// vea nada, y eso no depende de quién contesta.
+pub(crate) const TOPE_VUELTAS: u32 = 3;
 
 fn split_system(turns: &[Turn]) -> (String, &[Turn]) {
     match turns.first() {
@@ -951,6 +1353,10 @@ struct Vuelta {
     motivo: Option<String>,
     /// Las lecturas que el modelo ha pedido por el canal nativo.
     pedidas: Vec<crate::tools::Llamada>,
+    /// Lo que dijo, entero. Hace falta para el eco: Anthropic y los compatibles con
+    /// OpenAI quieren el turno del asistente de vuelta, y un turno de asistente sin
+    /// su texto es un turno distinto del que hubo.
+    texto: String,
     /// Se acabó por fuera: el operador pulsó Detener o la pestaña se cerró. No es
     /// un error y no hay nada más que mandar.
     corto: bool,
@@ -1093,11 +1499,21 @@ fn una_vuelta(
     let cuerpo = body.to_string();
     let Some(resp) = con_reintentos(p, req, &cuerpo, stop)? else {
         // Se pulso Detener mientras se esperaba a reintentar.
-        return Ok(Vuelta { tokens: 0, motivo: None, pedidas: Vec::new(), corto: true });
+        return Ok(Vuelta {
+            tokens: 0,
+            motivo: None,
+            pedidas: Vec::new(),
+            texto: String::new(),
+            corto: true,
+        });
     };
 
     let reader = BufReader::new(resp.into_reader());
-    let mut v = Vuelta { tokens: 0, motivo: None, pedidas: Vec::new(), corto: false };
+    let mut v =
+        Vuelta { tokens: 0, motivo: None, pedidas: Vec::new(), texto: String::new(), corto: false };
+    // Las llamadas a medio llegar de ESTA vuelta. Vacío en Gemini y en Ollama, que
+    // las mandan enteras; con cosas dentro en las otras dos. Ver `EnObras`.
+    let mut obras: std::collections::BTreeMap<u64, EnObras> = std::collections::BTreeMap::new();
 
     for line in reader.lines() {
         let line = line.map_err(|e| format!("Se cortó el flujo de {}: {e}", p.label()))?;
@@ -1143,10 +1559,11 @@ fn una_vuelta(
         // llevar las dos cosas —Gemini manda la frase y la llamada en partes
         // distintas del mismo mensaje— y lo que las separa es el campo en el que
         // vienen, no un rascador.
-        v.pedidas.extend(llamadas(p, &valor));
+        v.pedidas.extend(junta_llamadas(p, &valor, &mut obras));
         if let Some(t) = extract_delta(p, &valor) {
             if !t.is_empty() {
                 v.tokens += 1;
+                v.texto.push_str(&t);
                 if tx.send(ChatEvent::Token(t)).is_err() {
                     // El receptor se fue —se cerró la pestaña— y no tiene
                     // sentido seguir consumiendo el flujo.
@@ -1157,6 +1574,10 @@ fn una_vuelta(
             }
         }
     }
+    // LO QUE QUEDE A MEDIAS, CERRADO AQUÍ. En los compatibles con OpenAI es lo
+    // normal —no hay evento que cierre cada llamada— y en Anthropic es la red por si
+    // un `content_block_stop` no llegó.
+    v.pedidas.extend(cierra_pendientes(p, &mut obras));
     // LA VUELTA SE CIERRA AQUÍ, y es lo que hace que un turno con tres lecturas
     // no cobre la última tres veces: dentro de una vuelta el uso se FUNDE por
     // campo —Gemini manda el acumulado en cada trama— y entre vueltas se SUMA.
@@ -1254,7 +1675,7 @@ fn stream(
                 return Ok(());
             }
         }
-        nativos.extend(eco_y_respuesta(p, &lote));
+        nativos.extend(eco_y_respuesta(p, &lote, &v.texto));
     }
 
     // ── LA RESPUESTA LLEGÓ, PERO NO ENTERA ──────────────────────────────────
@@ -1601,7 +2022,21 @@ pub fn stop_reason(p: Provider, v: &serde_json::Value) -> Option<String> {
             .to_string(),
     };
     // `stop` y `end_turn` son el final normal y no explican nada.
-    if matches!(s.to_lowercase().as_str(), "stop" | "end_turn" | "") {
+    //
+    // Y `tool_use` / `tool_calls` TAMPOCO SON UN CORTE, que es lo que serían sin
+    // esta línea: el modelo acabó su turno para que el arnés corra una lectura y la
+    // conversación sigue dentro de la misma petición. Pintarlo pegado al mensaje
+    // —«la respuesta se cortó (tool_use)»— saldría en CADA turno con herramientas y
+    // diría algo falso.
+    //
+    // Lo que sí hay que vigilar —no ejecutar una llamada a medias— no se mira aquí
+    // sino en los argumentos: si el JSON no cierra, la llamada no se cumple. Es más
+    // fuerte que fiarse de este campo, porque cada casa lo llama distinto y un corte
+    // por `max_tokens` deja el JSON abierto de todas formas.
+    if matches!(
+        s.to_lowercase().as_str(),
+        "stop" | "end_turn" | "" | "tool_use" | "tool_calls"
+    ) {
         None
     } else {
         Some(s)
@@ -2699,8 +3134,69 @@ mod herramientas_nativas {
         //
         // Y GEMINI ES LA PRIMERA PORQUE ES LA QUE SE USA: 1.947 de las 2.044
         // llamadas que lleva este equipo en dos meses.
-        for p in [Provider::Anthropic, Provider::OpenAi, Provider::DeepSeek, Provider::Ollama] {
-            assert!(herramientas_json(p).is_none(), "{p:?} declara una forma sin probar");
+        // ── LAS DOS QUE SE QUEDAN FUERA, Y NO POR OLVIDO ────────────────────
+        //
+        // DeepSeek, con `tools` en la peticion, exige que se le devuelva el
+        // `reasoning_content` de TODOS los turnos anteriores —incluso de los que no
+        // llamaron a nada— o 400: eso pide un campo en `Turn` que hoy no existe.
+        // NVIDIA no fija el formato —remite a vLLM, y el troceado lo decide el
+        // parser de cada modelo— y hasta avisa de que el modelo puede serializar la
+        // llamada como texto. Los dos se quedan con las etiquetas, que les
+        // funcionan, y de los dos hay cero llamadas en la base de este equipo.
+        for p in [Provider::DeepSeek, Provider::Nvidia] {
+            assert!(herramientas_json(p).is_none(), "{p:?} declara una forma sin cerrar");
+        }
+        // ── ANTHROPIC: LISTA PLANA Y `input_schema` ─────────────────────────
+        let a = herramientas_json(Provider::Anthropic).expect("Anthropic no declara nada");
+        let fns = a.as_array().expect("Anthropic quiere una lista plana");
+        assert_eq!(fns.len(), crate::tools::ESQUEMAS.len());
+        for (f, e) in fns.iter().zip(crate::tools::ESQUEMAS) {
+            assert_eq!(f["name"], e.nombre);
+            assert_eq!(f["input_schema"]["type"], "object");
+            assert_eq!(f["input_schema"]["required"][0], e.parametro);
+            // Ni `parameters` —que es como se llama en las otras tres— ni
+            // `strict`, que compila el esquema a una gramatica y pide un
+            // subconjunto de JSON Schema que este no cumple.
+            assert!(f.get("parameters").is_none(), "se le manda el nombre de otra casa");
+            assert!(f.get("strict").is_none(), "se enciende strict sin tocar el esquema");
+        }
+        // ── OPENAI Y xAI: LA FORMA ANIDADA, no la plana de Responses ────────
+        for p in [Provider::OpenAi, Provider::Xai] {
+            let o = herramientas_json(p).unwrap_or_else(|| panic!("{p:?} no declara nada"));
+            let fns = o.as_array().expect("quiere una lista");
+            for (f, e) in fns.iter().zip(crate::tools::ESQUEMAS) {
+                assert_eq!(f["type"], "function");
+                assert_eq!(f["function"]["name"], e.nombre);
+                assert_eq!(f["function"]["parameters"]["required"][0], e.parametro);
+                // La forma PLANA es la de la API de Responses, que es otra, y es la
+                // que sale en los ejemplos de sus dos guias.
+                assert!(f.get("name").is_none(), "{p:?} declara en la forma plana");
+            }
+        }
+        // ── Y OLLAMA, QUE SÍ: EN LA FORMA DE OPENAI ANIDADA ─────────────────
+        //
+        // Es la segunda casa, y la única cuyo formato está medido contra el
+        // servidor de verdad y no solo contra la documentación: `_debug_render_only`
+        // enseña el prompt sin generar un token. Ver `chat::soporta_herramientas`.
+        let o = herramientas_json(Provider::Ollama).expect("Ollama no declara nada");
+        let fns = o.as_array().expect("Ollama quiere una lista en la raíz");
+        assert_eq!(fns.len(), crate::tools::ESQUEMAS.len());
+        for (f, e) in fns.iter().zip(crate::tools::ESQUEMAS) {
+            // `type` SIEMPRE, y la función anidada: la forma plana es la de la API
+            // de Responses de OpenAI, que no es esta.
+            assert_eq!(f["type"], "function");
+            assert_eq!(f["function"]["name"], e.nombre);
+            assert_eq!(f["function"]["description"], e.para);
+            assert_eq!(f["function"]["parameters"]["required"][0], e.parametro);
+            // Y NINGUNA SIN PARÁMETRO: el parser de Ollama no sabe leer una
+            // llamada sin la clave `arguments` y la descarta entera, así que una
+            // herramienta sin argumentos declarados sería una que no se puede
+            // pedir en local.
+            assert!(
+                f["function"]["parameters"]["properties"][e.parametro].is_object(),
+                "«{}» se declara sin parámetro en local",
+                e.nombre
+            );
         }
         let t = herramientas_json(Provider::Gemini).expect("Gemini no declara nada");
         let fns = t[0]["functionDeclarations"].as_array().expect("sin functionDeclarations");
@@ -2785,7 +3281,7 @@ mod herramientas_nativas {
         assert_eq!(l[0].parte, parte_original, "la parte no se guardo tal cual");
 
         let lote = vec![(l[0].clone(), cumplida("readfile"))];
-        let v = eco_y_respuesta(Provider::Gemini, &lote);
+        let v = eco_y_respuesta(Provider::Gemini, &lote, "");
         assert_eq!(v[0]["parts"][0], parte_original, "el eco no devuelve la parte literal");
         assert_eq!(
             v[0]["parts"][0]["thoughtSignature"], "CvcBAdHtim9kZXIgb2YgdGhl",
@@ -2799,7 +3295,7 @@ mod herramientas_nativas {
             {"functionCall": {"name": "listdir", "args": {"ruta": "C:\\a"}}}
         ]}}]});
         let l2 = llamadas(Provider::Gemini, &sin_id);
-        let v2 = eco_y_respuesta(Provider::Gemini, &[(l2[0].clone(), cumplida("listdir"))]);
+        let v2 = eco_y_respuesta(Provider::Gemini, &[(l2[0].clone(), cumplida("listdir"))], "");
         assert!(
             v2[1]["parts"][0]["functionResponse"].get("id").is_none(),
             "se inventa un id que el proveedor no mando"
@@ -2828,7 +3324,7 @@ mod herramientas_nativas {
                 )
             })
             .collect();
-        let v = eco_y_respuesta(Provider::Gemini, &lote);
+        let v = eco_y_respuesta(Provider::Gemini, &lote, "");
         assert_eq!(v.len(), 2, "el eco y la respuesta son dos turnos");
         assert_eq!(v[0]["role"], "model", "el eco no se dice en nombre del modelo");
         // NI «function» NI «tool»: no existen en el esquema de v1beta. Es folclore
@@ -2846,8 +3342,259 @@ mod herramientas_nativas {
         // secretos y el escaner de veneno.
         let r = v[1]["parts"][0]["functionResponse"]["response"]["resultado"].as_str().unwrap();
         assert!(r.starts_with("<TOOL_RESULT"), "{r}");
-        // A nadie mas se le contesta en esta forma.
-        assert!(eco_y_respuesta(Provider::Anthropic, &lote).is_empty());
+        // Y esta forma es SOLO de Gemini: a Anthropic se le contesta con bloques y
+        // a los compatibles con mensajes. Ver las dos pruebas de abajo.
+        assert!(eco_y_respuesta(Provider::DeepSeek, &lote, "").is_empty());
+    }
+
+    /// Junta una secuencia de tramas como lo haria el lector, y devuelve lo cerrado.
+    fn junta(p: Provider, tramas: &[serde_json::Value]) -> Vec<crate::tools::Llamada> {
+        let mut obras = std::collections::BTreeMap::new();
+        let mut v: Vec<crate::tools::Llamada> = Vec::new();
+        for t in tramas {
+            v.extend(junta_llamadas(p, t, &mut obras));
+        }
+        v.extend(cierra_pendientes(p, &mut obras));
+        v
+    }
+
+    #[test]
+    fn los_argumentos_troceados_se_juntan_y_se_parsean_una_sola_vez() {
+        // ES EL MECANISMO QUE NI GEMINI NI OLLAMA PIDEN. Las dos mandan la llamada
+        // entera en una trama —en Ollama esta medido, con los argumentos ya en forma
+        // de objeto—; estas dos mandan trozos de JSON SIN PARSEAR y los cortes caen
+        // EN MEDIO de los tokens. Un lector que parsee un trozo saca argumentos a
+        // medias, y uno que cree una llamada por trama saca llamadas repetidas.
+
+        // ANTHROPIC: arranque, deltas, cierre. El primer trozo puede ser vacio y eso
+        // NO significa que haya acabado.
+        let a = junta(
+            Provider::Anthropic,
+            &[
+                json!({"type": "message_start", "message": {"usage": {"input_tokens": 9}}}),
+                json!({"type": "content_block_start", "index": 0,
+                       "content_block": {"type": "text", "text": ""}}),
+                json!({"type": "content_block_delta", "index": 0,
+                       "delta": {"type": "text_delta", "text": "Miro el log."}}),
+                json!({"type": "content_block_stop", "index": 0}),
+                json!({"type": "content_block_start", "index": 1,
+                       "content_block": {"type": "tool_use", "id": "toolu_01A", "name": "readfile",
+                                          "input": {}}}),
+                json!({"type": "content_block_delta", "index": 1,
+                       "delta": {"type": "input_json_delta", "partial_json": ""}}),
+                json!({"type": "content_block_delta", "index": 1,
+                       "delta": {"type": "input_json_delta", "partial_json": "{\"ru"}}),
+                json!({"type": "content_block_delta", "index": 1,
+                       "delta": {"type": "input_json_delta", "partial_json": "ta\": \"C:\\\\log"}}),
+                json!({"type": "content_block_delta", "index": 1,
+                       "delta": {"type": "input_json_delta", "partial_json": ".txt\"}"}}),
+                json!({"type": "content_block_stop", "index": 1}),
+                json!({"type": "message_delta", "delta": {"stop_reason": "tool_use"}}),
+            ],
+        );
+        assert_eq!(a.len(), 1, "una llamada troceada salio {} veces: {a:?}", a.len());
+        assert_eq!(a[0].nombre, "readfile");
+        assert_eq!(a[0].argumento().unwrap(), "C:\\log.txt");
+        // Y LA PARTE, EN SU FORMA: el `tool_use` con su `id`, que es por donde se
+        // empareja el resultado.
+        assert_eq!(a[0].parte["type"], "tool_use");
+        assert_eq!(a[0].parte["id"], "toolu_01A");
+        assert!(a[0].parte["input"].is_object());
+
+        // LOS COMPATIBLES CON OPENAI: el `id` y el nombre vienen en el PRIMER trozo
+        // y no se repiten; una misma trama puede traer dos entradas del mismo
+        // indice, y dos llamadas en paralelo van en indices distintos.
+        let o = junta(
+            Provider::OpenAi,
+            &[
+                json!({"choices": [{"delta": {"tool_calls": [
+                    {"index": 0, "id": "call_a", "type": "function",
+                     "function": {"name": "readfile", "arguments": ""}}]}}]}),
+                json!({"choices": [{"delta": {"tool_calls": [
+                    {"index": 0, "function": {"arguments": "{\"ruta\""}},
+                    {"index": 0, "function": {"arguments": ": \"C:\\\\a.log\"}"}}]}}]}),
+                json!({"choices": [{"delta": {"tool_calls": [
+                    {"index": 1, "id": "call_b", "type": "function",
+                     "function": {"name": "listdir", "arguments": "{\"ruta\": \"C:\\\\\"}"}}]}}]}),
+                json!({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+            ],
+        );
+        assert_eq!(o.len(), 2, "se perdio o se duplico una llamada: {o:?}");
+        assert_eq!(o[0].nombre, "readfile");
+        assert_eq!(o[0].argumento().unwrap(), "C:\\a.log");
+        assert_eq!(o[1].nombre, "listdir");
+        // AQUI LOS ARGUMENTOS DEL ECO VAN COMO CADENA, al contrario que en Ollama,
+        // donde mandarlos asi da un 400.
+        assert!(o[0].parte["function"]["arguments"].is_string(), "{:?}", o[0].parte);
+        assert_eq!(o[0].parte["id"], "call_a");
+        assert_eq!(o[1].parte["id"], "call_b");
+
+        // Y UNA TRAMA SIN INDICE SE TIRA: inventarle un cero juntaria dos llamadas
+        // distintas en una sola, con los argumentos pegados.
+        let sin = junta(
+            Provider::OpenAi,
+            &[json!({"choices": [{"delta": {"tool_calls": [
+                {"function": {"name": "readfile", "arguments": "{\"ruta\": \"x\"}"}}]}}]})],
+        );
+        assert!(sin.is_empty(), "una entrada sin indice se da por buena: {sin:?}");
+
+        // ── Y LO JUNTA EL LECTOR, NO SOLO ESTA PRUEBA ───────────────────────
+        //
+        // El ayudante de arriba acumula y cierra por su cuenta, asi que sin mirar el
+        // fuente una mutacion que le quite el cierre AL LECTOR sobrevive — y
+        // sobrevivio. Es la trampa de siempre en esta casa: la prueba pinta su
+        // propia copia del camino y mide esa.
+        // LA FIRMA SE ARMA, no se escribe: una guardia vecina —la del orden de la
+        // parada— exige que esa firma aparezca UNA sola vez en el fichero, y
+        // `include_str!` trae tambien las pruebas, asi que el literal de aqui seria
+        // la segunda. Es la trampa de siempre: el fuente casa con sus propios
+        // literales.
+        let f = cuerpo(&format!("\nfn {}(", "una_vuelta"));
+        assert!(f.contains("junta_llamadas(p, &valor, &mut obras)"), "el lector no acumula");
+        assert!(
+            f.contains("\n    v.pedidas.extend(cierra_pendientes(p, &mut obras));"),
+            "el cierre de las llamadas a medias no esta FUERA del bucle de tramas: dentro,              parsearia los argumentos de OpenAI a medias en cada trama"
+        );
+    }
+
+    #[test]
+    fn una_llamada_cortada_a_medias_no_se_cumple() {
+        // UN TURNO CORTADO POR EL TOPE DE SALIDA deja los argumentos abiertos, y una
+        // llamada de herramienta no se puede recuperar a trozos: no se puede saber
+        // que ruta queria. Se tira y el modelo la volvera a pedir — mucho mejor que
+        // leer el fichero que diga un JSON reparado a mano.
+        let cortada = junta(
+            Provider::Anthropic,
+            &[
+                json!({"type": "content_block_start", "index": 0,
+                       "content_block": {"type": "tool_use", "id": "toolu_1", "name": "readfile",
+                                          "input": {}}}),
+                json!({"type": "content_block_delta", "index": 0,
+                       "delta": {"type": "input_json_delta", "partial_json": "{\"ruta\": \"C:\\\\Win"}}),
+                json!({"type": "message_delta", "delta": {"stop_reason": "max_tokens"}}),
+            ],
+        );
+        assert!(cortada.is_empty(), "se cumple una llamada a medias: {cortada:?}");
+        // Y EL CORTE SÍ SE DICE: `max_tokens` no es un final normal, asi que el
+        // operador ve por que la respuesta se quedo a medias.
+        assert_eq!(
+            stop_reason(
+                Provider::Anthropic,
+                &json!({"type": "message_delta", "delta": {"stop_reason": "max_tokens"}})
+            )
+            .as_deref(),
+            Some("max_tokens")
+        );
+    }
+
+    #[test]
+    fn un_final_para_correr_una_herramienta_no_es_un_corte() {
+        // SIN ESTO SALDRIA EN CADA TURNO CON HERRAMIENTAS, pegado al mensaje y
+        // diciendo algo falso: «la respuesta se cortó (tool_use)». El modelo acabó su
+        // turno para que el arnés corra una lectura, y la conversación sigue dentro
+        // de la misma petición.
+        assert!(stop_reason(
+            Provider::Anthropic,
+            &json!({"type": "message_delta", "delta": {"stop_reason": "tool_use"}})
+        )
+        .is_none());
+        assert!(stop_reason(
+            Provider::OpenAi,
+            &json!({"choices": [{"finish_reason": "tool_calls"}]})
+        )
+        .is_none());
+        // Y los finales que SÍ hay que explicar siguen explicándose.
+        for (p, t) in [
+            (Provider::OpenAi, json!({"choices": [{"finish_reason": "content_filter"}]})),
+            (Provider::OpenAi, json!({"choices": [{"finish_reason": "length"}]})),
+            (Provider::Gemini, json!({"candidates": [{"finishReason": "SAFETY"}]})),
+        ] {
+            assert!(stop_reason(p, &t).is_some(), "se perdio un corte de verdad: {t}");
+        }
+    }
+
+    #[test]
+    fn el_eco_de_anthropic_pone_los_resultados_delante_y_no_devuelve_pensamiento() {
+        // DOS REGLAS DURAS DE SU API. Los `tool_result` van PRIMEROS en su turno:
+        // texto delante de ellos es un 400. Y los bloques de pensamiento no se
+        // devuelven NINGUNO: su firma se valida contra el prefijo entero y hay que
+        // devolverlos sin tocar, incluidos los que llegan con el texto vacio y solo
+        // la firma; esta caja lee el flujo y no los guarda enteros, asi que uno a
+        // medias seria el 400 garantizado. Su documentacion da esta salida: «If you
+        // never send thinking blocks back, the prefix check has nothing to reject».
+        //
+        // Lo que NO vale nunca es quedarse con unos y tirar otros.
+        let l = crate::tools::Llamada {
+            nombre: "readfile".into(),
+            args: json!({"ruta": "C:\\a.log"}),
+            parte: json!({"type": "tool_use", "id": "toolu_9", "name": "readfile",
+                          "input": {"ruta": "C:\\a.log"}}),
+        };
+        let mut c = cumplida("readfile");
+        let v = eco_y_respuesta(Provider::Anthropic, &[(l.clone(), c.clone())], "Miro el log.");
+        assert_eq!(v.len(), 2);
+        assert_eq!(v[0]["role"], "assistant");
+        assert_eq!(v[1]["role"], "user", "el resultado se manda con un rol que no existe");
+        // El texto del turno SÍ vuelve —es lo que dijo— y el pensamiento no.
+        let eco = v[0]["content"].as_array().unwrap();
+        assert_eq!(eco[0]["type"], "text");
+        assert_eq!(eco[1]["type"], "tool_use");
+        let crudo = v.iter().map(|x| x.to_string()).collect::<String>();
+        assert!(!crudo.contains("thinking"), "vuelve un bloque de pensamiento: {crudo}");
+        // Y EL RESULTADO, PRIMERO DE SU TURNO y atado por el id.
+        let res = v[1]["content"].as_array().unwrap();
+        assert_eq!(res[0]["type"], "tool_result");
+        assert_eq!(res[0]["tool_use_id"], "toolu_9");
+        assert!(res[0]["content"].as_str().unwrap().starts_with("<TOOL_RESULT"));
+        assert_eq!(res[0]["is_error"], false);
+        // UNA LECTURA QUE FALLO SE DICE ASI, o un fichero que no existe se lee como
+        // un fichero vacio y el modelo sigue adelante sobre nada.
+        c.ok = false;
+        let v = eco_y_respuesta(Provider::Anthropic, &[(l, c)], "");
+        assert_eq!(v[1]["content"][0]["is_error"], true);
+        // Sin texto, el eco no lleva un bloque de texto vacio: un bloque vacio es
+        // contenido que no hubo.
+        assert_eq!(v[0]["content"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn el_eco_de_los_compatibles_lleva_el_eco_delante_y_un_mensaje_por_llamada() {
+        // SIN EL ECO ES UN 400: «messages with role 'tool' must be a response to a
+        // preceeding message with 'tool_calls'» —la falta de ortografia es suya, y
+        // sirve para reconocer el error—.
+        //
+        // Y el mensaje `tool` lleva EXACTAMENTE tres campos: `role`, `tool_call_id` y
+        // `content`. Nada de `name`, que no esta en su contrato.
+        let lote: Vec<_> = ["readfile", "listdir"]
+            .iter()
+            .enumerate()
+            .map(|(i, n)| {
+                (
+                    crate::tools::Llamada {
+                        nombre: n.to_string(),
+                        args: json!({"ruta": "C:\\x"}),
+                        parte: json!({"id": format!("call_{i}"), "type": "function",
+                                      "function": {"name": n, "arguments": "{\"ruta\":\"C:\\\\x\"}"}}),
+                    },
+                    cumplida(n),
+                )
+            })
+            .collect();
+        let v = eco_y_respuesta(Provider::OpenAi, &lote, "Miro las dos cosas.");
+        assert_eq!(v.len(), 3, "un eco y dos resultados");
+        assert_eq!(v[0]["role"], "assistant");
+        assert_eq!(v[0]["content"], "Miro las dos cosas.");
+        assert_eq!(v[0]["tool_calls"].as_array().unwrap().len(), 2);
+        for (i, n) in ["readfile", "listdir"].iter().enumerate() {
+            let m = &v[i + 1];
+            assert_eq!(m["role"], "tool");
+            assert_eq!(m["tool_call_id"], format!("call_{i}"));
+            assert!(m["content"].as_str().unwrap().contains(n), "{m}");
+            assert!(m.get("name").is_none(), "se manda un campo que no esta en su contrato");
+            assert_eq!(m.as_object().unwrap().len(), 3, "el mensaje tool lleva tres campos");
+        }
+        // xAI habla el mismo dialecto.
+        assert_eq!(eco_y_respuesta(Provider::Xai, &lote, "").len(), 3);
     }
 
     #[test]
@@ -2921,6 +3668,64 @@ mod herramientas_nativas {
         );
     }
 
+    /// Cuanto pesa declarar las herramientas, en caracteres y en tokens estimados.
+    ///
+    /// SE DICE EN TRES COMENTARIOS QUE «SE PAGA EN CADA TURNO» Y HABIA QUE MEDIRLO.
+    /// La declaracion viaja en TODAS las peticiones de un turno con herramientas
+    /// —tambien en las vueltas que contestan a una lectura, porque sin el campo el
+    /// modelo no sabria que puede pedir otra— y es lo que justifica no declararsela
+    /// al generador de titulos.
+    ///
+    /// Se corre a mano: `cargo test -- --ignored cuanto_pesa_declarar --nocapture`.
+    #[test]
+    #[ignore = "instrumento: cargo test -- --ignored cuanto_pesa_declarar --nocapture"]
+    fn cuanto_pesa_declarar_las_herramientas() {
+        let t = herramientas_json(Provider::Gemini).expect("Gemini no declara nada");
+        let json = t.to_string();
+        // La misma regla de tres que usa el resto de la caja: cuatro caracteres por
+        // token. Es una estimacion, y por eso esto es un instrumento y no una
+        // guardia con un numero dentro.
+        println!(
+            "declaracion {} car (~{} tok) para {} herramientas",
+            json.chars().count(),
+            json.chars().count() / 4,
+            crate::tools::ESQUEMAS.len()
+        );
+        for e in crate::tools::ESQUEMAS {
+            println!(
+                "  {:<12} {:>4} car de descripcion + {:>4} de formato",
+                e.nombre,
+                e.para.chars().count(),
+                e.formato.chars().count()
+            );
+        }
+        // Y LO QUE SE AHORRA EN EL PROMPT, que es la mitad que faltaba para que la
+        // cifra de arriba signifique algo: con el canal nativo la seccion de
+        // acciones deja de llevar la lista de etiquetas de lectura.
+        let con = crate::prompt::build(&crate::prompt::Ctx {
+            nativas: true,
+            ..Default::default()
+        });
+        let sin = crate::prompt::build(&crate::prompt::Ctx {
+            nativas: false,
+            ..Default::default()
+        });
+        println!(
+            "prompt de sistema: {} car con el canal nativo, {} con etiquetas ({:+} car)",
+            con.chars().count(),
+            sin.chars().count(),
+            con.chars().count() as i64 - sin.chars().count() as i64
+        );
+        println!(
+            "neto por peticion: {:+} car (~{:+} tok)",
+            json.chars().count() as i64 + con.chars().count() as i64
+                - sin.chars().count() as i64,
+            (json.chars().count() as i64 + con.chars().count() as i64
+                - sin.chars().count() as i64)
+                / 4
+        );
+    }
+
     #[test]
     fn el_prompt_y_la_peticion_lo_deciden_con_la_misma_funcion() {
         // Si el prompt dice «llamalas» y la peticion no las declara, el modelo
@@ -2932,8 +3737,25 @@ mod herramientas_nativas {
             cuerpo("\nfn stream(").contains("declara && declara_herramientas(model)"),
             "la peticion decide por su cuenta"
         );
+        // ── Y EN LOCAL NO BASTA CON QUE EXISTA LA FORMA ─────────────────────
+        //
+        // Lo pidio una mutacion que SOBREVIVIO: poniendo `Provider::Ollama => true`
+        // el canal se encendia para cualquier modelo instalado, y ninguna prueba se
+        // enteraba. Medido, los dos `deepseek-r1` dicen `tools` en sus capacidades
+        // y su plantilla tira la declaracion entera: se les declararian cinco
+        // herramientas que no pueden pedir, y el prompt les habria quitado las
+        // etiquetas. La sonda no se puede ejecutar aqui —pide un servidor— asi que
+        // lo que se fija es que se la pregunte.
+        let d = cuerpo("pub fn declara_herramientas(");
+        assert!(
+            d.contains("Provider::Ollama => crate::chat::soporta_herramientas(model)"),
+            "el canal local se enciende sin preguntarle al modelo: {d}"
+        );
         assert!(declara_herramientas("gemini-3.5-flash"), "no declara donde se usa");
-        assert!(!declara_herramientas("claude-opus-5"), "declara una forma sin probar");
+        assert!(declara_herramientas("claude-opus-5"), "Anthropic se quedo sin canal");
+        // Y las dos que se quedan fuera siguen fuera: lo que las excluye es que su
+        // forma no esta cerrada, no un interruptor.
+        assert!(!declara_herramientas("deepseek-v4-pro"), "DeepSeek declara sin su reasoning");
         // Y EL INTERRUPTOR MAESTRO APAGA LAS DOS A LA VEZ, que es lo que lo hace
         // util: con el prompt por un lado y la peticion por el otro, apagar solo
         // uno seria el peor de los dos estados.
