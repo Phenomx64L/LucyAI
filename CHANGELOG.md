@@ -37,6 +37,371 @@ por paso y la cadena entera; **un aviso se lleva de un clic**, con el texto ya
 armado para pegarlo en un ticket; y **se puede ver qué se le manda a Lucy**, sección
 por sección y con lo que pesa cada una.
 
+Y una pasada por **la cara**, que es lo único de esta lista que se ve sin abrir nada.
+Cada paleta trae ahora su propia familia de fondo, el fondo tiene profundidad en vez
+de ser un color, y las tarjetas flotan encima en lugar de apoyarse en un borde. Con
+una prueba nueva que mide lo que ninguna medía: que una tarjeta se distinga de lo que
+tiene detrás.
+
+Lo más visible de esa pasada son dos cambios de sitio, no de acabado. **Lucy se acopla
+a la derecha** en las siete vistas que no son la suya, así que se le puede preguntar
+sin irse de donde estás; y **el tablero enseña la auditoría** al lado de los procesos,
+que es la otra mitad de la pregunta que contesta un tablero.
+
+### Feat — Lucy deja de ser una pantalla y se acopla a la derecha
+
+Para preguntarle algo a Lucy había que irse de donde estabas. Eso convierte al
+copiloto en un **destino**: se va a él cuando ya se ha decidido preguntar, y no se
+pregunta mientras se mira — que es justo al revés de lo que hace falta, porque la
+pregunta nace delante del dato que la provoca, de un servicio caído en el tablero
+o de un control que falla.
+
+Ahora el carril derecho es Lucy en las siete vistas que no son la suya: su retrato,
+su estado, la conversación y la caja de escribir. **Es la misma conversación**, no
+una copia: lo que se escribe en el carril está en Terminal IA al cambiar de vista,
+y al revés. Se pliega a una tira de 34 px con su botón de volver, y el ancho se
+recuerda entre arranques.
+
+**En Terminal IA no sale, y no es un capricho**: ahí el carril derecho ya es el
+workspace del agente —el plan, las ejecuciones y el trace— y la conversación está
+en el centro. Poner el carril ahí sería ponerla al lado de sí misma.
+
+Esa exclusión era el riesgo real. Las dos condiciones estaban escritas por separado
+en el fotograma —`== TerminalIa` para uno, `!= TerminalIa` para el otro— y mientras
+sean exactamente contrarias no pasa nada; el día que alguien añada un matiz a una y
+no a la otra, egui apila los dos carriles y la ventana se queda sin centro. La
+decisión vive ahora en una función que solo puede devolver **una** cosa, y una
+prueba recorre las ocho vistas por los cuatro estados de los dos interruptores.
+
+### Feat — el tablero enseña lo que Lucy ha hecho, al lado de lo que hace la máquina
+
+La última fila del Dashboard era la tabla de procesos a todo lo ancho: 1.400 píxeles
+para cuatro columnas que caben en 700, y nada al lado. Ahora son dos mitades, y lo
+que entra en el hueco es la **auditoría**: las seis últimas cosas que se ejecutaron,
+con cuánto hace, su nivel y el comando, más el par de cifras que ya calculaba el
+visor —cuánto de lo que corrió lo aprobó una persona y cuánto de lo que Lucy propuso
+se llegó a correr—. Es la otra mitad de la pregunta que contesta un tablero: qué está
+pasando en la máquina **y** qué hemos hecho nosotros con ella.
+
+La frase de las dos cifras estaba suelta dentro de la cabecera del visor y el tablero
+iba a escribirla otra vez. Ahora es una función, y lo que se comparte no es cosmético:
+que **sin actividad no se enseñe un 0 %**. Un «0 % supervisado» afirma que todo lo que
+corrió pasó sin que nadie lo mirara; lo que pasa en una instalación nueva es que no
+corrió nada, y las dos cosas se parecen demasiado en pantalla para dejarlas iguales.
+
+Tres cosas se arreglaron **mirando la captura**, no la suite:
+
+- **Un comando de PowerShell casi nunca es una línea**, y el pintor de egui respeta los
+  saltos: un `if` de tres renglones se pintaba entero dentro de una fila de treinta
+  píxeles, encima de la siguiente. Se aplana lo que se pinta; el globo del ratón sigue
+  enseñando el comando con sus saltos.
+- **El texto se salía de la tarjeta.** Lo recortaba una cuenta —el ancho de una «M» por
+  los caracteres que caben— y esa cuenta miente en cuanto el comando trae un carácter
+  que la monoespaciada no tiene y lo pinta la fuente de respaldo. Ahora recorta egui con
+  las métricas de verdad.
+- **Las horas salían desordenadas**: la lista va por fecha y la columna solo enseñaba la
+  hora, así que un `06:01:06` caía encima de un `23:23:17`. La maqueta pone la hora porque
+  sus tres filas son de la misma noche; aquí va cuánto hace, que además es lo que una tira
+  «en vivo» quiere decir. La hora exacta no se pierde: está en el globo y en el visor.
+
+De paso, el alto de esa fila sale de una función que una prueba puede llamar, en vez de
+estar escrita dentro del dibujo. La prueba afirma las dos mitades de lo que el código
+dice: que las seis entradas caben en lo que la tabla de procesos ya pide, y que una
+séptima haría crecer las dos tarjetas.
+
+### Feat — Grafito, la paleta sin color
+
+Las cuatro paletas tiñen la pantalla entera desde la pasada anterior, y eso se llevó
+por delante algo que antes existía sin que nadie lo hubiera elegido: la opción de
+**oscuro y ya**. Hasta entonces el lienzo era un casi-negro neutro y la paleta sólo
+pintaba los chips; al hacer que la paleta mandara en el fondo —que es lo que
+resolvía la monotonía— las cuatro familias pasaron a ser cuatro tonos saturados y no
+quedó ninguna sobria. **Grafito** la devuelve: fondo `#16171A` a `#2C3035`, texto
+gris, y color únicamente en lo que está vivo.
+
+**No hizo falta tocar la maquinaria, y eso es lo que justifica haberla escrito.** Es
+una familia más en la lista. Las superficies salen de escalar la dirección de la
+familia hacia el negro, y la dirección de un gris es un gris; la escalera de texto
+sólo sabe BAJAR el croma, así que de una familia sin tono salen tintas sin tono. Una
+línea de color y sale un tema entero, en claro y en oscuro, con el contraste igual
+que las otras cuatro: peor par 4,62 contra el 4,59–4,65 de las demás.
+
+**El acento sí lleva tono, y lo decidió una medida que esperaba otra cosa.** Lo
+coherente en una paleta sin color habría sido un acento casi blanco —sin tono, el
+énfasis se marca con luz—. No se puede: contra el texto normal da **1,03:1**, o sea
+que son el mismo color. El techo lo pone la escalera, que ya vive en lo más alto del
+rango. Así que el énfasis viene del tono: un acero `#9FC2E8`, croma 37, teñido lo
+justo para no ser texto (la escalera va de 8 a 25) y lo justo para no competir con un
+aviso (los semánticos andan por 60). De ahí salió una prueba que no existía —el
+acento tiene que distinguirse del texto normal— que con cuatro paletas de color nadie
+necesitaba y que ninguna de las siete pruebas de contraste cubría, porque todas miran
+texto contra fondo y ésta mira texto contra texto.
+
+### Fix — la demostración de contraste solo cubría una paleta de cinco
+
+Es el agujero más serio de esta tanda y lo abrió el propio trabajo de las familias.
+Mientras los colores eran constantes, las tres pruebas de contraste no necesitaban
+recorrer las paletas: la escalera de texto era **la misma** para todas y lo único que
+cambiaba era el acento, que sí tiene su prueba recorriéndolas. El día que cada paleta
+pasó a derivar sus superficies y sus tintas de su familia eso dejó de ser cierto, y
+nadie movió las pruebas: desde entonces demostraban la paleta **activa** —la de
+casa— y las otras cuatro iban sin guardia. Tocar una dirección de familia o un
+objetivo de croma podía hundir cuatro temas enteros con la batería en verde.
+
+Las tres —la escalera de texto, los semánticos y el cristal— recorren ahora las cinco
+paletas y nombran cuál falla. Los números que se habían medido fuera del repositorio
+eran correctos; lo que faltaba es que algo los exigiera aquí dentro.
+
+Salió de una revisión adversarial del diff de la tanda, junto con siete comentarios
+que habían dejado de decir la verdad —cuatro de ellos cicatriz de un `cargo fmt`
+lanzado por error que separó cuatro bloques de documentación de lo que explicaban—,
+dos tokens de borde que doblaron su alfa sin tocar su doc, y **una guardia añadida en
+esta misma tanda que no guardaba nada**: duplicaba, cincuenta líneas más abajo y con
+las variantes enumeradas a mano, un bucle que ya existía sobre `Categoria::ALL`.
+
+### Fix — el texto sobre el acento no lo medía nadie, y un guardia miraba siete de nueve vistas
+
+`acc_ink` es el color de lo que se escribe **encima** de un relleno de acento sólido:
+el botón primario, la píldora del módulo activo, las insignias. Cinco usos en cuatro
+ficheros, y no aparecía en ninguna de las ocho pruebas de contraste — todas miran
+texto contra **superficie**, y un relleno de acento no es una superficie de la
+escalera. Importa más desde las familias, porque el relleno cambia con la paleta: son
+diez combinaciones, no una. Ahora se exigen las diez, también contra el color de
+hover, que es el que tiene el relleno justo mientras se está leyendo. Pasaban; lo que
+faltaba era que algo lo exigiera.
+
+Y dos guardias que daban verde de más:
+
+- El de los estados vacíos recorría **siete de nueve** vistas: `include_str!` pide
+  rutas literales, así que la lista va a mano, y nació sin `vista_paleta.rs` ni
+  `vista_workspace.rs`. Un guardia que mira siete de nueve da exactamente el mismo
+  verde que uno que los mira todos. Ahora cuenta los módulos de vista que declara el
+  crate y exige que estén todos, así que la siguiente vista no entra en silencio.
+- El de las baldosas de Inventario recortaba el fichero con `&v[i..i + 3000]`, un
+  corte **por bytes** en un fichero lleno de acentos: si cae en mitad de un carácter,
+  entra en pánico. Pasaba por suerte, y la suerte cambia al editar cualquier línea de
+  encima.
+
+### Fix — siete tarjetas no llegaban al suelo de separación que su propia prueba fija
+
+`la_tarjeta_flota_sobre_el_lienzo_en_toda_la_pagina` exige 1,10:1 contra el lienzo y
+solo medía un camino. En el tablero convivían dos: `card()`, que pasa por ahí, y
+siete `card_on(…, bg2)` que no — y `bg2` contra el extremo alto del lienzo da
+**1,077:1**. Además contradecían una regla escrita doce líneas encima de `card_on`:
+«las tarjetas van sobre `--surface-2` y los paneles grandes **que las contienen**
+sobre `--surface-1`». Esas siete —la foto de un equipo remoto, la tira de alertas y
+la tabla de procesos— no contienen ninguna tarjeta: son hermanas, no padres.
+
+Las siete movidas, y un guardia nuevo que lo exige. De paso cazó que la prueba de
+maquetación de la tira seguía midiendo la variante vieja — midiendo su propia copia.
+
+### Fix — el tablero prometía clics que no llevaban a ninguna parte
+
+Los chips de tendencia de HISTORIAL —«CPU estable», «C:\ sube 0,3 pts/día»— pintan
+la manita al pasar el ratón y dibujan un anillo de hover: las dos señales que tiene
+egui para decir «esto se pulsa». Y tiraban el clic. Cien píxeles más arriba, en la
+tira de alertas, el mismo chip sí lleva a algún sitio — así que el operador aprendía
+el patrón en un bloque de la pantalla y lo desaprendía en el siguiente, que es peor
+que si nunca se hubiera podido pulsar nada.
+
+Ahora van al mismo destino que su gemelo de arriba: una tendencia de CPU reordena la
+tabla de procesos por CPU, porque «quién se está comiendo la máquina» es la siguiente
+pregunta y la tabla ya está en pantalla; una de disco lleva al Inventario.
+
+Y el **«+9 más»** de servicios detenidos, que gastaba un hueco en decir cuántos
+quedaban sin ofrecer dónde verlos, ahora dice «+9 más · verlos todos» y lleva al
+Inventario con la categoría puesta. Sin pasar por el modelo: es una lista que ya está
+medida, no una pregunta.
+
+Lo vigila un guardia que exige que **ningún sitio de llamada tire el bool** — o lleva
+a alguna parte, o lo dice con un `let _ =`, que es la forma de Rust de decir «este
+clic no lleva a ningún sitio y lo sé».
+
+### Fix — «no hay nada que enseñar» se dibujaba de cinco maneras
+
+Es el momento en el que cae quien abre un módulo por primera vez, y estaba escrito
+cinco veces: centrado y **monoespaciado** en el visor de logs y en Inventario —los
+dos con el comentario «igual que en el visor», que es como se propaga una copia—, lo
+mismo pero **proporcional** en Compliance, una baldosa con glifo en el workspace, y
+un párrafo pegado al margen izquierdo en Memoria. La monoespaciada era la más rara
+de las tres: en esta aplicación dice «esto es una salida de máquina, carácter a
+carácter», y una frase escrita para una persona no lo es.
+
+**Y en Memorias no había ninguna.** Con el filtro sin coincidencias, el panel salía
+**en blanco**. El propio fichero tiene escrito treinta líneas más arriba lo que eso
+cuesta —«la respuesta era una lista vacía. Que es indistinguible de ‹esa memoria no
+existe›, y llevó a pensar que Lucy mentía al decir que la había guardado»— y se
+arregló sólo para el filtro por número; el hueco de verdad seguía ahí, y con la base
+recién hecha la primera pantalla del módulo de memoria era un panel vacío sin una
+palabra.
+
+Ahora hay **dos caminos y sólo dos**, y no se juntan a propósito: `lista_vacia` para
+un renglón y `estado_vacio` para una vista entera. Un filtro que no casa con nada es
+un renglón; una vista sin datos todavía es un sitio donde hay que explicar qué va a
+aparecer ahí, y darle el icono grande al primero convierte «escribiste mal» en un
+acontecimiento. Lo vigila un guardia que cuenta el aparato de centrar: fuera del
+ayudante, cero.
+
+De paso salió otra que no se veía: la pista del estado vacío de NexShell **no estaba
+traducida**. Con la aplicación en alemán, el titular se traducía y la frase que dice
+qué hacer salía en español, dos renglones más abajo. La fila llevaba en la tabla
+desde siempre.
+
+### Fix — seis cosas que decían algo falso en pantalla
+
+Salen de una auditoría de las ocho vistas: 683 rótulos inventariados y 51 hallazgos.
+Las seis de aquí no son cuestión de gusto — se comprobaron una a una contra el
+código, cada una lleva su prueba y la prueba se ha visto caer deshaciendo el arreglo.
+
+- **El tablero decía «NÚCLEOS 32» en un procesador de 16 núcleos.** La tira pinta una
+  barra por hilo. Lo grave es que estaba avisado por escrito doce líneas más arriba
+  —«llamar núcleos a los hilos es el número con el que se dimensiona una carga, y con
+  el equivocado se dimensiona al doble»— y que **la prueba que había clavaba el
+  comportamiento malo**: exigía el 32 y nunca miró la palabra. Ahora el número y la
+  palabra salen de una pieza.
+- **La tarjeta de RAM de un equipo remoto salía «GEDÄCHTNIS»**, con el icono de un
+  módulo de RAM al lado. Usaba como clave de traducción la misma que el nombre del
+  módulo de recuerdos. En alemán la RAM es *Arbeitsspeicher*.
+- **Compliance se pintaba en orden de catálogo** mientras tres comentarios afirmaban
+  que lo ordena la gravedad —dos en la vista y uno en el núcleo, donde la severidad
+  deriva `Ord` con la razón escrita al lado—. No había un solo `sort`. Con el anillo
+  y los chips por encima caben cuatro o cinco filas: una falla crítica podía ser la
+  décima, debajo de nueve verdes.
+- **«fresh / aging / stale» salían en inglés en la pantalla en español.** El
+  envoltorio de traducción estaba puesto y un comentario daba el arreglo por hecho;
+  lo que nadie miró es que en esta tabla la columna española ES la clave, y las tres
+  filas la tenían en inglés. Ahora dicen lo que significan, que es exacto y
+  comprobable: el umbral que los separa es el mismo con el que el núcleo descarta la
+  entrada, así que son «en el prompt», «a punto de caerse del prompt» y «fuera del
+  prompt».
+- **Las cinco baldosas de Inventario salían en español en los cinco idiomas.** Las
+  cinco filas llevaban en la tabla desde siempre; lo que faltaba era el `tr` en el
+  ayudante que las pinta. La guardia de cobertura no podía verlo porque busca
+  literales y ahí lo que se pinta es el resultado de una función.
+- **«3 servicio(s) con fallo de arranque»**: el `(s)` salía literal, en los cinco
+  idiomas, en la tira de alertas — que es lo primero que se mira cuando algo va mal.
+
+**Y dos guardias hubo que subirlas, no cambiarlas.** Las del decaimiento llevaban
+meses en verde sobre un rótulo en inglés: una pedía un `tr(` a menos de 120
+caracteres —y lo había—, y la otra exigía que la palabra estuviera en la tabla —y
+estaba, con el inglés en la columna española—. Una comprobación de proximidad dice
+que hay una llamada, no que haga algo. Ahora la primera exige que esa función del
+núcleo entre en la pantalla por un único sitio, y la segunda barre el rango entero de
+puntuaciones por el traductor, de modo que una cuarta variante que el núcleo añada
+mañana salga cruda y la guardia la nombre.
+
+### Feat — la cara: cada paleta trae su fondo, y el fondo tiene fondo
+
+Lucy tenía una base casi negra —`#0A0E14`— y eso no era un color: era un **techo**.
+Medido antes de tocar nada: aclarar el lienzo para meterle un degradado se acababa al
+10 %, y oscurecerlo no se podía porque no quedaba hacia dónde. De ahí salía la
+sensación de plano, no de que faltaran efectos.
+
+**Las cuatro paletas ya no se reparten cuatro chips: se reparten la pantalla
+entera.** Antes, cambiar de paleta repintaba el acento y poco más, y la interfaz se
+quedaba casi del mismo color. Ahora cada paleta trae una **familia** —Esmeralda un
+verde hondo, Cian un azul petróleo, Violeta un índigo, Magenta una ciruela— y de ella
+salen, calculadas al arrancar, las cuatro superficies, los cuatro niveles de texto y
+los dos extremos del fondo, en los dos temas. No hay sesenta y cuatro colores
+escritos a mano que se desincronicen al primer retoque: hay cuatro direcciones de
+color y dos reglas. **El fondo lleva el tono entero** —si se desatura, las cuatro
+paletas vuelven a parecerse, que es el problema que esto viene a resolver— y **el
+texto sólo un guiño**, con la misma luminancia y el mismo croma que la escalera que
+ya estaba demostrada. Como las luminancias son las mismas, el contraste sale igual
+por construcción: el peor par de las cuatro familias queda en 4,59 en oscuro y 4,77
+en claro, contra el 4,61 de la paleta de casa. Añadir una quinta es una línea.
+
+**Y el fondo dejó de ser un color para ser un sitio.** Hay un degradado en diagonal
+que cae desde la esquina alta —donde el lienzo vale exactamente lo que valía— hacia
+un abismo en la contraria; el rail, la cabecera y el pie **dejan pasar ese degradado
+por debajo** en vez de taparlo con su propio relleno; las tarjetas flotan encima, con
+una sombra ancha y un filo de luz en el canto de arriba; la consola de NexShell va al
+otro lado, **hundida** hasta el fondo del abismo, para que el texto de otra máquina
+no compita con nada; y los datos vivos —la línea de CPU, el módulo activo— llevan un
+resplandor que el resto no lleva.
+
+Esto viene con una corrección incómoda: **la primera versión del degradado iba hacia
+arriba y se comía las tarjetas**. El extremo alto quedaba en una luminancia de
+0,01685 y la tarjeta en 0,01865 — el mismo color a ojo, separación de **1,022:1** en
+la parte alta de la página, que es justo donde están las tarjetas de métricas. En el
+tema claro era peor y más fácil de ver: la tarjeta es blanco puro y el lienzo
+**empezaba** en blanco puro, o sea **1,000:1** exacto. Encender la profundidad del
+fondo levantaba el fondo hasta el nivel de las tarjetas y las borraba.
+
+**Ninguna prueba lo vio, y esa es la parte que importa.** Había siete vigilando el
+contraste del texto y ni una sola midiendo lo único para lo que existe una tarjeta:
+que se note que está ahí. Ahora hay una —`la_tarjeta_flota_sobre_el_lienzo_en_toda_
+la_pagina`— que mide la separación en los dos extremos del degradado, en los dos
+temas y en las cuatro paletas; la peor real es 1,128:1. Lo primero que hizo al
+existir fue tumbar el rail: con su velo puesto daba 1,082:1, y de ahí salió la
+decisión de que el cromo no lleve relleno. Una tarjeta **flota** y tiene que verse
+encima; el cromo **enmarca** y su trabajo es desaparecer.
+
+La profundidad del fondo viene **encendida de serie**, y ya no se llama «vista
+previa». Nació apagada cuando esto iba a ser una ventana translúcida de verdad —ahí
+el contraste dependía del escritorio de cada uno y no se podía demostrar—; esa
+ventana resultó no poder hacerse con el backend de OpenGL de `eframe` en Windows, y
+lo que quedó es un fondo que pone Lucy: conocido, con sus dos extremos dentro de la
+misma demostración que todo lo demás. Se apaga en Configuración.
+
+### Feat — el canal de herramientas, en las cuatro casas
+
+Con **Claude, OpenAI y xAI** dentro, el canal nativo cubre ya todos los proveedores
+que Lucy puede usar menos dos, y esos dos se quedan fuera por una razón escrita:
+**DeepSeek** exige que se le devuelva su razonamiento de *todos* los turnos
+anteriores cuando hay herramientas declaradas —eso pide guardar un campo que hoy no
+existe— y **NVIDIA** no fija el formato: lo decide el modelo que tengas detrás, y su
+propia documentación avisa de que puede escribir la llamada como texto. Los dos
+siguen con las etiquetas, que les funcionan.
+
+Estas dos casas traen un mecanismo que ni Gemini ni los modelos locales necesitan:
+**los argumentos de la llamada llegan a trozos**, y los cortes caen en medio de las
+palabras —`{"ru` … `ta": "C:\\log` … `.txt"}`—. Hay que pegarlos y leerlos una sola
+vez al final. Si un turno se corta por el tope de salida y el JSON se queda abierto,
+**la lectura no se hace**: no se puede saber qué fichero quería, y preferimos que lo
+pida otra vez antes que leer lo que diga un JSON reparado a mano.
+
+De Claude hay además dos reglas que no se ven y que, mal hechas, dan un error en
+cada turno: los resultados van **primeros** en su mensaje —texto delante de ellos es
+un error— y sus bloques de pensamiento no se le devuelven **ninguno**, porque su API
+los valida contra todo lo anterior y hay que devolverlos intactos. Su documentación
+da esa salida con todas las letras; el precio es que pierde su razonamiento de la
+vuelta anterior dentro del mismo turno.
+
+Y un detalle que habría salido en **cada** turno con herramientas: el final «he
+acabado para que corras una lectura» se estaba leyendo como un corte, así que debajo
+de cada respuesta habría aparecido «la respuesta se cortó», diciendo algo falso.
+
+### Feat — y también en los modelos de tu propio equipo
+
+El canal de herramientas llega a **Ollama**, y es el único proveedor donde se ha
+podido comprobar de verdad: corre en tu máquina, es gratis y además deja
+**renderizar en seco** —ver el prompt que se le iba a dar al modelo sin gastar un
+token—. Así que aquí no hay formas leídas en una documentación: hay medidas.
+
+**Y lo primero que midieron es que no se puede confiar en el catálogo.** Ollama
+dice qué sabe hacer cada modelo, y de los cinco que tienes instalados **los dos
+`deepseek-r1` declaran que soportan herramientas y su plantilla las tira**: el
+prompt renderizado se queda en 22 caracteres, sin rastro de la declaración.
+Habrían recibido cinco herramientas que no podían pedir nunca, con un 200 por
+respuesta y sin nada que lo dijera. Por eso Lucy no se cree el catálogo: renderiza
+una vez por modelo y mira si el esquema llega. `mistral` y los dos `qwen3` lo
+sostienen; los `deepseek-r1` se quedan con las etiquetas de siempre, que les
+funcionan.
+
+**Lo segundo fue más incómodo.** Con `mistral`, la llamada sale por el canal
+**una de cada seis veces**: su plantilla espera una marca que el modelo se salta, y
+el resultado es que Ollama deja la llamada escrita como texto. Sin arreglarlo, esos
+turnos quedaban **peor que antes**: verías un churro de JSON como respuesta de Lucy
+y ninguna lectura. Ahora, cuando eso pasa, Lucy reconoce su propia llamada en el
+texto y la cumple igual. `qwen3` acierta 6 de 6, así que no es «los modelos locales
+no saben»: es uno sí y otro no, y tú tienes los dos.
+
+El resto son las reglas que el modelo local necesita y que no se ven: pedirle que
+**no razone** antes de llamar —si no, el turno se va en eso—, no pedírselo a los
+que no saben razonar —da error—, y avisar cuando Ollama **descarta la salida** del
+modelo, que hasta ahora era una burbuja vacía sin explicación.
+
 ### Feat — Lucy llama a sus herramientas en vez de escribirlas
 
 Hasta ahora Lucy actuaba **escribiendo etiquetas en medio de su propia respuesta**
