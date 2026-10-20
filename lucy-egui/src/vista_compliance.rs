@@ -15,6 +15,71 @@
 
 use super::*;
 
+/// Lo urgente primero: qué falla, qué avisa, qué no se pudo medir, y al final lo
+/// que pasa.
+///
+/// `Estado` no deriva `Ord` y no se le añade: su orden de declaración es
+/// `Pasa, Aviso, Falla, Error`, que es el orden en el que se escribieron y no una
+/// escala de urgencia. Un `derive` aquí ordenaría la lista al revés de lo que hace
+/// falta y nadie se enteraría, porque compila igual.
+///
+/// LO NO MEDIBLE VA DEBAJO DE LOS AVISOS Y ENCIMA DE LO QUE PASA. No es un hecho
+/// sobre el equipo sino sobre la medición —lo dice el propio `Estado::Error`— así
+/// que no compite con un fallo real; pero tampoco es un aprobado, y enterrarlo al
+/// final sería repetir el problema que esto viene a arreglar.
+fn urgencia(e: lucy_core::compliance::Estado) -> u8 {
+    use lucy_core::compliance::Estado;
+    match e {
+        Estado::Falla => 0,
+        Estado::Aviso => 1,
+        Estado::Error => 2,
+        Estado::Pasa => 3,
+    }
+}
+
+/// Los índices de `rs` que pasan el filtro, ya ordenados.
+///
+/// ── TRES COMENTARIOS DABAN ESTO POR HECHO Y NO LO HACÍA NADIE ──────────────
+///
+/// No había un solo `sort` en este fichero. `visibles` se construía con
+/// `.iter().enumerate().filter(...)`, que conserva el orden de entrada, y la
+/// entrada es el catálogo: W1.1 → W8.4. Y tres sitios afirmaban lo contrario:
+/// aquí mismo, «la severidad ya ordena la lista y sale en la tabla de abajo» y
+/// «Sigue estando, en gris, porque ordena la lista»; y en el núcleo, el
+/// `derive(Ord)` de `Severidad` lleva escrito que existe «para ordenar la tabla
+/// por gravedad, y lo que se quiere ver arriba es lo crítico».
+///
+/// Lo que costaba: con el anillo, la línea ámbar y los chips por encima caben
+/// cuatro o cinco filas, así que una falla crítica podía ser la décima —debajo de
+/// nueve verdes— y el primer vistazo decía que el equipo está bien.
+///
+/// SE ORDENAN LOS ÍNDICES, NO `cmp_rs`. `cmp_abierto` guarda ids de control y no
+/// posiciones, así que reordenar la vista no mueve nada de lo que está abierto; y
+/// dejar el vector como vino mantiene el orden de catálogo para quien lo quiera.
+/// El id desempata para que dos pasadas con los mismos datos den la misma lista.
+pub(crate) fn visibles_ordenados(
+    rs: &[lucy_core::compliance::Resultado],
+    filtro: Option<lucy_core::compliance::Estado>,
+) -> Vec<usize> {
+    let mut v: Vec<usize> = rs
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| filtro.is_none_or(|e| r.estado == e))
+        .map(|(i, _)| i)
+        .collect();
+    v.sort_by(|&a, &b| {
+        let k = |i: usize| {
+            (
+                urgencia(rs[i].estado),
+                rs[i].check.severity,
+                &rs[i].check.id,
+            )
+        };
+        k(a).cmp(&k(b))
+    });
+    v
+}
+
 impl App {
     /// Qué ha cambiado desde el escaneo anterior.
     ///
@@ -330,21 +395,9 @@ impl App {
 
     pub(crate) fn cmp_lista(&mut self, ui: &mut egui::Ui) {
         use lucy_core::compliance::Estado;
-        let visibles: Vec<usize> = self
-            .cmp_rs
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| self.cmp_filtro.is_none_or(|e| r.estado == e))
-            .map(|(i, _)| i)
-            .collect();
+        let visibles = visibles_ordenados(&self.cmp_rs, self.cmp_filtro);
         if visibles.is_empty() {
-            ui.centered_and_justified(|ui| {
-                ui.label(
-                    egui::RichText::new(i18n::tr("Ninguno en este estado."))
-                        .size(theme::FS_FOOTNOTE)
-                        .color(theme::faint()),
-                );
-            });
+            lista_vacia(ui, i18n::tr("Ninguno en este estado."));
             return;
         }
         let mut alternar: Option<String> = None;

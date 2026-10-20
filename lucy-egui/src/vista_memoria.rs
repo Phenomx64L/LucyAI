@@ -15,6 +15,43 @@
 
 use super::*;
 
+/// Lo que le pasa a un hecho del núcleo, dicho por su consecuencia.
+///
+/// ── EL ENVOLTORIO ESTABA PUESTO Y NO ENVOLVÍA NADA ─────────────────────────
+///
+/// Aquí había un `i18n::tr(decay_label(...))` con un comentario encima que daba el
+/// arreglo por hecho: «se pintaba crudo — tres palabras en inglés en una pantalla
+/// en español, portugués o alemán». El envoltorio sí se puso. Lo que nadie miró es
+/// que en esta tabla **la columna española es la clave**, y las tres filas la
+/// tenían en inglés: `f!("fresh", "fresh", "fresca", "fraîche", "frisch")`. O sea
+/// que portugués, francés y alemán quedaron traducidos y español e inglés —los dos
+/// idiomas en los que se desarrolla y se prueba esto— seguían enseñando «fresh».
+/// Un envoltorio que no envuelve es peor que ninguno: parece resuelto.
+///
+/// ── Y YA NO SON UNA METÁFORA ───────────────────────────────────────────────
+///
+/// «Fresca», «rancia» y «a envejecer» describen la MEDIDA. Lo que el operador
+/// necesita saber es la CONSECUENCIA, y resulta que es exacta y comprobable:
+/// `decay_label` parte en `DECAY_INJECT_THRESHOLD`, que es el mismo umbral con el
+/// que `render_core_block` descarta la entrada (lucy-core/src/memory.rs:116). Por
+/// debajo de él el hecho no viaja en el prompt — no es que esté viejo, es que Lucy
+/// ya no lo lee.
+///
+/// LA RAMA DESCONOCIDA DEVUELVE LA PALABRA DEL NÚCLEO Y NO UNA DE LAS TRES. Un
+/// `_ => "fuera del prompt"` sería cómodo y mentiría: si mañana `decay_label` gana
+/// una cuarta variante, esa memoria se rotularía «fuera del prompt» aunque
+/// estuviera dentro, y nada fallaría. Devolviéndola cruda, la palabra no está en la
+/// tabla y `los_textos_que_vienen_del_core_estan_traducidos` —que barre el rango de
+/// puntuaciones por aquí— lo dice.
+pub(crate) fn decaimiento(score: f32) -> &'static str {
+    match lucy_core::memory::decay_label(score) {
+        "fresh" => "en el prompt",
+        "aging" => "a punto de caerse del prompt",
+        "stale" => "fuera del prompt",
+        otro => otro,
+    }
+}
+
 /// Cómo se dice de dónde salió una memoria.
 ///
 /// El caso lo deduce el núcleo —`memories::procedencia`, la misma función que pone
@@ -322,6 +359,39 @@ impl App {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
+                        // ── LA RAMA QUE NO ESTABA ───────────────────────────
+                        //
+                        // Con `filtered` vacio el bucle no itera y nadie dice
+                        // nada: el panel sale EN BLANCO. Este fichero ya tiene
+                        // escrito, treinta lineas mas arriba, lo que cuesta eso
+                        // —«la respuesta era una lista vacia. Que es
+                        // indistinguible de ‹esa memoria no existe›, y llevo a
+                        // pensar que Lucy mentia al decir que la habia
+                        // guardado»— y se arreglo solo para el filtro por
+                        // numero. El hueco de verdad seguia aqui: con la base
+                        // recien hecha, la primera pantalla del modulo de
+                        // memoria es un panel vacio sin una palabra.
+                        //
+                        // DOS CASOS Y NO UNO. «Todavia no hay ninguna» y
+                        // «ninguna casa con lo que buscas» son cosas distintas,
+                        // y mezclarlas es exactamente la confusion contra la que
+                        // avisa ese comentario.
+                        if filtered.is_empty() {
+                            if mems.is_empty() {
+                                estado_vacio(
+                                    ui,
+                                    icons::Icon::Memory,
+                                    i18n::tr("Sin memorias todavía"),
+                                    i18n::tr(
+                                        "Lucy todavía no ha guardado ninguna memoria. Las \
+                                         apunta sola cuando algo le va a servir otro día.",
+                                    ),
+                                );
+                            } else {
+                                lista_vacia(ui, i18n::tr("Sin coincidencias."));
+                            }
+                            return;
+                        }
                         // Escalonadas: la lista se posa en vez de aparecer de
                         // golpe. Solo las seis primeras llevan retraso — ver
                         // `entrada_lista`.
@@ -695,27 +765,20 @@ impl App {
                                         }
                                     }
                                     // Lo que el decaimiento dice de este hecho, en
-                                    // una palabra. Es la diferencia entre «Lucy
-                                    // no lo sabe» y «Lucy ya no se lo cree».
-                                    // TRADUCIDO EN EL PUNTO DE USO, como el resto
-                                    // de lo que viene del núcleo: `decay_label`
-                                    // devuelve «fresh», «aging» o «stale», y se
-                                    // pintaba crudo — tres palabras en inglés en
-                                    // una pantalla en español, portugués o alemán.
-                                    ui.label(
-                                        egui::RichText::new(i18n::tr(
-                                            lucy_core::memory::decay_label(
+                                        // una frase. Es la diferencia entre «Lucy no lo
+                                        // sabe» y «Lucy ya no se lo cree».
+                                        ui.label(
+                                            egui::RichText::new(i18n::tr(decaimiento(
                                                 f.decay_score.unwrap_or(1.0),
-                                            ),
-                                        ))
-                                        .small()
-                                        .weak(),
-                                    );
-                                },
-                            );
-                        });
-                    }
-                });
+                                            )))
+                                            .small()
+                                            .weak(),
+                                        );
+                                    },
+                                );
+                            });
+                        }
+                    });
             }
         }
 

@@ -141,13 +141,497 @@ fn os_prefers_light() -> bool {
 // La profundidad del Cockpit sale de superficies planas apiladas más bordes
 // finos, nunca de sombras ni de brillos. Solo los menús flotantes llevan sombra.
 
+// ── LA FAMILIA DE CADA PALETA, DERIVADA ─────────────────────────────────────
+//
+// Las ocho luminancias y los cuatro cromas de abajo salen de la escalera índigo que
+// ya está probada: las familias solo cambian el TONO, nunca la profundidad ni el
+// contraste. Por eso el contraste sale igual por construcción — y aun así se
+// comprueban todas, que es de lo que va `todas_las_paletas_se_ven_en_los_dos_modos`.
+
+/// La luminancia relativa de un color, como la define WCAG.
+fn luz(c: Color32) -> f32 {
+    let canal = |v: u8| {
+        let v = v as f32 / 255.0;
+        if v <= 0.03928 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * canal(c.r()) + 0.7152 * canal(c.g()) + 0.0722 * canal(c.b())
+}
+
+/// Lo lejos que está un color de su propio gris. Cuánto TONO lleva.
+fn croma(c: Color32) -> u8 {
+    let g = ((c.r() as u16 + c.g() as u16 + c.b() as u16) / 3) as u8;
+    let d = |v: u8| v.abs_diff(g);
+    d(c.r()).max(d(c.g())).max(d(c.b()))
+}
+
+fn gris_de(c: Color32) -> Color32 {
+    let g = ((c.r() as u16 + c.g() as u16 + c.b() as u16) / 3) as u8;
+    Color32::from_rgb(g, g, g)
+}
+
+/// El color llevado EXACTAMENTE a esa luminancia, hacia el blanco o hacia el negro.
+///
+/// Por búsqueda binaria y no con una fórmula: la luminancia pasa por la corrección
+/// gamma, así que no hay un factor que la escale. Veinte vueltas bastan para que el
+/// error quede por debajo de un valor de canal.
+fn a_luz(c: Color32, objetivo: f32) -> Color32 {
+    let hacia_blanco = luz(c) < objetivo;
+    let destino = if hacia_blanco {
+        Color32::WHITE
+    } else {
+        Color32::BLACK
+    };
+    let (mut lo, mut hi) = (0.0_f32, 1.0_f32);
+    for _ in 0..20 {
+        let k = (lo + hi) / 2.0;
+        if (luz(mezcla(c, destino, k)) < objetivo) == hacia_blanco {
+            lo = k;
+        } else {
+            hi = k;
+        }
+    }
+    mezcla(c, destino, (lo + hi) / 2.0)
+}
+
+/// Una TINTA de la familia: la misma luminancia y el mismo croma que la del índigo.
+///
+/// Alterna las dos correcciones porque se estorban —acercar un color a su gris le
+/// cambia la luminancia— y en seis vueltas convergen.
+fn tinta_de(familia: Color32, objetivo: f32, croma_objetivo: u8) -> Color32 {
+    let mut c = a_luz(mezcla(Color32::WHITE, familia, 0.5), objetivo);
+    for _ in 0..6 {
+        let actual = croma(c).max(1);
+        let k = (croma_objetivo as f32 / actual as f32).min(1.0);
+        c = mezcla(gris_de(c), c, k);
+        c = a_luz(c, objetivo);
+    }
+    c
+}
+
+/// Una SUPERFICIE de la familia: el tono entero, escalado hacia el negro.
+///
+/// Sin corregir el croma, al contrario que las tintas: una superficie desaturada es
+/// un gris, y entonces las cuatro paletas vuelven a verse iguales — que es el
+/// problema que esto viene a resolver.
+fn superficie_de(familia: Color32, objetivo: f32) -> Color32 {
+    let (mut lo, mut hi) = (0.0_f32, 1.0_f32);
+    let escalado = |k: f32| {
+        let e = |v: u8| (v as f32 * k).round().clamp(0.0, 255.0) as u8;
+        Color32::from_rgb(e(familia.r()), e(familia.g()), e(familia.b()))
+    };
+    for _ in 0..20 {
+        let k = (lo + hi) / 2.0;
+        if luz(escalado(k)) < objetivo {
+            lo = k;
+        } else {
+            hi = k;
+        }
+    }
+    escalado((lo + hi) / 2.0)
+}
+
+/// Las ocho de una paleta y un modo: cuatro superficies y cuatro tintas.
+struct Derivadas {
+    superficies: [Color32; 4],
+    tintas: [Color32; 4],
+    /// El extremo PROFUNDO del lienzo. El otro extremo es `superficies[0]`.
+    abismo: Color32,
+}
+
+/// Objetivos del tema OSCURO, leídos de la escalera índigo que ya pasa.
+const OBJ_SUP_OSC: [f32; 4] = [0.00896, 0.01350, 0.01865, 0.02910];
+const OBJ_TIN_OSC: [f32; 4] = [0.83566, 0.60752, 0.40374, 0.31467];
+/// Objetivos del tema CLARO. `bg2` y `bg3` se quedan en blanco puro a propósito: en
+/// claro, la tarjeta que flota es la que NO tiene tinte.
+const OBJ_SUP_CLA: [f32; 4] = [0.88100, 1.0, 1.0, 0.77747];
+const OBJ_TIN_CLA: [f32; 4] = [0.00837, 0.03114, 0.09921, 0.12207];
+/// Cuánto tono lleva cada peldaño de la escalera, por modo.
+///
+/// NO ES EL MISMO EN LOS DOS, y usar el del oscuro en el claro dejaba a `faint` en
+/// 4.32 — lo dijo la prueba. Sobre casi-blanco, un texto oscuro necesita más tono
+/// para que el tinte se note, y el peldaño más claro de la escalera oscura necesita
+/// menos para no parecer de color.
+const CROMA_TIN: [u8; 4] = [8, 17, 21, 25];
+const CROMA_TIN_CLA: [u8; 4] = [19, 23, 22, 22];
+/// Y el de las superficies CLARAS, que sí se corrige: sobre casi-blanco, el tono
+/// entero sería un pastel chillón.
+const CROMA_SUP_CLA: [u8; 4] = [6, 0, 0, 11];
+/// Hasta dónde cae el lienzo en su esquina profunda, por modo.
+///
+/// ── POR QUÉ CAE Y NO SUBE, QUE ES LO QUE HACÍA ANTES ────────────────────────
+///
+/// El primer degradado salía HACIA ARRIBA desde la base: `bg` está en 0,00896 y el
+/// extremo alto quedaba en 0,01685 — y la tarjeta está en 0,01865. Son el mismo color
+/// a ojo: la separación entre tarjeta y lienzo caía a **1,022:1** en la parte alta de
+/// la página, que es exactamente donde están las tarjetas de métricas del tablero. En
+/// claro era peor y más fácil de ver: la tarjeta es blanco puro y el lienzo EMPEZABA
+/// en blanco puro, o sea **1,000:1** — ahí arriba la tarjeta no es que se viera poco,
+/// es que no existía. Encender el cristal subía el fondo hasta el nivel de las
+/// tarjetas y se las comía; de ahí el «la interfaz sigue igual» con la opción puesta.
+///
+/// Así que el lienzo empieza EN `bg` —la esquina alta no se mueve ni un valor— y lo
+/// único que hace el cristal es abrir un abismo hacia la esquina contraria. Medido con
+/// estos números, para las cuatro familias y los dos modos:
+///
+/// - oscuro: amplitud 1,145:1, separación de la tarjeta 1,164:1 arriba y 1,333:1 en el
+///   abismo, y el peor texto que cae sobre el lienzo, 6,12.
+/// - claro: amplitud 1,149:1, separación 1,128:1 y 1,296:1, peor texto 4,68.
+///
+/// CUÁNTO MARGEN QUEDA, medido y no estimado — `cuanto_cae_el_abismo` lo imprime
+/// para las cuatro familias y los dos modos:
+///
+/// - en CLARO hay un suelo de verdad, y está cerca: entre 0,7235 (Esmeralda) y 0,7319
+///   (Magenta), según la familia. Debajo de ahí el `faint` que cae directamente sobre
+///   el lienzo baja de 4,5. Los 0,76 dejan entre un 19 % y un 23 % del recorrido.
+/// - en OSCURO no hay suelo: el barrido llega a 0,0 —negro puro— sin que nada baje de
+///   AA ni la tarjeta deje de separarse. Así que 0,00150 no es un límite, es una
+///   elección sobre lo hondo que se quiere que SE VEA. Sube o baja sin pedir permiso
+///   a nadie; el instrumento lo dirá si eso cambia.
+const OBJ_ABISMO: [f32; 2] = [0.00150, 0.76];
+/// Y el croma del abismo claro, que sí se corrige por lo mismo que las superficies
+/// claras: a esa luminancia el tono entero sería un pastel chillón.
+const CROMA_ABISMO_CLA: u8 = 11;
+
+fn derivadas() -> &'static Derivadas {
+    static TABLA: std::sync::OnceLock<Vec<Derivadas>> = std::sync::OnceLock::new();
+    let t = TABLA.get_or_init(|| {
+        let mut v = Vec::with_capacity(PALETAS.len() * 2);
+        for p in PALETAS {
+            let f = Color32::from_rgb(p.familia.0, p.familia.1, p.familia.2);
+            // El orden importa: primero el oscuro y luego el claro, que es como se
+            // indexa abajo.
+            v.push(Derivadas {
+                superficies: std::array::from_fn(|i| superficie_de(f, OBJ_SUP_OSC[i])),
+                tintas: std::array::from_fn(|i| tinta_de(f, OBJ_TIN_OSC[i], CROMA_TIN[i])),
+                abismo: superficie_de(f, OBJ_ABISMO[0]),
+            });
+            v.push(Derivadas {
+                superficies: std::array::from_fn(|i| {
+                    if CROMA_SUP_CLA[i] == 0 {
+                        Color32::WHITE
+                    } else {
+                        tinta_de(f, OBJ_SUP_CLA[i], CROMA_SUP_CLA[i])
+                    }
+                }),
+                tintas: std::array::from_fn(|i| tinta_de(f, OBJ_TIN_CLA[i], CROMA_TIN_CLA[i])),
+                abismo: tinta_de(f, OBJ_ABISMO[1], CROMA_ABISMO_CLA),
+            });
+        }
+        v
+    });
+    let i = ACENTO
+        .load(std::sync::atomic::Ordering::Relaxed)
+        .min(PALETAS.len() - 1);
+    &t[i * 2 + usize::from(light())]
+}
+
+/// Si la ventana se pinta con profundidad: degradado, láminas y sombras.
+///
+/// ── ENCENDIDO DE SERIE, Y ANTES NO ──────────────────────────────────────────
+///
+/// Mientras esto era una ventana TRANSLÚCIDA de verdad, apagarlo era lo correcto:
+/// no cambiaba colores, cambiaba de QUÉ depende el contraste — la superficie pasaba
+/// a ser la mezcla con el escritorio del operador, y eso no se demuestra desde aquí.
+/// Esa ventana resultó no poder hacerse (ver `pinta_lienzo`), y lo que hay ahora es
+/// un fondo que ponemos nosotros: conocido, con dos extremos, y dentro de la misma
+/// demostración que el resto. Ver `el_cristal_de_dentro_sigue_siendo_demostrable`.
+///
+/// Es un global y no un campo porque lo leen el pintado de cada fotograma, el color
+/// de limpieza que pide `eframe` y el atributo de la ventana, que viven en tres
+/// sitios distintos.
+static CRISTAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Si la profundidad del fondo está encendida.
+pub fn cristal() -> bool {
+    CRISTAL.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// La enciende o la apaga. Devuelve `true` si ha cambiado.
+///
+/// EL RETORNO NO LO LEE NADIE, y el doc decía que era «lo que decide si hay que
+/// volver a pedirle el material a Windows». No lo decide: los dos llamantes
+/// —`vista_config` y el arranque de `main`— lo descartan, y quien pide el material
+/// es la comparación `self.cristal_puesto != theme::cristal()` de
+/// `App::pide_el_material`, que vive en otro fichero y mira el estado, no este
+/// `bool`. Se deja el valor porque es correcto y barato, pero sin prometer que
+/// alguien lo use.
+pub fn set_cristal(v: bool) -> bool {
+    CRISTAL.swap(v, std::sync::atomic::Ordering::Relaxed) != v
+}
+
+/// El lienzo de la ventana. Con el cristal encendido, el extremo de ARRIBA del
+/// degradado; con él apagado, el color plano de siempre.
+///
+/// ── POR QUÉ UN DEGRADADO Y NO UNA VENTANA TRANSLÚCIDA ───────────────────────
+///
+/// Porque lo segundo no se puede, medido: el gestor de escritorio acepta las cuatro
+/// llamadas —`DWMWA_SYSTEMBACKDROP_TYPE`, el marco extendido y el alfa por píxel, las
+/// tres con `S_OK`— y la ventana se sigue componiendo opaca. El backend de OpenGL de
+/// `eframe` no entrega alfa por píxel en Windows; `winit` ya pide el
+/// `DwmEnableBlurBehindWindow` al crear la ventana y no basta. Conseguirlo costaría
+/// cambiar de backend a `wgpu`, que es otra decisión y otro día.
+///
+/// Y EL DEGRADADO ES MEJOR INGENIERÍA PARA ESTA APLICACIÓN, no un premio de consolación:
+/// lo que hay detrás de cada tarjeta lo ponemos nosotros, así que se CONOCE. La prueba
+/// de contraste sigue siendo una demostración —ver `toda_la_escalera_de_texto_se_lee_
+/// en_los_dos_temas`, que ahora mide también contra los dos extremos del degradado— y
+/// no una esperanza sobre el escritorio que tenga cada uno.
+pub fn lienzo() -> Color32 {
+    bg()
+}
+
+/// El extremo PROFUNDO del lienzo. Igual al otro con el cristal apagado.
+pub fn lienzo_abajo() -> Color32 {
+    if !cristal() {
+        return bg();
+    }
+    derivadas().abismo
+}
+
+/// El relleno del cromo —rail, cabecera, pie y el panel de trabajo— con el cristal
+/// encendido. Opaco sin él.
+///
+/// ── QUE SEA TRANSLÚCIDO ES LO QUE PIDE EL ENCARGO ──────────────────────────
+///
+/// «Un panel que parece acrílico esmerilado. El color de fondo se intuye a través de
+/// la barra». Para que se intuya, el degradado tiene que pasar POR DEBAJO del rail —
+/// de ahí que el lienzo se pinte de una vez sobre toda la ventana y no dentro del
+/// panel central.
+///
+/// Y ES TRANSPARENTE DEL TODO, no un velo, porque lo dijo una medida: con `bg2` al
+/// 72 % el rail se separaba del lienzo **1,082:1** —lo cantó
+/// `la_tarjeta_flota_sobre_el_lienzo_en_toda_la_pagina` en cuanto existió— y 1,08 no
+/// es una superficie, es una mancha. Subirlo no se podía: para separarse de verdad
+/// habría que llevarlo al nivel de las tarjetas, y entonces el rail compite con ellas.
+///
+/// LA SALIDA ES QUE NO COMPITA. Una tarjeta FLOTA y tiene que verse que está encima;
+/// el cromo ENMARCA y su trabajo es desaparecer. Así que el rail, la cabecera y el pie
+/// dejan de tener color propio y se quedan en la raya de separación que egui ya pinta
+/// con `bdr()` —blanco al 12 %, que es justo el filo del encargo—. Es además lo que
+/// pedía al pie de la letra: «el color de fondo se intuye a través de la barra».
+///
+/// El texto que va encima no queda sin demostrar: cae sobre el lienzo, y el lienzo
+/// está en `el_cristal_de_dentro_sigue_siendo_demostrable` por sus dos extremos.
+pub fn relleno_cromo() -> Color32 {
+    if cristal() {
+        Color32::TRANSPARENT
+    } else {
+        bg2()
+    }
+}
+
+/// El fondo de una consola: el PTY de NexShell y cualquier volcado monoespaciado.
+///
+/// ── NO ES UNA TARJETA, Y POR ESO NO LLEVA SU COLOR ──────────────────────────
+///
+/// Una tarjeta FLOTA, así que va por encima del lienzo. Una consola es lo contrario:
+/// es un hueco en la pantalla donde cae texto de otra máquina, y lo que ayuda ahí es
+/// que esté HUNDIDA. Es además lo que pedía el encargo al llegar a NexShell: «el área
+/// de comandos usa un cristal mucho más oscuro para no comprometer la legibilidad».
+///
+/// Se va al mismo sitio que el fondo del abismo, que ya está en la demostración de
+/// contraste como «lienzo abajo» — o sea que el texto de la consola no es un caso
+/// nuevo que haya que medir aparte, es uno que ya estaba medido.
+pub fn relleno_consola() -> Color32 {
+    lienzo_abajo()
+}
+
+/// Cuánto se separan las dos caras de una tarjeta de su color medio.
+///
+/// ── EL TECHO LO PUSO LA MEDIDA, Y ESTÁ SEIS VECES POR DEBAJO DE LO PEDIDO ──
+///
+/// El encargo pedía un degradado interno de `rgba(30,36,46,220)` a
+/// `rgba(18,22,28,235)`, que es un salto de luminancia de alrededor del 25 %. No
+/// cabe: barrido para las cinco familias y los dos modos, a partir del 6 % el texto
+/// más tenue sobre la cara alta baja de 4,5 —da 4,41— y a partir del 14 % la cara
+/// baja deja de separarse del lienzo. El 4 % es el último escalón que pasa las dos
+/// cosas, y aquí va 3,5 para no vivir en el filo.
+///
+/// La causa es la misma de siempre en esta aplicación: la escalera de texto ya ocupa
+/// lo alto del rango, así que la tarjeta tiene poco sitio hacia arriba, y hacia abajo
+/// la espera el lienzo. Un degradado de verdad necesitaría un texto más oscuro, que
+/// es una decisión mucho más grande que un degradado.
+///
+/// Y SE NOTA IGUAL, porque lo que vende la lámina no es el salto: es que el canto de
+/// arriba sea más claro que el de abajo. Tres puntos y medio bastan para eso.
+const CARA: f32 = 0.035;
+
+/// Las dos caras de UN relleno cualquiera: la alta hacia la luz, la baja a la sombra.
+///
+/// TOMA EL RELLENO Y NO LO SUPONE, y eso fue una regresion de la primera version: al
+/// sacar el degradado de `relleno_tarjeta()` directamente, `marco_continuo` dejaba
+/// de usar el color que le pasan y la tarjeta de error —la unica que va en rojo,
+/// `card_on(.., red_bg(), ..)`— se pintaba gris como las demas. Lo canto clippy con
+/// un «unused variable: relleno», que es un aviso de estilo delatando un fallo.
+///
+/// En claro la luz entra OSCURECIENDO: la tarjeta ya es casi blanca y subirla mas la
+/// dejaria fuera del monitor, asi que el degradado no existiria.
+pub fn caras_de(relleno: Color32) -> (Color32, Color32) {
+    let (hacia_luz, hacia_sombra) = if light() {
+        (Color32::BLACK, Color32::WHITE)
+    } else {
+        (Color32::WHITE, Color32::BLACK)
+    };
+    (
+        mezcla_alfa(relleno, hacia_luz, CARA),
+        mezcla_alfa(relleno, hacia_sombra, CARA),
+    )
+}
+
+/// Como `mezcla`, pero conservando el alfa del primero.
+///
+/// `mezcla` devuelve opaco, y el relleno de la tarjeta NO lo es con el cristal
+/// encendido: usarla aquí convertía la lámina en una plancha y se perdía el
+/// degradado del lienzo por debajo, que es la mitad del efecto.
+fn mezcla_alfa(a: Color32, b: Color32, k: f32) -> Color32 {
+    let m = |x: u8, y: u8| (x as f32 * (1.0 - k) + y as f32 * k).round().clamp(0.0, 255.0) as u8;
+    Color32::from_rgba_premultiplied(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()), a.a())
+}
+
+/// Un anillo de progreso: el arco recorrido sobre el surco entero.
+///
+/// ── POR QUÉ A MANO Y NO CON UN WIDGET ──────────────────────────────────────
+///
+/// egui no trae ninguno, y las dos formas de improvisarlo son peores: un
+/// `ProgressBar` curvado no existe, y pintar un sector relleno con
+/// `circle_filled` encima de otro deja un disco, no un anillo. Un trazo sobre una
+/// polilínea de arco es exactamente lo que es.
+///
+/// EMPIEZA ARRIBA Y GIRA COMO EL RELOJ. Un progreso que arranca a las tres en punto
+/// se lee como un gráfico de sectores, que es otra cosa: aquello reparte un total
+/// entre categorías y esto dice cuánto se lleva de un camino.
+pub fn anillo(
+    painter: &egui::Painter,
+    centro: egui::Pos2,
+    radio: f32,
+    grosor: f32,
+    frac: f32,
+    color: Color32,
+    surco: Color32,
+) {
+    // 64 segmentos para la vuelta entera: por debajo de 48 el arco se ve poligonal
+    // a este radio, y por encima no cambia nada en pantalla.
+    let arco = |desde: f32, hasta: f32, c: Color32| {
+        let n = (((hasta - desde) / std::f32::consts::TAU) * 64.0).abs().ceil().max(2.0) as usize;
+        let pts: Vec<egui::Pos2> = (0..=n)
+            .map(|i| {
+                let a = desde + (hasta - desde) * i as f32 / n as f32;
+                egui::pos2(centro.x + radio * a.cos(), centro.y + radio * a.sin())
+            })
+            .collect();
+        painter.add(egui::Shape::line(pts, egui::Stroke::new(grosor, c)));
+    };
+    let arriba = -std::f32::consts::FRAC_PI_2;
+    arco(arriba, arriba + std::f32::consts::TAU, surco);
+    if frac > 0.0 {
+        arco(arriba, arriba + std::f32::consts::TAU * frac.clamp(0.0, 1.0), color);
+    }
+}
+
+/// La lámina de una tarjeta: su forma, rellena con un degradado vertical.
+///
+/// UN ABANICO DE TRIÁNGULOS SOBRE LA SUPERELIPSE, y no un rectángulo recortado: la
+/// forma ya es convexa, así que abanicarla desde el primer vértice la cubre entera y
+/// el color por vértice lo interpola la tarjeta gráfica. Recortar habría pedido una
+/// capa de recorte por tarjeta, y hay nueve en el tablero.
+pub fn lamina(forma: &[egui::Pos2], arriba: Color32, abajo: Color32) -> egui::Shape {
+    let (mut alto, mut bajo) = (f32::INFINITY, f32::NEG_INFINITY);
+    for p in forma {
+        alto = alto.min(p.y);
+        bajo = bajo.max(p.y);
+    }
+    let h = (bajo - alto).max(1.0);
+    let mut malla = egui::Mesh::default();
+    for p in forma {
+        malla.colored_vertex(*p, mezcla_alfa(arriba, abajo, (p.y - alto) / h));
+    }
+    for i in 1..forma.len().saturating_sub(1) {
+        malla.add_triangle(0, i as u32, i as u32 + 1);
+    }
+    egui::Shape::mesh(malla)
+}
+
+/// El relleno de una tarjeta. Con cristal, translúcida sobre el degradado.
+///
+/// 232 de 255 son un 9 % de translucidez: lo justo para que el degradado se mueva
+/// por debajo de la tarjeta y la haga parecer una lámina, y poco para que el
+/// contraste del texto apenas se entere. Lo que se gana no es ver el degradado: es
+/// que el borde de la tarjeta deje de ser la única cosa que la separa del fondo.
+pub fn relleno_tarjeta() -> Color32 {
+    if cristal() {
+        Color32::from_rgba_unmultiplied(bg3().r(), bg3().g(), bg3().b(), 232)
+    } else {
+        bg3()
+    }
+}
+
+/// Dos colores mezclados, con `k` de 0 a 1 de lo segundo.
+///
+/// No se llama `tinte` porque ese nombre ya es de otra cosa aqui —el chip
+/// premultiplicado— y dos funciones con el mismo nombre para dos operaciones
+/// distintas es como se acaban usando la que no era.
+/// `mezcla`, abierta a la cascara.
+///
+/// La tira de hilos necesita apagar el color de una barra hacia su canal para
+/// darle degradado, y la mezcla de dos colores es exactamente eso. Escribirla alli
+/// seria la quinta copia de una funcion de cuatro lineas que ya existe aqui.
+pub fn mezcla_publica(a: Color32, b: Color32, k: f32) -> Color32 {
+    mezcla(a, b, k)
+}
+
+fn mezcla(a: Color32, b: Color32, k: f32) -> Color32 {
+    let m = |x: u8, y: u8| {
+        (x as f32 * (1.0 - k) + y as f32 * k)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
+}
+
+/// Pinta el lienzo: un degradado en diagonal con el cristal encendido, un relleno
+/// plano sin él.
+///
+/// UNA MALLA DE CUATRO VÉRTICES y no dos rectángulos: egui no tiene degradados, pero
+/// sí mallas con color por vértice, y el interpolado lo hace la tarjeta gráfica. Dos
+/// rectángulos dejarían una banda visible justo en la costura.
+///
+/// EN DIAGONAL Y NO EN VERTICAL porque el resto del vocabulario ya dice de dónde
+/// viene la luz: el filo de las tarjetas está ARRIBA. Un degradado vertical deja las
+/// dos esquinas altas iguales y no cuenta nada; uno en diagonal pone el foco en la
+/// esquina de la que ya cuelgan los filos, y las dos esquinas de en medio se calculan
+/// solas como la mitad del camino.
+pub fn pinta_lienzo(painter: &egui::Painter, rect: egui::Rect) {
+    if !cristal() {
+        painter.rect_filled(rect, 0.0, bg());
+        return;
+    }
+    let (a, b) = (lienzo(), lienzo_abajo());
+    let medio = mezcla(a, b, 0.5);
+    let mut malla = egui::Mesh::default();
+    for (p, c) in [
+        (rect.left_top(), a),
+        (rect.right_top(), medio),
+        (rect.right_bottom(), b),
+        (rect.left_bottom(), medio),
+    ] {
+        malla.colored_vertex(p, c);
+    }
+    malla.add_triangle(0, 1, 2);
+    malla.add_triangle(0, 2, 3);
+    painter.add(egui::Shape::mesh(malla));
+}
+
 /// `--surface-0` — lienzo de la página.
 pub fn bg() -> Color32 {
-    if light() { Color32::from_rgb(0xF4, 0xF6, 0xFA) } else { Color32::from_rgb(0x0A, 0x0E, 0x14) }
+    derivadas().superficies[0]
 }
 /// `--surface-1` — cromo: rail, cabecera, pie, y los paneles grandes.
 pub fn bg2() -> Color32 {
-    if light() { Color32::from_rgb(0xFF, 0xFF, 0xFF) } else { Color32::from_rgb(0x0E, 0x13, 0x19) }
+    derivadas().superficies[1]
 }
 /// `--surface-2` — tarjetas y controles en reposo.
 ///
@@ -169,40 +653,54 @@ pub fn bg2() -> Color32 {
 /// vale —ahí la diferencia existe en ambos— y por eso las filas del visor de
 /// logs se quedan como están.
 pub fn bg3() -> Color32 {
-    if light() { Color32::from_rgb(0xFF, 0xFF, 0xFF) } else { Color32::from_rgb(0x13, 0x1A, 0x22) }
+    derivadas().superficies[2]
 }
 /// `--surface-3` — hover, seleccionado, flotante, y el carril de las barras.
 pub fn bg4() -> Color32 {
-    if light() { Color32::from_rgb(0xEB, 0xEF, 0xF5) } else { Color32::from_rgb(0x18, 0x20, 0x2A) }
+    derivadas().superficies[3]
 }
 
 // ── Bordes ───────────────────────────────────────────────────────────────────
 // Blanco translúcido, no un color sólido: así el mismo borde funciona sobre las
 // cuatro superficies sin recalcularlo, que es justo lo que hace el CSS.
 
-/// `--border` — `rgba(255,255,255,0.06)`. Premultiplicado: blanco con alfa `a`
+/// `--border` — `rgba(255,255,255,0.12)`. Premultiplicado: blanco con alfa `a`
 /// es `(a,a,a,a)`, y el constructor premultiplicado es el único que es `const`.
+///
+/// DOBLÓ SU ALFA CON LA PROFUNDIDAD, y el comentario decía 0,06 hasta que lo cazó
+/// una revisión. Ahora la raya de 1 px es lo único que separa el cromo del lienzo
+/// —ver `relleno_cromo`, que ya no lleva relleno— y es el filo que pedía el encargo
+/// («trazos de 1px en blanco con opacidad del 10-15 %»). Dos sitios más razonan
+/// sobre ese 12 %: `relleno_cromo` y `pinta_filo`.
 pub fn bdr() -> Color32 {
-    if light() { Color32::from_rgba_premultiplied(2, 2, 3, 26) } else { Color32::from_rgba_premultiplied(15, 15, 15, 15) }
+    if light() {
+        Color32::from_rgba_premultiplied(2, 2, 5, 26)
+    } else {
+        Color32::from_rgba_premultiplied(31, 31, 31, 31)
+    }
 }
-/// `--border-strong` — `rgba(255,255,255,0.09)`.
+/// `--border-strong` — `rgba(255,255,255,0.20)`. Subió con `bdr`, y por lo mismo.
 pub fn bdr2() -> Color32 {
-    if light() { Color32::from_rgba_premultiplied(2, 4, 5, 41) } else { Color32::from_rgba_premultiplied(23, 23, 23, 23) }
+    if light() {
+        Color32::from_rgba_premultiplied(4, 3, 9, 46)
+    } else {
+        Color32::from_rgba_premultiplied(51, 51, 51, 51)
+    }
 }
 
 // ── Texto · escalera de contraste ────────────────────────────────────────────
 
 /// `--text-primary` — títulos, cifras héroe, etiquetas activas.
 pub fn txt() -> Color32 {
-    if light() { Color32::from_rgb(0x0E, 0x16, 0x21) } else { Color32::from_rgb(0xE8, 0xED, 0xF2) }
+    derivadas().tintas[0]
 }
 /// `--text-secondary` — cuerpo, narrativa.
 pub fn txt2() -> Color32 {
-    if light() { Color32::from_rgb(0x2B, 0x37, 0x42) } else { Color32::from_rgb(0xC7, 0xD0, 0xD9) }
+    derivadas().tintas[1]
 }
 /// `--text-muted` — etiquetas, chips secundarios, marcas de tiempo.
 pub fn txt3() -> Color32 {
-    if light() { Color32::from_rgb(0x57, 0x63, 0x6F) } else { Color32::from_rgb(0x98, 0xA2, 0xAE) }
+    derivadas().tintas[2]
 }
 /// `--text-faint` — rótulos de instrumento, subtítulos, pistas.
 ///
@@ -221,16 +719,35 @@ pub fn txt3() -> Color32 {
 /// pierde algo de separación en el último tramo (4.50 contra 5.32 en claro) y
 /// gana que ese tramo exista de verdad. Un peldaño ilegible no es un peldaño.
 ///
-/// Los dos valores son el más cercano al original que llega a 4.5 moviendo SOLO
-/// la luminosidad: el tono y la saturación no se tocan, así que es el mismo gris
-/// azulado de siempre.
+/// Aquello se resolvió moviendo SOLO la luminosidad de dos valores escritos a mano,
+/// y hoy ya no hay dos valores: `faint` es el último peldaño de una escalera que
+/// cada paleta DERIVA de su familia, con la luminancia y el croma fijados por
+/// `OBJ_TIN_*` y `CROMA_TIN*`. O sea que no es «el mismo gris azulado de siempre»:
+/// son cinco grises, uno por familia, y lo que se conserva de aquella decisión es el
+/// objetivo de luminancia. Lo exige `toda_la_escalera_de_texto_se_lee_en_los_dos_
+/// temas`, que desde esta pasada recorre las cinco.
 pub fn faint() -> Color32 {
-    if light() { Color32::from_rgb(0x62, 0x6E, 0x7C) } else { Color32::from_rgb(0x7C, 0x88, 0x95) }
+    derivadas().tintas[3]
 }
 /// `--text-disabled` — inactivo.
+///
+/// ── ESCRITO A MANO Y FUERA DE LA FAMILIA, A SABIENDAS ──────────────────────
+///
+/// El valor oscuro es un violeta-gris de cuando la base era índigo: no se deriva de
+/// la familia, así que en Grafito —que no tiene tono— desentonaría. No se arregla
+/// porque **no lo usa nadie**: de ahí el `allow(dead_code)`. Derivarlo sería escribir
+/// una derivación que ningún píxel lee, y dejarlo sin esta nota sería dejar una
+/// trampa para quien lo estrene.
+///
+/// Si algún día se usa: su sitio es `derivadas().tintas`, con un objetivo por debajo
+/// de `faint`, y entra en `toda_la_escalera_de_texto_se_lee_en_los_dos_temas`.
 #[allow(dead_code)]
 pub fn disabled() -> Color32 {
-    if light() { Color32::from_rgb(0xB4, 0xBD, 0xC7) } else { Color32::from_rgb(0x3C, 0x45, 0x50) }
+    if light() {
+        Color32::from_rgb(0xB4, 0xBD, 0xC7)
+    } else {
+        Color32::from_rgb(0x5C, 0x56, 0x80)
+    }
 }
 
 // ── La paleta de acento ──────────────────────────────────────────────────────
@@ -249,6 +766,18 @@ pub fn disabled() -> Color32 {
 /// Un acento, en sus dos modos.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Paleta {
+    /// El tono al que tira TODO el fondo de esta paleta, no solo sus chips.
+    ///
+    /// ── POR QUE EXISTE ──────────────────────────────────────────────────────
+    ///
+    /// Con una sola base para las cuatro paletas, cambiar de paleta solo repintaba
+    /// los chips y la píldora activa: la pantalla entera seguía igual. Reportado
+    /// tal cual: «cambiar de tema vuelve la interfaz casi del mismo color y eso deja
+    /// muy monótona la vista».
+    ///
+    /// De aquí salen las cuatro superficies y la escalera de texto, derivadas. Ver
+    /// `derivadas`.
+    pub familia: (u8, u8, u8),
     /// El nombre que ve el operador.
     pub nombre: &'static str,
     /// La clave con la que se guarda. Estable: cambiarla dejaría la elección de
@@ -296,35 +825,77 @@ pub struct Paleta {
 pub const PALETAS: &[Paleta] = &[
     Paleta {
         nombre: "Esmeralda",
+        familia: (0x2F, 0xD3, 0x9B),
         clave: "esmeralda",
-        claro: (0x0D, 0x6E, 0x52),
-        claro_hover: (0x0B, 0x5A, 0x43),
+        claro: (0x0C, 0x66, 0x4C),
+        claro_hover: (0x0A, 0x55, 0x3F),
         oscuro: (0x3D, 0xD6, 0xA4),
         oscuro_hover: (0x34, 0xC2, 0x96),
     },
     Paleta {
         nombre: "Cian",
+        familia: (0x3B, 0xC9, 0xE8),
         clave: "cian",
-        claro: (0x0B, 0x6A, 0x7D),
-        claro_hover: (0x0A, 0x5B, 0x6C),
+        claro: (0x0A, 0x62, 0x75),
+        claro_hover: (0x09, 0x53, 0x64),
         oscuro: (0x4C, 0xD2, 0xE8),
         oscuro_hover: (0x3F, 0xBC, 0xD1),
     },
     Paleta {
         nombre: "Violeta",
+        familia: (0x7C, 0x5C, 0xFF),
         clave: "violeta",
-        claro: (0x6A, 0x46, 0xCE),
-        claro_hover: (0x59, 0x3B, 0xAF),
-        oscuro: (0xA8, 0x8B, 0xFF),
-        oscuro_hover: (0x96, 0x79, 0xF0),
+        claro: (0x63, 0x40, 0x9F),
+        claro_hover: (0x53, 0x36, 0x86),
+        oscuro: (0xBB, 0xA0, 0xFF),
+        oscuro_hover: (0xA9, 0x8C, 0xF5),
     },
     Paleta {
         nombre: "Magenta",
+        familia: (0xF0, 0x60, 0xC0),
         clave: "magenta",
-        claro: (0xA5, 0x30, 0x7E),
-        claro_hover: (0x89, 0x26, 0x67),
-        oscuro: (0xF0, 0x7A, 0xC4),
-        oscuro_hover: (0xDC, 0x69, 0xB1),
+        claro: (0x9A, 0x2C, 0x76),
+        claro_hover: (0x81, 0x25, 0x63),
+        oscuro: (0xF5, 0x8F, 0xD0),
+        oscuro_hover: (0xE2, 0x7C, 0xBC),
+    },
+    // ── LA SOBRIA, Y VA LA ÚLTIMA A PROPÓSITO ──────────────────────────────
+    //
+    // Al final de la lista porque el índice 0 es la paleta de quien nunca ha
+    // elegido ninguna: meterla delante le cambiaría la aplicación a todo el que
+    // no ha tocado nada.
+    //
+    // POR QUÉ FALTABA: hasta que cada paleta trajo su familia de fondo, el lienzo
+    // era un casi-negro neutro y la paleta solo pintaba los chips. Al hacer que la
+    // paleta tiña la pantalla entera —que es lo que resolvía la monotonía— se
+    // perdió sin querer la opción de «oscuro y ya», porque las cuatro familias son
+    // tonos saturados. Ésta la devuelve.
+    //
+    // NO HIZO FALTA TOCAR NADA MÁS, y eso es la prueba de que la derivación valía
+    // la pena: `superficie_de` escala la dirección de la familia hacia el negro, y
+    // la dirección de un gris es un gris; `tinta_de` solo sabe BAJAR el croma
+    // —`k = min(1, objetivo/actual)`— así que de una familia sin tono salen tintas
+    // sin tono. Una familia más en la lista y sale un tema entero.
+    //
+    // ── EL ACENTO SÍ LLEVA TONO, Y LO DECIDIÓ UNA MEDIDA ───────────────────
+    //
+    // Lo coherente habría sido un acento casi blanco: sin color, el énfasis se
+    // marca con luz. Medido, no se puede: contra `txt` da **1,03:1**. Son el mismo
+    // color. El techo lo pone la escalera de texto, que ya vive en lo más alto del
+    // rango —`txt` está en una luminancia de 0,836— así que por arriba no queda
+    // sitio y el énfasis tiene que venir del tono. Con este acero, 1,56:1.
+    //
+    // Croma 37, para situarlo: la escalera de texto va de 8 a 25 y los semánticos
+    // andan por 60. O sea, teñido lo justo para no ser texto y lo justo para no
+    // competir con un aviso.
+    Paleta {
+        nombre: "Grafito",
+        familia: (0x8A, 0x94, 0xA6),
+        clave: "grafito",
+        claro: (0x2C, 0x47, 0x66),
+        claro_hover: (0x22, 0x38, 0x52),
+        oscuro: (0x9F, 0xC2, 0xE8),
+        oscuro_hover: (0x8C, 0xAF, 0xD6),
     },
 ];
 
@@ -401,7 +972,11 @@ pub fn acc_hover() -> Color32 {
 }
 /// `--accent-ink` — texto SOBRE un relleno de acento sólido.
 pub fn acc_ink() -> Color32 {
-    if light() { Color32::from_rgb(0xFF, 0xFF, 0xFF) } else { Color32::from_rgb(0x07, 0x13, 0x0E) }
+    if light() {
+        Color32::from_rgb(0xFF, 0xFF, 0xFF)
+    } else {
+        Color32::from_rgb(0x0B, 0x08, 0x20)
+    }
 }
 /// Un color al `alfa` por ciento, PREMULTIPLICADO EN GAMMA.
 ///
@@ -427,6 +1002,15 @@ pub fn acc_ink() -> Color32 {
 /// y su `lerp` opera en gamma—, así que multiplicar aquí en gamma es hablar en
 /// el idioma del tipo. El chip pasa a valer lo que dice, y de paso queda más
 /// discreto, que es hacia donde va esta interfaz.
+/// El mismo tinte, pero partiendo de un `Color32` en vez de una terna.
+///
+/// La cascara necesita teñir colores que ya tiene resueltos —el gris de una capsula
+/// de dato, el rojo de un estado— y `tinte` pide `(r, g, b)` porque sus dos usos de
+/// dentro vienen de la paleta, que los guarda asi.
+pub fn tinte_de(c: Color32, alfa: u8) -> Color32 {
+    tinte((c.r(), c.g(), c.b()), alfa)
+}
+
 fn tinte(rgb: (u8, u8, u8), alfa: u8) -> Color32 {
     let k = |v: u8| ((v as u16 * alfa as u16) / 255) as u8;
     let (r, g, b) = rgb;
@@ -475,11 +1059,19 @@ pub fn acc_line() -> Color32 {
 
 /// `--user` — el operador. También la subida de red.
 pub fn blue() -> Color32 {
-    if light() { Color32::from_rgb(0x4F, 0x60, 0xDC) } else { Color32::from_rgb(0x80, 0x98, 0xFF) }
+    if light() {
+        Color32::from_rgb(0x46, 0x4C, 0xBE)
+    } else {
+        Color32::from_rgb(0x93, 0xA7, 0xFF)
+    }
 }
 /// `--warning`.
 pub fn amber() -> Color32 {
-    if light() { Color32::from_rgb(0x86, 0x57, 0x0F) } else { Color32::from_rgb(0xE5, 0xB5, 0x67) }
+    if light() {
+        Color32::from_rgb(0x7C, 0x50, 0x0C)
+    } else {
+        Color32::from_rgb(0xE9, 0xBC, 0x72)
+    }
 }
 /// `--warning-bg` — el ámbar al 12 %: chip de aviso.
 ///
@@ -494,7 +1086,11 @@ pub fn amber_bg() -> Color32 {
 }
 /// `--danger`.
 pub fn red() -> Color32 {
-    if light() { Color32::from_rgb(0xB5, 0x28, 0x28) } else { Color32::from_rgb(0xF0, 0x6E, 0x6E) }
+    if light() {
+        Color32::from_rgb(0xA9, 0x24, 0x24)
+    } else {
+        Color32::from_rgb(0xF5, 0x8A, 0x8A)
+    }
 }
 /// `--danger-bg` — el rojo al 12 %: chip crítico. Derivado, ver `amber_bg`.
 pub fn red_bg() -> Color32 {
@@ -544,7 +1140,7 @@ pub const FS_TITLE: f32 = 18.0;
 // comparten sitio con más cosas.
 
 /// La cifra que ES la tarjeta: el número grande del KPI local.
-pub const FS_HERO: f32 = 28.0;
+pub const FS_HERO: f32 = 30.0;
 /// La cifra o la frase que manda en una tarjeta compartida: los equipos
 /// remotos, el saludo de la pantalla de bienvenida.
 pub const FS_DISPLAY: f32 = 22.0;
@@ -669,7 +1265,7 @@ pub const R_SM: f32 = 8.0;
 /// `--r-md` — botones, campos, elementos de navegación.
 pub const R_MD: f32 = 10.0;
 /// `--r-lg` — tarjetas y paneles.
-pub const R_LG: f32 = 12.0;
+pub const R_LG: f32 = 16.0;
 
 /// La cápsula de un control: el radio que hace sus extremos semicírculos.
 ///
@@ -981,9 +1577,25 @@ pub fn instrument_label(text: &str, color: Color32) -> egui::text::LayoutJob {
         &crate::i18n::tr(text).to_uppercase(),
         0.0,
         egui::TextFormat {
-            font_id: egui::FontId::new(FS_MICRO, egui::FontFamily::Monospace),
+            // ── PROPORCIONAL Y NO MONOESPACIADA ────────────────────────────
+            //
+            // En esta aplicación la monoespaciada significa «esto es una salida de
+            // máquina, carácter a carácter»: la usan el comando, el volcado del PTY,
+            // la hora de un log. Un rótulo de sección no es ninguna de esas cosas, y
+            // con la letra de la máquina catorce cabeceras estaban diciendo
+            // «herramienta de ingeniería» en una pantalla que tiene que decir
+            // «aplicación».
+            //
+            // Se queda todo lo demás —mayúsculas, tracking, color apagado—, que es
+            // lo que hace que un rótulo sea un rótulo. La referencia del operador
+            // usa exactamente eso: `font-semibold tracking-wider uppercase` en una
+            // proporcional.
+            //
+            // Y sube de 10 a 11 porque una proporcional ocupa menos a igual cuerpo:
+            // a 10 el rótulo se quedaba pequeño al lado de su propio dato.
+            font_id: egui::FontId::new(FS_CAPTION, egui::FontFamily::Proportional),
             color,
-            extra_letter_spacing: FS_MICRO * LS_LABEL,
+            extra_letter_spacing: FS_CAPTION * LS_LABEL,
             ..Default::default()
         },
     );
@@ -1129,6 +1741,99 @@ pub fn sombra_flotante() -> egui::epaint::Shadow {
     }
 }
 
+/// La sombra que lleva una tarjeta con el cristal encendido. `None` sin él.
+///
+/// ── ESTO CONTRADICE UNA DECISIÓN ESCRITA, Y A PROPÓSITO ─────────────────────
+///
+/// Tres párrafos más arriba está escrito que la flotante «sigue siendo la ÚNICA
+/// sombra permitida — el resto de la profundidad del Cockpit sale de superficies
+/// planas apiladas más bordes finos». Esa decisión SIGUE EN PIE: con la vista previa
+/// apagada no hay ninguna sombra nueva, y ése es el aspecto de serie.
+///
+/// Lo que la vista previa enseña es la otra respuesta a la misma pregunta: una
+/// tarjeta que FLOTA sobre el lienzo en vez de apoyarse en un borde. Y es mucho más
+/// corta que la flotante —la mitad de desenfoque y un tercio de desplazamiento—
+/// porque no está diciendo «esto está por encima de la pantalla» como un menú: está
+/// diciendo «esto es una lámina sobre el fondo», que es un escalón, no un salto.
+///
+/// ANCHA Y FLOJA, Y NO ESTRECHA Y FUERTE. Nació en 10 de desenfoque sobre un lienzo
+/// plano, donde una sombra corta era lo único que se veía. Desde que el lienzo cae
+/// hacia el abismo, una sombra corta se confunde con el propio degradado; lo que
+/// separa es que se extienda MÁS que el gradiente local, y eso es desenfoque, no
+/// opacidad. Es también lo que pedía el encargo: «sombras paralelas difusas y
+/// amplias».
+pub fn sombra_tarjeta() -> Option<egui::epaint::Shadow> {
+    cristal().then(|| egui::epaint::Shadow {
+        offset: egui::vec2(0.0, 4.0),
+        blur: 18.0,
+        spread: 0.0,
+        color: Color32::from_black_alpha(if light() { 24 } else { 72 }),
+    })
+}
+
+/// El filo de luz del borde SUPERIOR de una tarjeta. `None` sin cristal.
+///
+/// ── ES LO QUE HACE QUE UNA LÁMINA PAREZCA UNA LÁMINA ────────────────────────
+///
+/// Un borde entero del mismo color es un contorno: dice dónde acaba la tarjeta. Un
+/// filo claro ARRIBA y el borde normal en el resto es otra cosa: dice que hay un
+/// canto, y que la luz viene de arriba. Es el truco más barato de todo el
+/// vocabulario del cristal y el que más trabaja — las maquetas lo llevan en todas
+/// las superficies.
+///
+/// En claro apenas se tiñe: sobre una superficie casi blanca, un filo blanco no se
+/// ve, así que lo que marca el canto es la sombra de abajo.
+pub fn filo_superior() -> Option<Color32> {
+    cristal().then(|| {
+        if light() {
+            Color32::from_white_alpha(140)
+        } else {
+            // 45 Y NO 26, que es lo que pedía el encargo: el borde general va al
+            // 12 % y el filo al 18 %, o sea que el canto de arriba se lee como
+            // canto y no como «el borde, un poco». No toca ninguna demostración:
+            // es una raya de 1 px, no una superficie con texto encima.
+            Color32::from_white_alpha(45)
+        }
+    })
+}
+
+/// Pinta el filo en el borde de arriba de `rect`. No hace nada sin cristal.
+///
+/// ── SE APAGA POR LAS PUNTAS, Y ANTES SE CORTABA EN SECO ─────────────────────
+///
+/// El filo era un segmento recto de punta a punta, metido el radio por cada lado, y
+/// a ojo no parecía un canto: parecía una COSTURA, una raya clara flotando encima de
+/// la tarjeta y sin relación con su contorno. El contorno va al 12 % de blanco y el
+/// filo al 10 %, o sea que el problema nunca fue el brillo — fue que empezaba y
+/// acababa de golpe, y un filo de luz no hace eso.
+///
+/// Apagándolo hacia las puntas desaparece el principio y el final, que es lo que se
+/// veía. La luz entra por el medio del canto, que es por donde entra en cualquier
+/// lámina que se haya mirado nunca.
+pub fn pinta_filo(painter: &egui::Painter, rect: egui::Rect) {
+    let Some(c) = filo_superior() else { return };
+    let apagado = Color32::from_rgba_premultiplied(0, 0, 0, 0);
+    let y = rect.top() + 0.5;
+    let (i, d) = (rect.left() + 2.0, rect.right() - 2.0);
+    if d - i < 8.0 {
+        return;
+    }
+    // El cuarto por cada lado es lo que tarda en encenderse; la mitad de en medio va
+    // entera. Con menos, el apagado no se ve y vuelve la costura.
+    let cuarto = (d - i) / 4.0;
+    let mut malla = egui::Mesh::default();
+    for (x, col) in [(i, apagado), (i + cuarto, c), (d - cuarto, c), (d, apagado)] {
+        malla.colored_vertex(egui::pos2(x, y), col);
+        malla.colored_vertex(egui::pos2(x, y + 1.0), col);
+    }
+    for k in 0..3_u32 {
+        let v = k * 2;
+        malla.add_triangle(v, v + 1, v + 3);
+        malla.add_triangle(v, v + 3, v + 2);
+    }
+    painter.add(egui::Shape::mesh(malla));
+}
+
 /// El velo que se pone encima de una superficie mientras se la tiene pulsada.
 ///
 /// UN SOLO NÚMERO PARA TODA LA APLICACIÓN, porque «pulsado» es un estado del
@@ -1204,6 +1909,36 @@ pub fn core_color(core_pct: f32, host_cpu: f32) -> Color32 {
 mod tests {
     use super::*;
 
+    /// La tabla derivada de las cuatro familias, para mirarla.
+    #[test]
+    #[ignore = "instrumento: cargo test -- --ignored la_tabla_de_familias --nocapture"]
+    fn la_tabla_de_familias() {
+        let _t = serie();
+        for (i, p) in PALETAS.iter().enumerate() {
+            for (modo, nombre) in [(Mode::Dark, "oscuro"), (Mode::Light, "claro")] {
+                set_paleta(i);
+                set_mode(modo);
+                let d = derivadas();
+                let h = |c: Color32| format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b());
+                println!(
+                    "{:<10} {:<7} sup {} {} {} {}   tin {} {} {} {}",
+                    p.nombre,
+                    nombre,
+                    h(d.superficies[0]),
+                    h(d.superficies[1]),
+                    h(d.superficies[2]),
+                    h(d.superficies[3]),
+                    h(d.tintas[0]),
+                    h(d.tintas[1]),
+                    h(d.tintas[2]),
+                    h(d.tintas[3])
+                );
+            }
+        }
+        set_paleta(0);
+        set_mode(Mode::Dark);
+    }
+
     #[test]
     fn the_palette_matches_the_cockpit_tokens() {
         // NACIÓ COMPARANDO CONTRA `src/lib/styles/cockpit-tokens.css` de la V1,
@@ -1217,19 +1952,38 @@ mod tests {
         // romper la traza con los commits que lo mencionan.
         let _t = serie();
         set_mode(Mode::Dark);
-        assert_eq!(bg(), Color32::from_rgb(0x0A, 0x0E, 0x14), "--surface-0");
-        assert_eq!(bg3(), Color32::from_rgb(0x13, 0x1A, 0x22), "--surface-2");
+        // ── EN INDIGO DESDE LA PASADA DE LA CARA ────────────────────────
+        //
+        // Los cuatro valores cambiaron a la vez y a proposito: la base dejo de ser
+        // #0A0E14 —casi negro— porque con ella no cabia ninguna profundidad. Medido
+        // antes de tocarlos: aclarar el lienzo tenia un techo del 10 % y oscurecerlo
+        // no se podia porque no quedaba hacia donde. Con #171334 el techo sube al
+        // 16 %, y la escalera entera se recalculo encima: los 32 pares pasan 4.5 y
+        // el cuello sube de 4.55 a 4.61.
+        //
+        // Y AHORA SE FIJA LA PALETA, porque el color ya depende de ella: desde que
+        // cada una trae su familia de fondo, `bg()` no es un valor sino el de la
+        // familia activa. Se clava la de casa —Esmeralda— y los valores son los que
+        // DERIVA el codigo: si alguien toca una direccion de familia o un objetivo
+        // de luminancia, esto salta.
+        set_paleta(0);
+        assert_eq!(bg(), Color32::from_rgb(0x06, 0x1B, 0x14), "--surface-0");
+        assert_eq!(bg3(), Color32::from_rgb(0x09, 0x2B, 0x1F), "--surface-2");
         assert_eq!(acc(), Color32::from_rgb(0x3D, 0xD6, 0xA4), "--accent");
-        assert_eq!(txt(), Color32::from_rgb(0xE8, 0xED, 0xF2), "--text-primary");
+        assert_eq!(txt(), Color32::from_rgb(0xE3, 0xEF, 0xEA), "--text-primary");
         // `--text-faint` va con el valor SUBIDO, en los dos ficheros. El de la
         // hoja de estilos —`#5C6672`— daba 2.81 de contraste y no se leía; se
         // corrigió allí y aquí a la vez, que es de lo que va este test: que las
         // dos caras digan lo mismo. Si alguien lo baja en uno de los dos, esto
         // salta antes de que las interfaces diverjan.
-        assert_eq!(faint(), Color32::from_rgb(0x7C, 0x88, 0x95), "--text-faint");
-        assert_eq!(amber(), Color32::from_rgb(0xE5, 0xB5, 0x67), "--warning");
-        assert_eq!(red(), Color32::from_rgb(0xF0, 0x6E, 0x6E), "--danger");
-        assert_eq!(blue(), Color32::from_rgb(0x80, 0x98, 0xFF), "--user");
+        // `faint` ES EL COLOR QUE PINTA LA CASA ENTERA, y por eso subio con la base.
+        // Con #7C8895 la superficie mas clara NO PODIA pasar de L=0.0146: ese era el
+        // cepo que ataba `bg4` al gris oscuro y la escalera entera al suelo. Con
+        // #9B93BC el techo sube a L=0.0291 y `bg4` puede ser un indigo de verdad.
+        assert_eq!(faint(), Color32::from_rgb(0x76, 0xA1, 0x93), "--text-faint");
+        assert_eq!(amber(), Color32::from_rgb(0xE9, 0xBC, 0x72), "--warning");
+        assert_eq!(red(), Color32::from_rgb(0xF5, 0x8A, 0x8A), "--danger");
+        assert_eq!(blue(), Color32::from_rgb(0x93, 0xA7, 0xFF), "--user");
     }
 
     /// El modo es estado GLOBAL y los tests corren en paralelo en el mismo
@@ -1261,14 +2015,36 @@ mod tests {
         // valor para que las dos caras no se separen.
         let _t = serie();
         set_mode(Mode::Light);
+        set_paleta(0);
         assert!(light());
-        assert_eq!(bg(), Color32::from_rgb(0xF4, 0xF6, 0xFA), "--surface-0 claro");
-        // `#0D6E52`, UN PELDAÑO POR DEBAJO DEL `#0E7B5B` DE ANTES. Aquel pasaba
-        // sobre las cuatro superficies por centésimas y no llegaba sobre su
-        // propio chip teñido, que es donde `color_nivel` lo pone. Lo comprueba
-        // `un_chip_tenido_es_una_superficie_mas`.
-        assert_eq!(acc(), Color32::from_rgb(0x0D, 0x6E, 0x52), "--accent claro");
-        assert_eq!(txt(), Color32::from_rgb(0x0E, 0x16, 0x21), "--text-primary claro");
+        // EN LAVANDA DESDE LA PASADA DE LA CARA, igual que el oscuro: el claro no
+        // estaba comodo, estaba AL BORDE —`faint` en 4.50 y el azul en 4.51, cero
+        // margen— y por eso su techo de degradado eran 4,5 %. Teñirlo bajo la
+        // luminancia de `bg4` de 0.860 a 0.777, asi que las tintas bajaron con el:
+        // el cuello acabo en 4.81, con mas sitio que antes ademas de tener color.
+        assert_eq!(
+            bg(),
+            Color32::from_rgb(0xEB, 0xF4, 0xF0),
+            "--surface-0 claro"
+        );
+        // `#0C664C`, DOS PELDAÑOS POR DEBAJO DEL `#0E7B5B` ORIGINAL. El primer
+        // escalón —`#0D6E52`— se bajó porque aquel pasaba sobre las cuatro
+        // superficies por centésimas y no llegaba sobre su propio chip teñido, que
+        // es donde `color_nivel` lo pone; lo comprueba
+        // `un_chip_tenido_es_una_superficie_mas`. El segundo lo pidió el tema claro
+        // en lavanda: al teñir `bg4` su luminancia baja, y con `#0D6E52` la
+        // Esmeralda caía a 4,36 sobre su propio tinte.
+        //
+        // Los tres hexadecimales van juntos a propósito: el comentario llegó a
+        // razonar sobre dos colores que ya no estaban en el código, y entonces la
+        // cadena «aquel pasaba por centésimas, éste es un peldaño más abajo» no se
+        // podía seguir desde aquí.
+        assert_eq!(acc(), Color32::from_rgb(0x0C, 0x66, 0x4C), "--accent claro");
+        assert_eq!(
+            txt(),
+            Color32::from_rgb(0x11, 0x18, 0x17),
+            "--text-primary claro"
+        );
         set_mode(Mode::Dark);
     }
 
@@ -1370,23 +2146,411 @@ mod tests {
     /// llegar aquí, contra CUALQUIERA de las superficies — no contra la mejor.
     const AA: f32 = 4.5;
 
+    /// Cuanta transparencia aguantaria la ventana si alguna vez pudiera serlo.
+    ///
+    /// ── MIDE EL CAMINO QUE NO SE TOMO, Y POR ESO SIGUE AQUI ─────────────────
+    ///
+    /// ESTO NO ES EL CRISTAL QUE TIENE LUCY. El de hoy es un degradado que pintamos
+    /// nosotros, con el fondo conocido y demostrado — ver
+    /// `el_cristal_de_dentro_sigue_siendo_demostrable`. La ventana translucida de
+    /// verdad no se pudo hacer: el gestor de escritorio acepta las cuatro llamadas
+    /// con `S_OK` y el backend de OpenGL de `eframe` no entrega alfa por pixel en
+    /// Windows. Conseguirla costaria cambiar a `wgpu`.
+    ///
+    /// Se queda porque es exactamente el numero que haria falta para decidir si ese
+    /// cambio de backend merece la pena, y volver a derivarlo no es gratis. Lo que
+    /// mide, por tanto, es una HIPOTESIS, no el tema. Quien lo lea sin esto creeria
+    /// que el cristal de Lucy depende del escritorio del operador, y no depende.
+    ///
+    /// Hoy esta DEMOSTRADO que cada par texto/superficie pasa 4.5. Sobre cristal eso
+    /// deja de ser una propiedad del tema: la superficie que hay debajo del texto es
+    /// la mezcla de la nuestra con el escritorio del operador, que puede ser
+    /// cualquier cosa. Asi que el peor caso no es una superficie, es un INTERVALO —y
+    /// su peor punto no esta en los extremos, sino donde la mezcla se acerca mas a
+    /// la luminancia del propio texto, que es donde el contraste se hunde.
+    ///
+    /// Se barre el escritorio en gris de 0 a 255 y no en color: el contraste solo
+    /// depende de la luminancia relativa, y los grises cubren todas.
+    ///
+    /// DOS ESCENARIOS, porque cuestan cosas muy distintas:
+    ///
+    /// - TODO DE CRISTAL: las cuatro superficies se vuelven translucidas. Es lo que
+    ///   mas se parece a las maquetas y lo que mas cuesta.
+    /// - SOLO EL LIENZO: `bg` es cristal y las tarjetas siguen opacas encima. El
+    ///   texto que cae directamente sobre el lienzo es el unico expuesto.
+    ///
+    /// `cargo test -- --ignored cuanta_transparencia --nocapture`
     #[test]
-    fn toda_la_escalera_de_texto_se_lee_en_los_dos_temas() {
+    #[ignore = "instrumento: cargo test -- --ignored cuanta_transparencia --nocapture"]
+    fn cuanta_transparencia_aguanta_el_cristal() {
         let _t = serie();
+        /// El texto de la mezcla de `superficie` al alfa dado sobre un escritorio
+        /// gris: el peor contraste y el escritorio que lo produce.
+        fn peor(color: Color32, superficie: Color32, alfa: f32) -> (f32, u8) {
+            let mut peor = (f32::MAX, 0u8);
+            for b in 0..=255u8 {
+                let mezcla = |c: u8| {
+                    (c as f32 * alfa + b as f32 * (1.0 - alfa))
+                        .round()
+                        .clamp(0.0, 255.0) as u8
+                };
+                let s = Color32::from_rgb(
+                    mezcla(superficie.r()),
+                    mezcla(superficie.g()),
+                    mezcla(superficie.b()),
+                );
+                let r = contraste(color, s);
+                if r < peor.0 {
+                    peor = (r, b);
+                }
+            }
+            peor
+        }
         for m in [Mode::Dark, Mode::Light] {
             set_mode(m);
-            for (nombre, color) in
-                [("txt", txt()), ("txt2", txt2()), ("txt3", txt3()), ("faint", faint())]
-            {
-                for (i, s) in superficies().iter().enumerate() {
-                    let r = contraste(color, *s);
-                    assert!(
-                        r >= AA,
-                        "{m:?}: {nombre} sobre la superficie {i} da {r:.2}, y hace falta {AA}"
+            let tintas: Vec<(&str, Color32)> = vec![
+                ("txt", txt()),
+                ("txt2", txt2()),
+                ("txt3", txt3()),
+                ("faint", faint()),
+                ("amber", amber()),
+                ("red", red()),
+                ("blue", blue()),
+                ("acc", acc()),
+            ];
+            for (etiqueta, caras) in [
+                ("todo de cristal", vec![bg(), bg2(), bg3(), bg4()]),
+                ("solo el lienzo", vec![bg()]),
+            ] {
+                // El alfa mas BAJO —o sea el cristal mas transparente— con el que
+                // todo sigue pasando.
+                let mut limite = None;
+                for paso in 0..=100 {
+                    let alfa = 1.0 - paso as f32 / 100.0;
+                    let ok = tintas
+                        .iter()
+                        .all(|(_, c)| caras.iter().all(|s| peor(*c, *s, alfa).0 >= AA));
+                    if ok {
+                        limite = Some(alfa);
+                    } else {
+                        break;
+                    }
+                }
+                match limite {
+                    Some(a) => {
+                        // Y qué par es el que manda, que es lo que se puede tocar.
+                        let mut cuello = ("", f32::MAX, 0u8);
+                        for (n, c) in &tintas {
+                            for s in &caras {
+                                let (r, b) = peor(*c, *s, a);
+                                if r < cuello.1 {
+                                    cuello = (n, r, b);
+                                }
+                            }
+                        }
+                        println!(
+                            "{m:?} · {etiqueta:<16} alfa minimo {:.2} ({:.0}% translucido) \
+                             · manda {} con {:.2} sobre un escritorio en {}",
+                            a,
+                            (1.0 - a) * 100.0,
+                            cuello.0,
+                            cuello.1,
+                            cuello.2
+                        );
+                    }
+                    None => println!("{m:?} · {etiqueta:<16} NI OPACO pasa (algo esta roto)"),
+                }
+            }
+        }
+        // ── Y LA PREGUNTA AL REVES ──────────────────────────────────────────
+        //
+        // Con un cristal que se VEA —25 % y 15 %— quien se rompe y por cuanto. Es lo
+        // que dice si el aspecto se compra subiendo la escalera de texto o si hay que
+        // cambiar el sitio donde cae el texto.
+        for alfa in [0.75f32, 0.85] {
+            println!();
+            println!(
+                "--- con el lienzo al {:.0}% translucido ---",
+                (1.0 - alfa) * 100.0
+            );
+            for m in [Mode::Dark, Mode::Light] {
+                set_mode(m);
+                for (n, c) in [
+                    ("txt", txt()),
+                    ("txt2", txt2()),
+                    ("txt3", txt3()),
+                    ("faint", faint()),
+                    ("amber", amber()),
+                    ("red", red()),
+                    ("blue", blue()),
+                    ("acc", acc()),
+                ] {
+                    let opaco = contraste(c, bg());
+                    let (p, b) = peor(c, bg(), alfa);
+                    println!(
+                        "  {m:?} {n:<6} opaco {opaco:5.2} → sobre cristal {p:5.2} \
+                         (escritorio {b:>3}) {}",
+                        if p >= AA { "" } else { "✗ ROMPE" }
                     );
                 }
             }
         }
+        set_mode(Mode::Dark);
+    }
+
+    #[test]
+    fn toda_la_escalera_de_texto_se_lee_en_los_dos_temas() {
+        // ── Y EN TODAS LAS PALETAS, QUE ANTES NO ────────────────────────────
+        //
+        // Esta prueba no recorria las paletas, y durante mucho tiempo estuvo bien:
+        // con los colores escritos como constantes, la escalera de texto era LA
+        // MISMA para las cuatro y lo unico que cambiaba era el acento —que si tiene
+        // su prueba recorriendolas, `todas_las_paletas_se_ven_en_los_dos_modos`—.
+        //
+        // Dejo de ser cierto el dia que cada paleta paso a derivar sus superficies y
+        // sus tintas de su familia, y nadie movio la prueba. Desde entonces
+        // demostraba la paleta ACTIVA, o sea la de casa, y las otras cuatro —cinco,
+        // desde Grafito— iban sin guardia: tocar una direccion de familia o un
+        // objetivo de croma podia hundir cuatro temas enteros con la bateria en
+        // verde.
+        let _t = serie();
+        for (p, paleta) in PALETAS.iter().enumerate() {
+            set_paleta(p);
+            for m in [Mode::Dark, Mode::Light] {
+                set_mode(m);
+                for (nombre, color) in
+                    [("txt", txt()), ("txt2", txt2()), ("txt3", txt3()), ("faint", faint())]
+                {
+                    for (i, s) in superficies().iter().enumerate() {
+                        let r = contraste(color, *s);
+                        assert!(
+                            r >= AA,
+                            "{} en {m:?}: {nombre} sobre la superficie {i} da {r:.2}, \
+                             y hace falta {AA}",
+                            paleta.nombre
+                        );
+                    }
+                }
+            }
+        }
+        set_paleta(0);
+        set_mode(Mode::Dark);
+    }
+
+    /// Hasta donde puede caer el abismo antes de que algo baje de AA.
+    ///
+    /// ── SUSTITUYE A UN INSTRUMENTO QUE MEDIA OTRO DEGRADADO ─────────────────
+    ///
+    /// Aqui habia un `cuanto_tinte_aguanta_el_degradado` que barria la mezcla del
+    /// lienzo HACIA EL ACENTO. Esa pregunta tuvo sentido dos diseños atras: el
+    /// primer degradado se teñia con el acento del operador y el techo lo ponia esa
+    /// mezcla. Hoy el lienzo no mezcla con nada — cae por luminancia dentro de su
+    /// propia familia— asi que el instrumento barria un parametro que ya no existe
+    /// y devolvia un numero que no decidia nada.
+    ///
+    /// LA PREGUNTA DE VERDAD ES ESTA: `OBJ_ABISMO` son dos constantes, y lo unico
+    /// que sostiene sus valores es una medida que se hizo una vez fuera del
+    /// repositorio. Esto la trae dentro, para las cuatro familias y los dos modos,
+    /// y ademas mide las tres cosas a la vez que el abismo puede romper: el texto
+    /// que cae sobre el, el texto de una tarjeta apoyada sobre el, y que esa
+    /// tarjeta siga separandose.
+    ///
+    /// `cargo test -- --ignored cuanto_cae_el_abismo --nocapture`
+    #[test]
+    #[ignore = "instrumento: cargo test -- --ignored cuanto_cae_el_abismo --nocapture"]
+    fn cuanto_cae_el_abismo() {
+        let _t = serie();
+        for (i, p) in PALETAS.iter().enumerate() {
+            set_paleta(i);
+            let f = Color32::from_rgb(p.familia.0, p.familia.1, p.familia.2);
+            for m in [Mode::Dark, Mode::Light] {
+                set_mode(m);
+                set_cristal(true);
+                let tintas = [txt(), txt2(), txt3(), faint(), amber(), red(), blue()];
+                // El barrido empieza en el lienzo alto y baja. El suelo del claro no
+                // es el blanco invertido: por debajo de 0.40 el tono ya es un color
+                // y no un fondo, y ahi la pregunta deja de ser de contraste.
+                let (arriba, tope) = if light() {
+                    (OBJ_SUP_CLA[0], 0.40_f32)
+                } else {
+                    (OBJ_SUP_OSC[0], 0.0_f32)
+                };
+                let mut hondo = arriba;
+                for paso in 0..=400 {
+                    let l = arriba - (arriba - tope) * paso as f32 / 400.0;
+                    let abismo = if light() {
+                        tinta_de(f, l, CROMA_ABISMO_CLA)
+                    } else {
+                        superficie_de(f, l)
+                    };
+                    let tarjeta = compuesto(relleno_tarjeta(), abismo);
+                    let se_lee = tintas
+                        .iter()
+                        .all(|c| contraste(*c, abismo) >= AA && contraste(*c, tarjeta) >= AA);
+                    if se_lee && contraste(tarjeta, abismo) >= SEPARACION {
+                        hondo = l;
+                    } else {
+                        break;
+                    }
+                }
+                let puesto = OBJ_ABISMO[usize::from(light())];
+                println!(
+                    "{:<10} {m:?}: suelo {:.5}, puesto {:.5} — sobra {:.1} % del recorrido",
+                    p.nombre,
+                    hondo,
+                    puesto,
+                    100.0 * (puesto - hondo) / (arriba - hondo).max(f32::EPSILON)
+                );
+            }
+        }
+        set_cristal(false);
+        set_mode(Mode::Dark);
+        set_paleta(0);
+    }
+
+    /// Lo minimo que tienen que diferenciarse dos superficies apiladas para que la
+    /// de arriba se LEA como una lamina y no como una mancha.
+    ///
+    /// No sale de ninguna norma: la norma habla de texto y de controles, no de dos
+    /// fondos. Sale de la medida — con el degradado cayendo desde `bg`, la peor
+    /// separacion real es 1.128:1 — y de lo que paso cuando no habia suelo: 1.022:1 en
+    /// oscuro y 1.000:1 EXACTO en claro.
+    ///
+    /// SOLO SE LE EXIGE A LO QUE FLOTA. El cromo —rail, cabecera, pie— no esta aqui
+    /// porque no tiene que flotar: enmarca, y se separa con la raya de `bdr()` en vez
+    /// de con su relleno. Esta prueba fue la que lo demostro, dando 1.082:1 cuando el
+    /// cromo todavia llevaba un velo de `bg2`.
+    const SEPARACION: f32 = 1.10;
+
+    #[test]
+    fn la_tarjeta_flota_sobre_el_lienzo_en_toda_la_pagina() {
+        // ── ESTA ES LA PRUEBA QUE FALTABA, Y POR ESO SE COLO EL FALLO ──────────
+        //
+        // Habia siete pruebas vigilando el contraste del TEXTO y ni una sola midiendo
+        // lo unico para lo que existe una tarjeta: que se vea que esta ahi. Asi que
+        // cuando el degradado subio hasta el nivel de las tarjetas y se las comio, el
+        // texto siguio pasando 4.5 sobre todo y la bateria entera se quedo en verde.
+        // Lo reporto el operador mirando la pantalla: «la interfaz sigue igual».
+        //
+        // Se mide en LOS DOS EXTREMOS del degradado porque el fallo no era un color
+        // malo: era que el lienzo se MOVIA y la tarjeta no, asi que la tarjeta
+        // desaparecia solo en una parte de la pagina.
+        let _t = serie();
+        for (i, p) in PALETAS.iter().enumerate() {
+            set_paleta(i);
+            for m in [Mode::Dark, Mode::Light] {
+                set_mode(m);
+                set_cristal(true);
+                for (donde, fondo) in [("arriba", lienzo()), ("abajo", lienzo_abajo())] {
+                    let encima = compuesto(relleno_tarjeta(), fondo);
+                    let r = contraste(encima, fondo);
+                    assert!(
+                        r >= SEPARACION,
+                        "{} en {m:?}: la tarjeta {donde} se separa del lienzo                          {r:.3}:1, y hace falta {SEPARACION}",
+                        p.nombre
+                    );
+                }
+            }
+        }
+        set_cristal(false);
+        set_mode(Mode::Dark);
+        set_paleta(0);
+    }
+
+    #[test]
+    fn el_cristal_de_dentro_sigue_siendo_demostrable() {
+        // ── LA DIFERENCIA CON EL CRISTAL DE FUERA, Y ES TODA LA RAZON DE ESTO ──
+        //
+        // Con la ventana translucida, lo que hay debajo del texto es el escritorio
+        // del operador y el contraste deja de poder demostrarse: solo acotarse. Con
+        // el degradado, el fondo lo ponemos nosotros, asi que se CONOCE — y la
+        // prueba sigue siendo una demostracion, con dos superficies mas.
+        //
+        // Las dos superficies nuevas son los extremos del degradado; lo de en medio
+        // esta entre ellos por construccion, asi que no hace falta barrerlo.
+        // Y EN TODAS LAS PALETAS, que es lo que faltaba. El lienzo y el abismo se
+        // derivan de la familia, asi que cada paleta tiene los SUYOS: demostrar el
+        // degradado de una y dar por buenos los otros cuatro es justo lo que esta
+        // prueba existe para no hacer.
+        let _t = serie();
+        for (p, paleta) in PALETAS.iter().enumerate() {
+            set_paleta(p);
+        for m in [Mode::Dark, Mode::Light] {
+            set_mode(m);
+            set_cristal(true);
+            let caras = [
+                ("lienzo arriba", lienzo()),
+                ("lienzo abajo", lienzo_abajo()),
+                // Y LA TARJETA SOBRE CADA EXTREMO: es translucida, asi que no es un
+                // color sino una mezcla — la misma trampa que ya tenian los chips
+                // teñidos, y se resuelve igual.
+                ("tarjeta arriba", compuesto(relleno_tarjeta(), lienzo())),
+                (
+                    "tarjeta abajo",
+                    compuesto(relleno_tarjeta(), lienzo_abajo()),
+                ),
+                // LAS DOS CARAS DEL DEGRADADO INTERNO. Desde que la tarjeta no es un
+                // color plano, el texto cae sobre un RANGO y no sobre un valor: la
+                // cara alta es la superficie mas clara que existe bajo un texto en
+                // toda la aplicacion, o sea el peor caso del tema oscuro. Medirla es
+                // lo que sostiene el techo del 4 % que lleva escrito `CARA` — y
+                // dejarla fuera seria repetir el hueco que acaba de cerrarse con
+                // `acc_ink`: una superficie con texto encima que nadie mira.
+                ("cara alta de la tarjeta", compuesto(caras_de(relleno_tarjeta()).0, lienzo())),
+                (
+                    "cara baja de la tarjeta",
+                    compuesto(caras_de(relleno_tarjeta()).1, lienzo_abajo()),
+                ),
+            ];
+            for (nombre, color) in [
+                ("txt", txt()),
+                ("txt2", txt2()),
+                ("txt3", txt3()),
+                ("faint", faint()),
+                ("amber", amber()),
+                ("red", red()),
+                ("blue", blue()),
+            ] {
+                for (cara, s) in caras {
+                    let r = contraste(color, s);
+                    assert!(
+                        r >= AA,
+                        "{} en {m:?}: {nombre} sobre «{cara}» da {r:.2}, y hace falta {AA}",
+                        paleta.nombre
+                    );
+                }
+            }
+            set_cristal(false);
+            // Y APAGADO NO HAY DEGRADADO: los dos extremos son el mismo color, que
+            // es la forma de decir que el cristal no se cuela cuando esta apagado.
+            assert_eq!(
+                lienzo_abajo(),
+                lienzo(),
+                "el lienzo se abre con el cristal apagado"
+            );
+            assert_eq!(
+                relleno_tarjeta(),
+                bg3(),
+                "la tarjeta cambia con el cristal apagado"
+            );
+            assert_eq!(
+                relleno_cromo(),
+                bg2(),
+                "el cromo cambia con el cristal apagado"
+            );
+            set_cristal(true);
+            // Y CON EL CRISTAL, EL CROMO NO TIENE COLOR: por eso no hace falta
+            // demostrarlo aparte — lo que hay bajo ese texto es el lienzo, que son
+            // las dos caras de arriba.
+            assert_eq!(
+                relleno_cromo(),
+                Color32::TRANSPARENT,
+                "el cromo deja de dejar pasar el lienzo"
+            );
+            set_cristal(false);
+        }
+        }
+        set_paleta(0);
         set_mode(Mode::Dark);
     }
 
@@ -1400,19 +2564,27 @@ mod tests {
         // Y son texto: de los 49 usos de `amber` y los 46 de `red`, la mayoría
         // son `.color(…)`, `colored_label` o pares `(rótulo, color)`. Ninguno
         // pinta un relleno.
+        // Y EN TODAS LAS PALETAS, por lo mismo que la escalera: ambar, rojo y azul
+        // son fijos, pero las SUPERFICIES contra las que se miden dejaron de serlo
+        // cuando cada paleta paso a derivar las suyas.
         let _t = serie();
-        for m in [Mode::Dark, Mode::Light] {
-            set_mode(m);
-            for (nombre, color) in [("amber", amber()), ("red", red()), ("blue", blue())] {
-                for (i, s) in superficies().iter().enumerate() {
-                    let r = contraste(color, *s);
-                    assert!(
-                        r >= AA,
-                        "{m:?}: {nombre} sobre la superficie {i} da {r:.2}, y hace falta {AA}"
-                    );
+        for (p, paleta) in PALETAS.iter().enumerate() {
+            set_paleta(p);
+            for m in [Mode::Dark, Mode::Light] {
+                set_mode(m);
+                for (nombre, color) in [("amber", amber()), ("red", red()), ("blue", blue())] {
+                    for (i, s) in superficies().iter().enumerate() {
+                        let r = contraste(color, *s);
+                        assert!(
+                            r >= AA,
+                            "{} en {m:?}: {nombre} sobre la superficie {i} da {r:.2},                              y hace falta {AA}",
+                            paleta.nombre
+                        );
+                    }
                 }
             }
         }
+        set_paleta(0);
         set_mode(Mode::Dark);
     }
 
@@ -1508,12 +2680,12 @@ mod tests {
     }
 
     #[test]
-    fn las_cuatro_paletas_se_ven_en_los_dos_modos() {
+    fn todas_las_paletas_se_ven_en_los_dos_modos() {
         // EL ACENTO NO ES SOLO DECORACIÓN. De sus noventa y seis usos, seis son
         // texto —el nombre de Lucy en la cabecera, el chip «privado» a diez
         // puntos y medio— así que el listón es el de texto y no el de gráfico.
         //
-        // Y se comprueban las CUATRO: el operador elige, y una paleta que solo
+        // Y se comprueban TODAS: el operador elige, y una paleta que solo
         // se ha mirado en oscuro es una paleta que falla el día que alguien pasa
         // a claro. Violeta y Magenta ya pasaban; Esmeralda y Cian no, y por eso
         // se tocaron.
@@ -1537,6 +2709,76 @@ mod tests {
                         );
                     }
                 }
+            }
+        }
+        set_paleta(0);
+        set_mode(Mode::Dark);
+    }
+
+    #[test]
+    fn el_texto_sobre_el_acento_tambien_se_lee() {
+        // ── `acc_ink` ES TEXTO Y NO LO MEDIA NADIE ──────────────────────────
+        //
+        // Es el color de lo que se escribe ENCIMA de un relleno de acento solido:
+        // el boton primario, la pildora del modulo activo, las insignias. Cinco
+        // usos en cuatro ficheros, y no aparecia en ninguna de las ocho pruebas de
+        // contraste — todas miran texto contra SUPERFICIE, y un relleno de acento no
+        // es una superficie de la escalera.
+        //
+        // Importa mas desde las familias: el relleno cambia con la paleta, asi que
+        // el par (tinta, relleno) son diez combinaciones, no una.
+        //
+        // Tambien contra el hover, que es el color que tiene el relleno justo
+        // mientras el dedo esta encima — o sea, el momento en el que se lee.
+        let _t = serie();
+        for (i, p) in PALETAS.iter().enumerate() {
+            set_paleta(i);
+            for m in [Mode::Dark, Mode::Light] {
+                set_mode(m);
+                for (que, relleno) in [("acento", acc()), ("hover", acc_hover())] {
+                    let r = contraste(acc_ink(), relleno);
+                    assert!(
+                        r >= AA,
+                        "{} en {m:?}: el texto sobre el {que} da {r:.2}, y hace \
+                         falta {AA}",
+                        p.nombre
+                    );
+                }
+            }
+        }
+        set_paleta(0);
+        set_mode(Mode::Dark);
+    }
+
+    #[test]
+    fn el_acento_no_se_confunde_con_el_texto_normal() {
+        // ── ESTA PRUEBA LA PIDIO UNA MEDIDA, NO UNA SOSPECHA ────────────────
+        //
+        // Con cuatro paletas de color nadie tenia que comprobar esto: un verde
+        // esmeralda no se parece a un gris claro. Al añadir Grafito —sin tono en
+        // las superficies— el primer acento que se probo fue el logico, un casi
+        // blanco, y contra `txt` daba 1.03:1. Son el mismo color: el nombre de
+        // Lucy en la cabecera, el chip de privacidad y el modulo activo se leian
+        // exactamente igual que el texto de al lado, y ninguna de las siete
+        // pruebas de contraste se entera, porque todas miran texto CONTRA FONDO.
+        //
+        // El liston no es el 4.5 de la norma —eso es para leer, y aqui los dos se
+        // leen— sino el minimo para que se vea que uno de los dos esta marcado.
+        // 1.20 deja fuera el caso que fallo con margen y no aprieta a ninguna de
+        // las cinco paletas: la peor real es 1.56.
+        const DISTINTO: f32 = 1.20;
+        let _t = serie();
+        for (i, p) in PALETAS.iter().enumerate() {
+            set_paleta(i);
+            for m in [Mode::Dark, Mode::Light] {
+                set_mode(m);
+                let r = contraste(acc(), txt());
+                assert!(
+                    r >= DISTINTO,
+                    "{} en {m:?}: el acento sobre el texto normal da {r:.2}, y hace \
+                     falta {DISTINTO} para que se vea cual esta marcado",
+                    p.nombre
+                );
             }
         }
         set_paleta(0);
@@ -1809,6 +3051,12 @@ mod tests {
         assert_eq!(job.text, "DISCO SISTEMA");
         let f = &job.sections[0].format;
         assert!(f.extra_letter_spacing > 0.0, "sin tracking no es un instrumento");
-        assert_eq!(f.font_id.family, egui::FontFamily::Monospace);
+        // ── Y PROPORCIONAL, QUE ANTES ERA MONOESPACIADA ─────────────────────
+        //
+        // Lo que hace a un rotulo de seccion no es la letra de maquina: son las
+        // mayusculas y el tracking. La monoespaciada ADEMAS significa otra cosa en
+        // esta aplicacion —salida de maquina, caracter a caracter— asi que catorce
+        // cabeceras estaban diciendo lo que no eran.
+        assert_eq!(f.font_id.family, egui::FontFamily::Proportional);
     }
 }

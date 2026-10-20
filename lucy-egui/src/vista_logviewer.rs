@@ -199,24 +199,9 @@ impl App {
                     // fallo que se ha ido cerrando por toda la casa, y este me
                     // lo hice yo al añadir las fuentes.
                     if let Some(r) = &self.lv_resumen {
-                        let mut partes: Vec<String> = Vec::new();
-                        if let Some(s) = r.supervision() {
-                            partes.push(i18n::trf(
-                                "{pct}% supervisado",
-                                &[("pct", &format!("{:.0}", s * 100.0))],
-                            ));
-                        }
-                        if let Some(a) = r.aceptacion() {
-                            partes.push(i18n::trf(
-                                "{pct}% de lo propuesto se ejecutó",
-                                &[("pct", &format!("{:.0}", a * 100.0))],
-                            ));
-                        }
-                        let texto = if partes.is_empty() {
-                            i18n::tr("sin actividad en 30 días").to_string()
-                        } else {
-                            partes.join(" · ")
-                        };
+                        // LA FRASE SE ARMA FUERA desde que el tablero enseña la
+                        // misma en su tira de auditoría: `resumen_auditoria`.
+                        let texto = resumen_auditoria(r);
                         ui.add(egui::Label::new(
                             egui::RichText::new(texto)
                                 .size(theme::FS_FOOTNOTE)
@@ -488,19 +473,10 @@ impl App {
             } else {
                 i18n::tr("Sin coincidencias.")
             };
-            ui.centered_and_justified(|ui| {
-                ui.label(
-                    // EL `tr` VA AQUI Y NO EN EL `let`. `msg` sale de una
-                    // cadena de `if` con cuatro literales, y envolver cada uno
-                    // seria envolver cuatro veces lo que se pinta una. Ademas
-                    // este es el patron que ningun escaner de lineas ve: el
-                    // literal se asigna arriba y se pinta quince lineas abajo.
-                    egui::RichText::new(msg)
-                        .monospace()
-                        .size(theme::FS_FOOTNOTE)
-                        .color(theme::faint()),
-                );
-            });
+            // El `tr` ya viene puesto desde arriba: `msg` sale de una cadena de
+            // `if` con cuatro literales, y envolver cada uno seria envolver cuatro
+            // veces lo que se pinta una.
+            lista_vacia(ui, msg);
             return;
         }
 
@@ -742,6 +718,7 @@ impl App {
                         t: lv_hora_de(e.created_at, &e.timestamp),
                         dia: lv_dia_de(e.created_at),
                         lv: lucy_core::audit::level_of(e),
+                        created_at: e.created_at,
                         host: e.host_name.clone(),
                         src: e.source.clone(),
                         // El comando es la fila; la salida solo si no hay
@@ -826,6 +803,9 @@ impl App {
                 // dentro de la linea— ni equipo: lo que se lee es UN fichero.
                 dia: String::new(),
                 lv: lucy_core::logs::Level::sniff(&l),
+                // Cero: un fichero de log no trae epoch. La tira del tablero no
+                // lee de aquí —tiene su propia lista— así que nadie lo mira.
+                created_at: 0,
                 host: String::new(),
                 src: origen.to_string(),
                 m: l,

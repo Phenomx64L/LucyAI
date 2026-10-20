@@ -1,4 +1,4 @@
-﻿//! Lucy — el shell nativo. Esto ES la aplicación.
+//! Lucy — el shell nativo. Esto ES la aplicación.
 //!
 //! Ventana propia sobre egui, sin motor de navegador, hablando con `lucy-core`
 //! por llamadas de función y no por IPC. Ocho módulos —Dashboard, Terminal IA,
@@ -46,6 +46,7 @@ mod whisper;
 // Cada `vista_*` continua el mismo `impl App` de este fichero: son cortes y pegas
 // sin logica nueva. Lo que lo permite es que `App` se declara AQUI, en la raiz, y
 // en Rust un campo privado de un modulo se ve desde todos sus descendientes.
+mod carril_lucy;
 mod vista_compliance;
 mod vista_memoria;
 mod vista_nexshell;
@@ -167,7 +168,17 @@ fn main() -> eframe::Result {
             // son esos dos, y en los dos manda el icono antes que el texto. Sin
             // él, una ventana sin decoraciones y con el icono genérico de un
             // binario cualquiera es indistinguible de cualquier cosa.
-            .with_icon(std::sync::Arc::new(icono_ventana())),
+            .with_icon(std::sync::Arc::new(icono_ventana()))
+            // ── Y CON CANAL ALFA, SIEMPRE ───────────────────────────────────
+            //
+            // Hace falta para que el material de Windows pueda verse detrás, y se
+            // pide SIEMPRE aunque la vista previa del cristal esté apagada: una
+            // ventana se crea transparente o no se crea, y pedirlo solo al
+            // encender el interruptor obligaría a reiniciar para verlo.
+            //
+            // Con el cristal apagado no se nota nada, porque el lienzo se sigue
+            // pintando opaco y tapa el canal entero. Ver `theme::lienzo`.
+            .with_transparent(true),
         ..Default::default()
     };
     eframe::run_native(
@@ -220,6 +231,23 @@ fn main() -> eframe::Result {
             lucy_core::cloud::set_nativas(
                 cc.storage
                     .and_then(|s| s.get_string(K_NATIVAS))
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(true),
+            );
+            // Y LA PROFUNDIDAD DEL FONDO, ENCENDIDA DE SERIE.
+            //
+            // Nació apagada, y entonces estaba bien: era una ventana translúcida de
+            // verdad, y sobre el escritorio de cada uno el contraste no se podía
+            // demostrar, solo acotar. Esa ventana no existe —el backend de OpenGL de
+            // `eframe` no entrega alfa por píxel en Windows— y lo que quedó es otra
+            // cosa: un degradado que ponemos nosotros, con sus dos extremos y las
+            // láminas de encima dentro de la misma demostración que todo lo demás.
+            //
+            // Apagada no protegía nada y costaba lo único que importa aquí: que la
+            // aplicación se vea bien SIN que haya que ir a buscarlo a Configuración.
+            theme::set_cristal(
+                cc.storage
+                    .and_then(|s| s.get_string(K_CRISTAL))
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(true),
             );
@@ -772,6 +800,21 @@ fn encolar(slot: &mut Option<String>, nuevo: String) {
         }
         None => *slot = Some(nuevo),
     }
+}
+
+/// Un texto de varias líneas, aplanado a una.
+///
+/// LA TIRA DEL TABLERO PINTA UN SUCESO POR RENGLÓN y un comando de PowerShell
+/// casi nunca es un renglón. `Painter::text` respeta los saltos: con un `if` de
+/// tres líneas pintaba las tres dentro de una fila de treinta píxeles, o sea
+/// encima de la fila siguiente. Recortar por número de caracteres no lo arregla
+/// —los saltos cuentan como caracteres y el recorte caía después del segundo.
+///
+/// SOLO SE APLANA LO QUE SE PINTA. El globo del ratón sigue enseñando el comando
+/// con sus saltos, que es donde se lee de verdad: aplanar el dato fue el fallo
+/// que escondió el motivo de un error de WinRM.
+fn una_linea(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Recorta un texto para una etiqueta estrecha, con puntos suspensivos.
@@ -1344,6 +1387,12 @@ struct LvRow {
     /// esta madrugada.
     dia: String,
     lv: lucy_core::logs::Level,
+    /// El epoch en segundos, o cero si la fila no viene de la auditoría.
+    ///
+    /// APARTE DE `t` Y DE `dia`, que son texto ya formateado. La tira del
+    /// tablero no enseña la hora sino cuánto hace —«hace 3 h»—, y eso no se
+    /// puede recalcular desde «23:23:17»: hace falta el instante.
+    created_at: i64,
     /// El EQUIPO, aparte del origen.
     ///
     /// Iban pegados en un solo campo —`WORSKTATION-16 · agente`— dentro de una
@@ -1416,6 +1465,38 @@ fn lv_cuenta(rows: &[LvRow]) -> (usize, usize, usize) {
         }
     }
     (e, w, i)
+}
+
+/// Las dos cifras del resumen de auditoría en una línea: «67 % supervisado ·
+/// 100 % de lo propuesto se ejecutó».
+///
+/// ── UNA SOLA COPIA, Y NO POR ORDEN ──────────────────────────────────────────
+///
+/// Esto estaba suelto dentro de la cabecera del visor, y el tablero iba a
+/// escribirlo otra vez. No es una frase cosmética: aquí se decide que sin
+/// actividad NO se enseña un 0 %. `supervision` y `aceptacion` devuelven `None`
+/// en ese caso a propósito —cero de cero no es cero por ciento—, y un «0 %
+/// supervisado» diría que nadie está mirando lo que corre cuando lo que pasa es
+/// que no corrió nada.
+///
+/// El `resumen` del núcleo lleva un comentario sobre cómo un origen se fue del
+/// numerador sin que nada lo delatara. Dos copias de la cuenta que lo pinta es
+/// exactamente cómo se vuelve a pasar.
+fn resumen_auditoria(r: &lucy_core::audit::Resumen) -> String {
+    let mut partes: Vec<String> = Vec::new();
+    if let Some(s) = r.supervision() {
+        partes.push(i18n::trf("{pct}% supervisado", &[("pct", &format!("{:.0}", s * 100.0))]));
+    }
+    if let Some(a) = r.aceptacion() {
+        partes.push(i18n::trf(
+            "{pct}% de lo propuesto se ejecutó",
+            &[("pct", &format!("{:.0}", a * 100.0))],
+        ));
+    }
+    if partes.is_empty() {
+        return i18n::tr("sin actividad en 30 días").to_string();
+    }
+    partes.join(" · ")
 }
 
 /// La hora de una fila de auditoría, en `HH:MM:SS`.
@@ -2630,7 +2711,7 @@ fn fmt_uptime(secs: u64) -> String {
 // una rejilla se lea como una rejilla.
 
 /// Separación única entre tarjetas. Una sola, para que columnas y filas casen.
-const GAP: f32 = 10.0;
+const GAP: f32 = 14.0;
 
 /// El escalón entre SECCIONES, que es otra cosa que la separación entre celdas.
 ///
@@ -2656,7 +2737,7 @@ const GAP_SECCION: f32 = GAP * 2.0;
 // 1.45) más los márgenes. Sobrar unos píxeles no se ve; faltar uno recorta el
 // texto de abajo — y los tests de `layout` miden que ninguna se pase.
 // 18 + 8 + 41 + (10 + 26 + 6) + 16 + 28 = 153.6 medidos; 156 deja holgura.
-const KPI_H: f32 = 156.0;
+const KPI_H: f32 = 178.0;
 // 16 (rótulo) + 10 + 3×18 (filas) + 16 («+N más») + 28 (relleno) = 124.
 //
 // ERA 106, y su propio comentario decía «16 + 10 + 3×18 + 28», que suman 108:
@@ -2711,6 +2792,31 @@ fn fila_red_h(filas: usize, hay_mas: bool, sin_caidos: bool) -> f32 {
         + RELLENO;
     red.max(servicios)
 }
+/// Lo que mide la última fila del tablero: la más alta de sus dos tarjetas.
+///
+/// LA MISMA REGLA QUE [`fila_red_h`] y por lo mismo: las tarjetas de una fila
+/// miden igual, y el número es el que pida la que más necesite. Aquí compiten la
+/// tabla de procesos —fija, [`TOP_PROCS`] renglones— y la tira de auditoría, que
+/// crece con lo que haya en la base hasta [`TIRA_AUDIT`].
+///
+/// Y ESTÁ FUERA DEL DIBUJO para que una prueba pueda llamarla. Escrita dentro
+/// del cierre, la guardia que dice «seis caben» tendría que rehacer la suma, y
+/// una prueba de maquetación que rehace la cuenta mide su propia copia.
+fn fila_proc_aud_h(procs: usize, aud: usize) -> f32 {
+    /// Relleno de la tarjeta, arriba y abajo.
+    const RELLENO: f32 = 14.0 * 2.0;
+    /// Rótulo de instrumento más el hueco que va debajo.
+    const CABECERA: f32 = 20.0 + 8.0;
+    /// Los rótulos de columna de la tabla. La tira no los tiene: sus tres datos
+    /// —hora, nivel y comando— se reconocen sin que nadie los nombre.
+    const COLUMNAS: f32 = 18.0;
+
+    let tabla = RELLENO + CABECERA + COLUMNAS + procs as f32 * PROC_ROW;
+    // `max(1)` porque sin filas la tira sigue pintando algo: su estado vacío.
+    let tira = RELLENO + CABECERA + aud.max(1) as f32 * AUD_ROW;
+    tabla.max(tira)
+}
+
 /// Alto de la tira de núcleos. UNA fila, pase lo que pase con la cuenta.
 ///
 /// Antes eran tarjetas de 44 px en rejilla: con treinta y dos núcleos, tres
@@ -2887,22 +2993,42 @@ fn linea_cpu(s: &lucy_core::system::SysSnapshot) -> String {
     i18n::trf("{n} núcleos", &[("n", &s.cores.to_string())])
 }
 
-/// El rótulo de la tira de núcleos: cuántos son y de qué procesador.
+/// El rótulo de la tira: qué son las barras, cuántas hay y de qué procesador.
 ///
-/// LA MARCA SE RECOGÍA Y NO SE ENSEÑABA EN NINGUNA PARTE. `SysSnapshot.cpu_brand`
-/// llevaba ahí desde que se escribió el módulo, y un `grep` por todo el shell no
-/// devolvía ni un uso: medida en cada arranque, guardada, y nunca dibujada.
+/// ── DECÍA «NÚCLEOS 32» CON DIECISÉIS NÚCLEOS, Y ESTABA AVISADO ──────────────
 ///
-/// Es el sitio natural: la tira de abajo son las barras de ESE procesador, y
-/// hasta ahora no decían de cuál. En un equipo remoto —que es para lo que sirve
-/// el selector de arriba— es además la única forma de saber a qué máquina se
-/// está mirando.
-fn rotulo_nucleos(s: &lucy_core::system::SysSnapshot) -> String {
+/// Doce líneas más arriba, `linea_cpu` tiene escrito por qué eso no se puede hacer:
+/// «llamar núcleos a los hilos no es un matiz de nomenclatura — es el número con el
+/// que se dimensiona una carga, y con el equivocado se dimensiona al doble». Y esta
+/// función devolvía `s.cores` —los hilos— bajo un rótulo fijo que decía «Núcleos».
+/// En la pantalla del operador salían las dos cosas a la vez y a cuatro centímetros
+/// una de otra: «32 hilos · 16 núcleos» en la tarjeta de CPU, y «NÚCLEOS 32» en la
+/// tira de abajo.
+///
+/// EL NÚMERO NO CAMBIA Y LA PALABRA SÍ. La tira pinta una barra por cada valor de
+/// `per_core`, o sea una por HILO: 32 es el número correcto para 32 barras, y lo
+/// que estaba mal era cómo se llamaban. Sin SMT los dos números coinciden y la
+/// palabra vuelve a ser «Núcleos», que entonces es exacta — la misma regla, y por
+/// el mismo motivo, que usa `linea_cpu`.
+///
+/// DEVUELVE LAS DOS PIEZAS JUNTAS A PROPÓSITO. Separadas, el sitio de llamada puede
+/// quedarse con una vieja y otra nueva — que es, literalmente, cómo nació esto: el
+/// rótulo era una constante en la llamada y el número venía de aquí.
+///
+/// (La marca sí era un acierto y se queda: `SysSnapshot.cpu_brand` se medía en cada
+/// arranque y no se dibujaba en ninguna parte, y en un equipo remoto es la única
+/// forma de saber a qué máquina se está mirando.)
+fn rotulo_nucleos(s: &lucy_core::system::SysSnapshot) -> (&'static str, String) {
+    let titulo = if s.nucleos_fisicos > 0 && s.nucleos_fisicos != s.cores {
+        "Hilos"
+    } else {
+        "Núcleos"
+    };
     let marca = s.cpu_brand.trim();
     if marca.is_empty() {
-        return s.cores.to_string();
+        return (titulo, s.cores.to_string());
     }
-    format!("{} · {}", s.cores, marca)
+    (titulo, format!("{} · {}", s.cores, marca))
 }
 
 /// De qué está hecho un volumen, en una línea. Vacío si no se sabe nada.
@@ -2936,16 +3062,46 @@ fn de_que_esta_hecho(d: &lucy_core::system::DiskInfo) -> String {
     s
 }
 
-/// Alto de la fila de texto de la sección de Equipo. Una línea, recortada.
-const EQUIPO_FILA_H: f32 = 18.0;
-/// Y el alto de la sección entera: el rótulo, la fila y el hueco de abajo.
+
+/// Alto de la fila de texto de la seccion de Equipo. Una linea, recortada.
 ///
-/// SE TOPA CONTRA LO QUE HAYA. La sección se cuela entre los núcleos y los
-/// discos, y si pidiera su alto entero en una ventana baja se lo quitaría a los
-/// discos, que llevan el dato que se mira más. Por eso va con un `min`.
-const EQUIPO_H: f32 = 22.0 + EQUIPO_FILA_H + GAP;
+/// Vive en Inventario desde que la maquina dejo de estar en el tablero: ver
+/// `inv_equipo`. Su hermana `EQUIPO_H` se fue con el bloque — topaba el alto de la
+/// seccion contra lo que quedara en el tablero, y en Inventario no compite con nada.
+const EQUIPO_FILA_H: f32 = 18.0;
 
 const PROC_ROW: f32 = 22.0;
+
+/// Cuántos procesos se piden y se pintan.
+///
+/// Ocho, que es lo que ya pedían las tres llamadas a la sonda. Es constante
+/// desde que decide algo más que la longitud de una lista: de ella sale el alto
+/// de la última fila del tablero, y con el número suelto en tres sitios bastaba
+/// cambiar dos para que la tarjeta de al lado se recortara sin aviso.
+const TOP_PROCS: usize = 8;
+
+/// Cuántas entradas de auditoría enseña la tira del tablero.
+///
+/// SEIS, que es lo que cabe al lado sin estirar la fila. La tarjeta de procesos
+/// pide 250 px —28 de relleno, 20 de cabecera, 8 de hueco, 18 de rótulos de
+/// columna y ocho filas de 22— y a [`AUD_ROW`] por fila ahí entran seis con
+/// catorce píxeles de sobra. Una séptima haría crecer el bloque entero, los dos
+/// lados a la vez, por una línea más de registro.
+const TIRA_AUDIT: usize = 6;
+
+/// El alto de una fila de la tira. Más que [`PROC_ROW`] a propósito.
+///
+/// La maqueta las pinta con `p-2` —ocho píxeles arriba y abajo sobre una línea
+/// de once— porque cada entrada es un bloque con su propio fondo, no un renglón
+/// de tabla. El relleno es justo lo que hace que se lean como sucesos separados
+/// y no como un volcado.
+///
+/// TREINTA Y DOS Y NO TREINTA, que es lo que pedía el relleno de la maqueta a
+/// secas. A treinta, las seis filas sumaban 236 contra los 250 que pide la tabla
+/// de procesos: catorce píxeles de nada al fondo de la tarjeta, visibles en la
+/// captura como un escalón entre las dos. A treinta y dos suman 248 y la
+/// diferencia baja a dos.
+const AUD_ROW: f32 = 32.0;
 
 /// Muestras del historial de las líneas de tendencia — las mismas 44 de la V2.
 /// A una por segundo son los últimos 44 s, que es el horizonte en el que una
@@ -3038,7 +3194,7 @@ fn right(ui: &mut egui::Ui, h: f32, add: impl FnOnce(&mut egui::Ui)) {
 
 /// Tarjeta de tamaño exacto sobre `--surface-2`, el escalón de las tarjetas.
 fn card(ui: &mut egui::Ui, size: egui::Vec2, pad: f32, add: impl FnOnce(&mut egui::Ui)) {
-    card_on(ui, size, pad, theme::bg3(), add);
+    card_on(ui, size, pad, theme::relleno_tarjeta(), add);
 }
 
 /// Tarjeta de tamaño exacto: el contenido no decide cuánto mide, lo decide la
@@ -3684,6 +3840,41 @@ fn tag_chip(ui: &mut egui::Ui, texto: &str) -> bool {
 }
 
 /// Una insignia de estado: punto, texto, y el color que corresponda.
+/// Una cápsula teñida con el color de su dato: «32 hilos», «NVMe», «12 OK».
+///
+/// ── NO ES UNA `insignia`, Y LA DIFERENCIA ES LO QUE DICEN ──────────────────
+///
+/// `insignia` lleva un punto delante y dos estados, sí o no: es para decir si algo
+/// ESTÁ BIEN. Esto es una etiqueta de dato — cuántos hilos tiene el procesador, de
+/// qué tipo es el disco— y no afirma nada sobre su salud. Mezclarlas pondría un
+/// semáforo donde solo hay una cifra.
+///
+/// El fondo va al 12 % del color y el borde al 28 %, que son los dos tintes que ya
+/// usan el chip de acento y su línea. El texto va al color entero, y ese par está
+/// demostrado: `un_chip_tenido_es_una_superficie_mas` mide exactamente esa mezcla.
+fn capsula(ui: &mut egui::Ui, texto: &str, color: egui::Color32) {
+    let texto = i18n::tr(texto);
+    let font = egui::FontId::proportional(theme::FS_MICRO);
+    let medido =
+        ui.fonts(|f| f.layout_no_wrap(texto.to_string(), font.clone(), color).size().x);
+    let w = medido.min((ui.available_width() - 14.0).max(24.0));
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(w + 14.0, theme::H_XS), egui::Sense::hover());
+    ui.painter().rect(
+        rect,
+        egui::Rounding::same(theme::R_XS),
+        theme::tinte_de(color, 31),
+        egui::Stroke::new(1.0_f32, theme::tinte_de(color, 71)),
+    );
+    ui.painter().with_clip_rect(rect).text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        texto,
+        font,
+        color,
+    );
+}
+
 fn insignia(ui: &mut egui::Ui, texto: &str, ok: bool) {
     // Muchas insignias llevan una cifra («6 detectados») y esas no están en la
     // tabla: salen en español, que es lo que salía antes. Las que son texto puro
@@ -3738,8 +3929,29 @@ fn cell(ui: &mut egui::Ui, w: f32, h: f32, align_right: bool, txt: egui::RichTex
 }
 
 /// Rótulo de sección: el escalón tipográfico que separa bloques en la V2.
+/// El relleno interior de los bloques del tablero que ahora son tarjeta.
+///
+/// 16 y no los 12-14 de las tarjetas de metricas: son bloques anchos, y el aire que
+/// pide un rectangulo de 1.800 px no es el que pide uno de 250. Es ademas el numero
+/// de la maqueta de referencia (`p-4`).
+const PAD_BLOQUE: f32 = 16.0;
+
+/// El rotulo de un bloque que YA esta dentro de una tarjeta.
+///
+/// `section` abre con un `add_space` porque nacio para separar bloques sueltos sobre
+/// el lienzo. Dentro de una tarjeta ese hueco lo pone el margen, y sumar los dos deja
+/// el rotulo descolgado del canto de arriba — que es justo el canto que la lamina
+/// usa para decir que hay un canto.
+fn seccion_en_tarjeta(ui: &mut egui::Ui, title: &str, sub: Option<String>) {
+    seccion_cuerpo(ui, title, sub);
+}
+
 fn section(ui: &mut egui::Ui, title: &str, sub: Option<String>) {
     ui.add_space(GAP + 4.0);
+    seccion_cuerpo(ui, title, sub);
+}
+
+fn seccion_cuerpo(ui: &mut egui::Ui, title: &str, sub: Option<String>) {
     row_align(ui, 18.0, egui::Align::Center, |ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         // Como `fila` y `panel`: traduce el ayudante, no el sitio de llamada.
@@ -3864,18 +4076,50 @@ fn marco_continuo<R>(
     margen: egui::Margin,
     add: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
+    // DOS HUECOS Y NO UNO: la sombra tiene que quedar DEBAJO del relleno, y el filo
+    // de luz ENCIMA. Pintados después, taparían lo que vienen a realzar.
+    let bajo = ui.painter().add(egui::Shape::Noop);
     let hueco = ui.painter().add(egui::Shape::Noop);
     let mut prep = egui::Frame::none().inner_margin(margen).begin(ui);
     let r = add(&mut prep.content_ui);
     let resp = prep.end(ui);
+    let forma = theme::superelipse(resp.rect, theme::R_LG);
+    if let Some(s) = theme::sombra_tarjeta() {
+        // La sombra de egui es un rectángulo redondeado y la tarjeta es una
+        // superelipse: a este desenfoque la diferencia no se ve, y pintar una
+        // superelipse desenfocada a mano serían cien triángulos por tarjeta.
+        ui.painter().set(
+            bajo,
+            s.as_shape(resp.rect, theme::concentrico(theme::R_LG, 0.0)),
+        );
+    }
+    // EL RELLENO ES UN DEGRADADO Y NO UN COLOR, y por eso van dos formas en vez de
+    // una: la malla no sabe de trazos, así que el contorno se pinta aparte sobre un
+    // polígono sin relleno. Ver `theme::lamina`.
     ui.painter().set(
         hueco,
-        egui::Shape::convex_polygon(
-            theme::superelipse(resp.rect, theme::R_LG),
-            relleno,
-            egui::Stroke::new(1.0_f32, borde),
-        ),
+        egui::Shape::Vec(vec![
+            {
+                let (alta, baja) = theme::caras_de(relleno);
+                theme::lamina(&forma, alta, baja)
+            },
+            egui::Shape::convex_polygon(
+                forma.clone(),
+                egui::Color32::TRANSPARENT,
+                egui::Stroke::new(1.0_f32, borde),
+            ),
+        ]),
     );
+    // EL FILO, SOLO EN EL CANTO DE ARRIBA Y RECTO.
+    //
+    // La primera versión filtraba los puntos de la superelipse por su `y`, y eso
+    // dejaba ARTEFACTOS: el filtro corta el contorno por donde cae, así que la línea
+    // empezaba y acababa en mitad de la curva y en cada esquina quedaba un muñón
+    // vertical. Se veía en todas las tarjetas del Dashboard.
+    //
+    // Un segmento recto metido por dentro de los radios no puede tener ese problema:
+    // empieza y acaba donde la curva ya ha terminado de girar.
+    theme::pinta_filo(ui.painter(), resp.rect);
     r
 }
 
@@ -4004,6 +4248,45 @@ fn entrada_lista(ctx: &egui::Context, id: egui::Id, i: usize) -> f32 {
 }
 
 /// Envuelve un bloque en su opacidad de entrada.
+/// Una tarjeta que se ajusta a SU CONTENIDO, para los bloques de alto variable.
+///
+/// ── POR QUÉ NO VALE `card` ─────────────────────────────────────────────────
+///
+/// `card` pide el tamaño por adelantado, y eso está bien para las de métricas, que
+/// son una rejilla de cajas iguales. Los cuatro bloques de abajo del tablero no lo
+/// son: la tira de hilos crece con los hilos, la de discos con los volúmenes y la de
+/// historial con las tendencias que haya. Calcularles el alto a mano sería escribir
+/// cuatro veces una suma que ya sabe hacer el propio `marco_continuo`, que mide lo
+/// que ha pintado dentro y luego dibuja la forma alrededor.
+///
+/// ── Y POR QUÉ EXISTE ───────────────────────────────────────────────────────
+///
+/// Porque esos cuatro bloques eran un rótulo suelto con el contenido flotando sobre
+/// el lienzo. Con el tablero al completo eso son más de quinientos píxeles seguidos
+/// sin un solo canto, entre la fila de servicios y la tabla de procesos — y es
+/// justo lo que se lee como «esto es un volcado de datos» por mucho que las tarjetas
+/// de arriba estén bien hechas. En una interfaz así, un bloque sin caja no se lee
+/// como «menos importante»: se lee como «sin terminar».
+fn tarjeta_fluida(ui: &mut egui::Ui, ancho: f32, pad: f32, add: impl FnOnce(&mut egui::Ui)) {
+    marco_continuo(
+        ui,
+        theme::relleno_tarjeta(),
+        theme::bdr(),
+        egui::Margin::same(pad),
+        |ui| {
+            // EL ANCHO SE IMPONE, y el alto no. `marco_continuo` mide lo que se ha
+            // pintado dentro, que es justo lo que hace falta para el alto —cada
+            // bloque crece con sus datos— pero para el ancho da el resultado
+            // contrario: la tarjeta de EQUIPO salia a 650 px y la de al lado a
+            // 1.800, porque una tiene una linea de texto y la otra treinta y dos
+            // barras. Una rejilla cuyas cajas miden lo que pesa su contenido no es
+            // una rejilla.
+            ui.set_min_width(ancho - pad * 2.0);
+            add(ui);
+        },
+    );
+}
+
 fn block(ui: &mut egui::Ui, t: f32, add: impl FnOnce(&mut egui::Ui)) {
     ui.scope(|ui| {
         ui.multiply_opacity(t);
@@ -4058,11 +4341,61 @@ fn sparkline(ui: &mut egui::Ui, w: f32, h: f32, data: &[f32], color: egui::Color
             )
         })
         .collect();
-    ui.painter_at(egui::Rect::from_min_size(
+    let pintor = ui.painter_at(egui::Rect::from_min_size(
         rect.min,
         egui::vec2(rect.width() * reveal, rect.height()),
-    ))
-    .add(egui::Shape::line(pts, egui::Stroke::new(1.5_f32, color)));
+    ));
+    // ── EL ÁREA BAJO LA LÍNEA ───────────────────────────────────────────────
+    //
+    // Una línea de 1,5 px en una tarjeta de 150 es un pelo: dice el dato pero no
+    // ocupa sitio, y en el tablero compite con rótulos que pesan mucho más que ella.
+    // El área la convierte en una FORMA, que es lo que se ve desde lejos.
+    //
+    // CAE A TRANSPARENTE Y NO A UN COLOR: así la tarjeta se sigue viendo por debajo
+    // —es el degradado del lienzo lo que se intuye al fondo— y el área no se
+    // convierte en una segunda superficie que haya que meter en la demostración de
+    // contraste. Encima no va texto; por eso aquí el acento puede brillar.
+    //
+    // Y SOLO CON LA PROFUNDIDAD ENCENDIDA, como el resto del vocabulario: apagada,
+    // la tarjeta es plana y una línea sola es lo coherente.
+    if theme::cristal() {
+        let mut malla = egui::Mesh::default();
+        let arriba = color.linear_multiply(0.20);
+        let abajo = color.linear_multiply(0.0);
+        for p in &pts {
+            malla.colored_vertex(*p, arriba);
+            malla.colored_vertex(egui::pos2(p.x, rect.bottom()), abajo);
+        }
+        for i in 0..pts.len().saturating_sub(1) {
+            let k = (i * 2) as u32;
+            malla.add_triangle(k, k + 1, k + 3);
+            malla.add_triangle(k, k + 3, k + 2);
+        }
+        pintor.add(egui::Shape::mesh(malla));
+        // El resplandor: la misma línea, cuatro veces más gruesa y casi
+        // transparente, DEBAJO de la de verdad. Es un desenfoque falso y es el único
+        // que egui sabe hacer sin pasar por un sombreador.
+        pintor.add(egui::Shape::line(
+            pts.clone(),
+            egui::Stroke::new(6.0_f32, color.linear_multiply(0.12)),
+        ));
+    }
+    pintor.add(egui::Shape::line(pts.clone(), egui::Stroke::new(1.5_f32, color)));
+    // ── EL PUNTO DEL FINAL, QUE ES DONDE ESTA EL AHORA ────────────────────
+    //
+    // Una tendencia sin el es una forma; con el es una lectura que sigue
+    // ocurriendo, porque el ojo va al punto y el punto se mueve. Lo trae la
+    // referencia y es el detalle mas barato de todos: dos circulos.
+    //
+    // Solo con la profundidad encendida, como el resto del vocabulario, y solo
+    // cuando la linea esta descubierta del todo — si no, el punto aparece antes
+    // que el trazo que lo justifica.
+    if theme::cristal() && reveal >= 1.0 {
+        if let Some(fin) = pts.last() {
+            pintor.circle_filled(*fin, 5.0, color.linear_multiply(0.22));
+            pintor.circle_filled(*fin, 2.5, color);
+        }
+    }
 }
 
 /// Barra de medida con el relleno animado, como la transición de `width` del
@@ -4568,6 +4901,84 @@ fn chip(ui: &mut egui::Ui, icon: icons::Icon, label: &str) -> bool {
         theme::txt2(),
     );
     resp.clicked()
+}
+
+/// Una LISTA que, ahora mismo, no tiene nada que enseñar.
+///
+/// ── EL MISMO MOMENTO SE DIBUJABA DE CINCO MANERAS ──────────────────────────
+///
+/// «No hay nada que enseñar» es un momento solo, y es justo donde cae quien abre
+/// un módulo por primera vez. Estaba escrito cinco veces y con tres tipografías:
+/// centrado y MONOESPACIADO en el visor de logs y en Inventario —los dos con el
+/// comentario «igual que en el visor», que es como se propaga una copia—, lo mismo
+/// pero PROPORCIONAL en Compliance, la baldosa con glifo de `ws_empty`, y un
+/// párrafo pegado al margen izquierdo en las listas de Memoria.
+///
+/// La monoespaciada era lo más raro de las tres: en esta aplicación dice «esto es
+/// una salida de máquina, carácter a carácter», y una frase escrita para una
+/// persona no lo es.
+///
+/// NO SE JUNTA CON `estado_vacio`, y es a propósito. Un filtro que no casa con nada
+/// es un renglón; una vista sin datos todavía es un sitio donde hay que explicar
+/// qué va a aparecer ahí. Darle el icono grande al primero convierte «escribiste
+/// mal» en un acontecimiento.
+///
+/// El `tr` lo pone el sitio de llamada: los cuatro eligen entre dos o tres frases
+/// con una cadena de `if`, así que aquí llegaría ya resuelto de todas formas.
+fn lista_vacia(ui: &mut egui::Ui, mensaje: &str) {
+    ui.centered_and_justified(|ui| {
+        ui.label(
+            egui::RichText::new(mensaje)
+                .size(theme::FS_FOOTNOTE)
+                .color(theme::faint()),
+        );
+    });
+}
+
+/// Una VISTA que todavía no tiene nada: el icono del módulo, qué es, y qué lo
+/// llenará.
+///
+/// La forma sale de `ws_empty`, que era la única de las cinco que decía las tres
+/// cosas. Lo que cambia es que deja de ser de los carriles del workspace y pasa a
+/// ser la de cualquier módulo.
+fn estado_vacio(ui: &mut egui::Ui, icono: icons::Icon, titulo: &str, pista: &str) {
+    // ── CENTRADO A SECAS, Y LA VUELTA QUE DI PARA LLEGAR AQUI ─────────────
+    //
+    // Llegue a escribir tres versiones de esto creyendo que el bloque salia al
+    // 70 % del ancho en Compliance, porque asi se veia en mis capturas. No salia:
+    // una sonda que escribio los rectangulos de verdad dijo que el `max_rect` del
+    // panel es [114, 1688.7] y el bloque caia en 901, que es su centro exacto.
+    //
+    // LO QUE MENTIA ERA LA CAPTURA. El script que las saca pedia el rectangulo de
+    // la ventana desde un proceso que no sabe de DPI, asi que Windows le devolvia
+    // coordenadas logicas y el recorte se quedaba con los dos tercios izquierdos
+    // de una ventana al 150 %. Todo lo que estuviera pasada esa linea parecia
+    // cortado o descolocado — y eso incluia esta frase, que por eso parecia un
+    // fallo viejo de Compliance y no lo era.
+    //
+    // Se queda la forma simple. Las otras dos no arreglaban nada porque no habia
+    // nada que arreglar.
+    ui.add_space(30.0);
+    ui.vertical_centered(|ui| {
+        icons::show(ui, icono, 26.0, theme::faint());
+        ui.add_space(8.0);
+        ui.label(
+            egui::RichText::new(titulo)
+                .size(theme::FS_HEADING)
+                .color(theme::txt2()),
+        );
+        if !pista.is_empty() {
+            ui.add_space(6.0);
+            // El mismo tope que `ws_empty`: una pista más ancha que esto deja
+            // de leerse de un vistazo y pasa a ser un párrafo.
+            ui.set_max_width(320.0);
+            ui.label(
+                egui::RichText::new(pista)
+                    .size(theme::FS_CAPTION)
+                    .color(theme::faint()),
+            );
+        }
+    });
 }
 
 /// El estado vacío de un carril del workspace: el glifo en su baldosa, el
@@ -5219,12 +5630,28 @@ fn inv_tarjeta(ui: &mut egui::Ui, label: &str, n: Option<usize>, fallo: bool, on
     // ocupando la mitad, así que una segunda línea no cabría. Y la letra inicial
     // basta para distinguir cinco categorías que además están siempre en el
     // mismo orden.
+    // TRADUCE AQUÍ, como `fila`, `panel` y `section`.
+    //
+    // ── SALÍA EN ESPAÑOL EN LOS CINCO IDIOMAS ──────────────────────────────
+    //
+    // El rótulo viene de `Categoria::label()` del núcleo —«Puertos», «Servicios»,
+    // «Software», «Certificados», «Tareas»— y se pintaba crudo. Las cinco filas
+    // llevan en la tabla desde siempre y no las usaba nadie: la primera pantalla
+    // de Inventario estaba en español con la aplicación en alemán.
+    //
+    // Y LA GUARDIA DE COBERTURA NO PODÍA VERLO. Esa busca LITERALES dentro de las
+    // llamadas que pintan, y aquí lo que se pinta es `c.label()`, que no es un
+    // literal. La marca «inv_tarjeta(ui,» estaba en su lista de vigilancia sin
+    // servir de nada — es la debilidad que el propio test tiene escrita encima de
+    // esa lista. Al traducir dentro, la marca se muda a `TRADUCEN_SOLOS` y lo que
+    // vigila el caso pasa a ser `los_textos_que_vienen_del_core_estan_traducidos`,
+    // que sí mira la familia entera.
     ui.painter()
         .with_clip_rect(rect.shrink2(egui::vec2(4.0, 0.0)))
         .text(
             egui::pos2(rect.center().x, rect.bottom() - 16.0),
             egui::Align2::CENTER_CENTER,
-            label.to_uppercase(),
+            i18n::tr(label).to_uppercase(),
             egui::FontId::proportional(theme::FS_CAPTION),
             if on { theme::acc() } else { theme::txt3() },
         );
@@ -5333,6 +5760,12 @@ struct Kpi<'a> {
     /// desde 86. Tres cortes para el mismo número en la misma pantalla.
     nivel: lucy_core::thresholds::Nivel,
     sub: String,
+    /// La cápsula de la esquina: «32 hilos», «NVMe». Vacía = no hay.
+    ///
+    /// Es un dato de CONTEXTO, no una lectura: no cambia mientras la ventana esté
+    /// abierta. Por eso va arriba a la derecha y no junto a la cifra, que es donde
+    /// se mira lo que sí se mueve.
+    chip: String,
     /// Segunda línea de detalle. Existe porque la tarjeta de SISTEMA necesita
     /// dos y un `\n` no serviría: el truncado que impide que un nombre largo
     /// desborde la columna corta el texto en la primera línea.
@@ -5353,6 +5786,7 @@ impl Default for Kpi<'_> {
             spark: &[],
             bar: None,
             nivel: lucy_core::thresholds::Nivel::Ok,
+            chip: String::new(),
             sub: String::new(),
             sub2: String::new(),
         }
@@ -5445,6 +5879,13 @@ enum Accion {
     Disco,
     /// Que Lucy mire los servicios que fallaron al arrancar.
     Servicios,
+    /// A la lista entera de servicios, sin preguntarle nada a Lucy.
+    ///
+    /// NO ES LO MISMO QUE `Servicios`, y la diferencia es la pregunta que tiene el
+    /// operador en la cabeza. Pulsar un servicio caído es «mira qué le pasa a
+    /// éste»; pulsar «+9 más» es «enséñame los que no caben». La primera gasta un
+    /// turno de modelo y la segunda no.
+    ListaServicios,
     /// Ordenar los procesos por esa columna: quién se está comiendo la máquina
     /// es la siguiente pregunta, y la tabla ya está en pantalla.
     PorCpu,
@@ -5589,6 +6030,12 @@ struct App {
     max_loops: u32,
     /// Ancho del carril del agente. Se arrastra y se recuerda.
     ws_width: f32,
+    /// El carril de Lucy: si está plegado y cuánto mide abierto.
+    ///
+    /// Ver `carril_lucy`, que explica por qué el copiloto deja de ser solo una
+    /// pantalla y por qué no sale en Terminal IA.
+    lucy_plegada: bool,
+    lucy_width: f32,
     /// El último informe de duplicados, si se ha pedido alguno.
     dedup: Option<Result<lucy_core::consolidate::Report, String>>,
     /// Lo que se estÃ¡ escribiendo en cada casilla de clave de API.
@@ -6051,6 +6498,13 @@ struct App {
     /// manda una auditoría con un modelo de 0.6B sin saber que se le va a
     /// atragantar.
     enrutado: bool,
+    /// El material de fondo que se le ha pedido a Windows, para no pedirlo dos veces.
+    ///
+    /// Se compara con `theme::cristal()` en cada fotograma: es un `bool` contra un
+    /// atómico, o sea nada, y a cambio el interruptor de Configuración cambia la
+    /// ventana sin reiniciar. Pedirlo en cada fotograma serían sesenta llamadas al
+    /// sistema por segundo para contestar lo mismo.
+    cristal_puesto: bool,
     /// Tope de gasto de la sesión en dólares. `0` = sin límite.
     ///
     /// LA SESIÓN Y NO LA PESTAÑA, aunque los tokens se acumulen por pestaña: con
@@ -6149,6 +6603,22 @@ struct App {
     /// elegir entre medidores lentos o un PowerShell por segundo.
     procs_last: Instant,
     svc_last: Instant,
+    /// Las últimas entradas de auditoría que enseña el tablero, y su resumen.
+    ///
+    /// ── UNA COPIA PROPIA, Y NO `lv_rows` ────────────────────────────────────
+    ///
+    /// Es la misma consulta, pero la lista del visor es SUYA: se filtra por
+    /// nivel, se busca dentro, y en modo Archivo se llena con las líneas de un
+    /// fichero que no tienen nada que ver con la auditoría. El tablero leyendo
+    /// de ahí enseñaría lo que el operador dejó filtrado en otra pantalla, o un
+    /// trozo de un `.log`, según por dónde hubiera pasado antes.
+    ///
+    /// Y LLAMAR A `lv_cargar_auditoria` DESDE AQUÍ TAMPOCO: escribe `lv_error`,
+    /// `lv_resumen` y `lv_last`. El tablero la llamaría en su propia cadencia y
+    /// le movería el sello al visor por debajo.
+    tab_aud: Vec<LvRow>,
+    tab_aud_res: Option<lucy_core::audit::Resumen>,
+    tab_aud_last: Instant,
     /// Hora de la última sonda de servicios TERMINADA.
     ///
     /// APARTE DEL SELLO GENERAL, y no por gusto. El de la cabecera se refresca
@@ -6376,6 +6846,8 @@ pub(crate) fn frase_cache(uso: Option<lucy_core::cloud::Uso>) -> Option<String> 
 const K_MODEL: &str = "lucy.chat_model";
 /// Clave del canal de herramientas nativas. Ver `cloud::nativas`.
 const K_NATIVAS: &str = "lucy.nativas";
+/// Clave de la vista previa del cristal. Ver `theme::cristal`.
+const K_CRISTAL: &str = "lucy.cristal";
 /// Clave del interruptor de movimiento.
 const K_MOTION: &str = "lucy.motion";
 /// Clave del nombre del operador.
@@ -6399,6 +6871,14 @@ const K_SPEND: &str = "lucy.spend_limit";
 const K_REDACTA: &str = "lucy.redacta_avisos";
 /// Si el carril de la derecha está plegado.
 const K_WS_PLEGADO: &str = "lucy.ws_plegado";
+/// Si el carril de Lucy está plegado, y cuánto mide.
+///
+/// APARTE DE LAS DEL WORKSPACE aunque los dos sean «el carril de la derecha»:
+/// son dos paneles con dos contenidos y dos anchos cómodos distintos —uno
+/// enseña comandos y el otro prosa—, y compartir la clave haría que estrechar
+/// uno estrechara el otro en la vista siguiente.
+const K_LUCY_PLEGADA: &str = "lucy.lucy_plegada";
+const K_LUCY_WIDTH: &str = "lucy.lucy_width";
 /// Cuánto se extiende Lucy al contestar.
 /// El idioma de la interfaz.
 ///
@@ -6645,6 +7125,15 @@ impl App {
             .and_then(|v| v.parse::<f32>().ok())
             .map(|v| v.clamp(WS_MIN, WS_MAX))
             .unwrap_or(WS_DEF);
+        // El `clamp` NO sobra aunque el carril tenga topes al arrastrarse: lo
+        // que se lee del disco puede venir de una versión con otros topes, y un
+        // ancho de 900 guardado ayer dejaría la ventana sin sitio para el
+        // contenido con un panel que ya no se puede estrechar hasta ahí.
+        let lucy_width = storage
+            .and_then(|s| s.get_string(K_LUCY_WIDTH))
+            .and_then(|v| v.parse::<f32>().ok())
+            .map(|v| v.clamp(carril_lucy::LUCY_MIN, carril_lucy::LUCY_MAX))
+            .unwrap_or(carril_lucy::LUCY_W);
         let max_loops = storage
             .and_then(|s| s.get_string(K_LOOPS))
             .and_then(|v| v.parse::<u32>().ok())
@@ -6869,6 +7358,11 @@ impl App {
             upkeep_msg: String::new(),
             reembeber_rx: None,
             ruta_aviso: None,
+            // Arranca en `false` a la fuerza y no en lo guardado: el material se
+            // le pide a Windows en el primer fotograma, comparando esto con el
+            // interruptor. Naciendo ya «puesto», una sesión que abriera con el
+            // cristal encendido no se lo pediría nunca.
+            cristal_puesto: false,
             enrutado: storage
                 .and_then(|s| s.get_string(K_RUTA))
                 .and_then(|v| v.parse().ok())
@@ -6888,6 +7382,14 @@ impl App {
                 .and_then(|s| s.get_string(K_WS_PLEGADO))
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(false),
+            // ABIERTO DE SERIE. Un copiloto que hay que ir a buscar la primera
+            // vez es un copiloto que no se usa: lo que justifica sacarlo de su
+            // pantalla es que esté a la vista mientras se mira otra cosa.
+            lucy_plegada: storage
+                .and_then(|s| s.get_string(K_LUCY_PLEGADA))
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(false),
+            lucy_width,
             vista_anterior: None,
             mant_primera: true,
             ventana_curada: false,
@@ -6912,6 +7414,9 @@ impl App {
             // esperando 30 segundos a que aparezcan los servicios.
             procs_last: Instant::now() - Duration::from_secs(60),
             svc_last: Instant::now() - Duration::from_secs(60),
+            tab_aud: Vec::new(),
+            tab_aud_res: None,
+            tab_aud_last: Instant::now() - Duration::from_secs(60),
             svc_stamp: String::from("—"),
             umbrales: lucy_core::thresholds::de(lucy_core::thresholds::LOCAL),
             salud: Salud::nueva(Instant::now()),
@@ -7716,7 +8221,44 @@ impl App {
     }
 }
 
+/// El material de la ventana, que no es cosa del rasgo de eframe.
+impl App {
+    /// Le pide a Windows el material de fondo cuando el interruptor se ha movido.
+    ///
+    /// EN EL FOTOGRAMA Y NO EN EL CLIC porque el identificador de la ventana solo
+    /// está aquí: el clic vive en la vista de Configuración, que no lo tiene. Un
+    /// `bool` contra un atómico por fotograma es nada, y a cambio el cristal entra y
+    /// sale sin reiniciar.
+    #[cfg(windows)]
+    fn pide_el_material(&mut self, frame: &eframe::Frame) {
+        if self.cristal_puesto != theme::cristal() {
+            self.cristal_puesto = theme::cristal();
+            marco::fondo(frame, self.cristal_puesto);
+        }
+    }
+}
+
 impl eframe::App for App {
+    /// Con qué se borra el fotograma antes de pintar.
+    ///
+    /// SIN ESTO NO SE VE EL CRISTAL. `eframe` limpia con el color del tema —opaco—
+    /// antes de que nadie pinte, así que el canal alfa de la ventana quedaba lleno y
+    /// el material de Windows no tenía por dónde asomar. Con el cristal encendido se
+    /// limpia a nada y lo que se ve detrás es lo que el gestor de escritorio pone.
+    fn clear_color(&self, _v: &egui::Visuals) -> [f32; 4] {
+        if theme::cristal() {
+            [0.0, 0.0, 0.0, 0.0]
+        } else {
+            let c = theme::bg();
+            [
+                c.r() as f32 / 255.0,
+                c.g() as f32 / 255.0,
+                c.b() as f32 / 255.0,
+                1.0,
+            ]
+        }
+    }
+
     /// eframe lo llama al cerrar y cada pocos minutos. Solo se guarda la
     /// elección de modelo: las conversaciones son de la sesión, y persistirlas
     /// sin que nadie lo haya pedido es guardar en disco lo que el operador
@@ -7731,6 +8273,8 @@ impl eframe::App for App {
         storage.set_string(K_SPEND, self.spend_limit.to_string());
         storage.set_string(K_REDACTA, lucy_core::redacta::activa().to_string());
         storage.set_string(K_WS_PLEGADO, self.ws_plegado.to_string());
+        storage.set_string(K_LUCY_PLEGADA, self.lucy_plegada.to_string());
+        storage.set_string(K_LUCY_WIDTH, self.lucy_width.to_string());
         storage.set_string(K_LANG, i18n::lang().clave().to_string());
         // LAS DOS CLAVES O NINGUNA. Escribir la marca sin los atajos es
         // exactamente el estado que hacía imposible la función: al abrir, atajos
@@ -7742,6 +8286,7 @@ impl eframe::App for App {
         storage.set_string(K_TONO, self.tono.key().to_string());
         storage.set_string(K_RUTA, self.enrutado.to_string());
         storage.set_string(K_NATIVAS, lucy_core::cloud::nativas().to_string());
+        storage.set_string(K_CRISTAL, theme::cristal().to_string());
         storage.set_string(K_PALETA, theme::paleta().clave.to_string());
         storage.set_string(K_THEME, theme::mode().key().to_string());
         storage.set_string(K_PRESET, self.preset.clone().unwrap_or_default());
@@ -7770,9 +8315,15 @@ impl eframe::App for App {
         );
     }
 
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         let now = Instant::now();
         self.last = now;
+        // EL MATERIAL DE LA VENTANA, si el interruptor se ha movido. Lo primero del
+        // fotograma porque cambia lo que hay DEBAJO de todo lo que se pinta despues.
+        #[cfg(windows)]
+        self.pide_el_material(frame);
+        #[cfg(not(windows))]
+        let _ = frame;
 
         // ── La ventana se vigila su propio tamaño ────────────────────────────
         //
@@ -7941,6 +8492,23 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_millis(1000));
         }
 
+        // ── el lienzo, antes que cualquier panel ─────────────────────────────
+        //
+        // VA EN LA CAPA DE FONDO Y CUBRE LA VENTANA ENTERA, no el panel central.
+        // Estaba dentro del central y de ahí salía media interfaz sin degradado: el
+        // rail, la cabecera y el pie se pintaban su `bg2` encima y el fondo se
+        // acababa en el borde del contenido. El encargo pide lo contrario — «el color
+        // de fondo se intuye a través de la barra» —, y para que se intuya el
+        // degradado tiene que pasar POR DEBAJO del cromo.
+        //
+        // `LayerId::background()` es la misma capa en la que egui pinta el fondo de
+        // los paneles, y dentro de una capa manda el orden de llegada: pedida aquí,
+        // antes de mostrar ningún panel, la malla queda debajo de todas.
+        theme::pinta_lienzo(
+            &ctx.layer_painter(egui::LayerId::background()),
+            ctx.screen_rect(),
+        );
+
         // ── cabecera ─────────────────────────────────────────────────────────
         //
         // ES la barra de título de la ventana. La del sistema está apagada
@@ -7959,7 +8527,11 @@ impl eframe::App for App {
 
         egui::TopBottomPanel::top("header")
             .exact_height(44.0)
-            .frame(egui::Frame::none().fill(theme::bg2()).inner_margin(egui::Margin::symmetric(14.0, 0.0)))
+            .frame(
+                egui::Frame::none()
+                    .fill(theme::relleno_cromo())
+                    .inner_margin(egui::Margin::symmetric(14.0, 0.0)),
+            )
             .show(ctx, |ui| {
                 // EL ORDEN ES AL REVÉS DE LO QUE PARECE, y equivocarse deja la
                 // ventana muerta. egui resuelve un solapamiento a favor del
@@ -7983,6 +8555,7 @@ impl eframe::App for App {
                     ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                 }
 
+                let s_uptime = self.sys.snapshot().uptime_secs;
                 ui.horizontal_centered(|ui| {
                     // SOLO EL NOMBRE DE LA APLICACIÓN. Aquí iba además el del
                     // módulo, y con eso el sitio donde estás se decía TRES
@@ -8006,6 +8579,58 @@ impl eframe::App for App {
                             .strong()
                             .size(theme::FS_HEADING),
                     );
+                    // ── LA VERSIÓN Y EL EQUIPO, QUE AQUÍ NO ESTABAN ─────────
+                    //
+                    // El nombre del equipo y su salud bajaron de la cuarta tarjeta
+                    // KPI, donde eran identidad disfrazada de métrica. Aquí arriba
+                    // es donde los pone cualquier aplicación de escritorio y donde
+                    // los pone la maqueta.
+                    //
+                    // Y no contradice la decisión de dos párrafos más arriba —que
+                    // quitó el nombre del MÓDULO porque el sitio donde estás se
+                    // decía tres veces—: esto no dice dónde estás, dice EN QUÉ
+                    // EQUIPO, que la barra no decía en ninguna parte.
+                    ui.add_space(8.0);
+                    capsula(ui, concat!("v", env!("CARGO_PKG_VERSION")), theme::acc());
+                    ui.add_space(8.0);
+                    let (sal_col, _) = color_nivel(self.salud.nivel);
+                    ui.label(egui::RichText::new("●").size(7.0).color(sal_col));
+                    ui.add_space(4.0);
+                    use lucy_core::thresholds::Nivel;
+                    let sal_txt = match self.salud.nivel {
+                        Nivel::Critico => "Crítico",
+                        Nivel::Aviso => "Atención",
+                        Nivel::Ok => "Saludable",
+                    };
+                    // Por el mismo motivo que el caudal de red: una cadena de
+                    // formato es un literal, y el guardia de i18n cuenta todo
+                    // literal que se pinte. El separador se escribe como lo que es,
+                    // un punto medio entre dos datos.
+                    ui.label(
+                        egui::RichText::new(lucy_core::system::hostname())
+                            .size(theme::FS_CAPTION)
+                            .color(theme::txt3()),
+                    );
+                    ui.label(
+                        egui::RichText::new(i18n::tr(sal_txt))
+                            .size(theme::FS_CAPTION)
+                            .color(sal_col),
+                    );
+                    // El tiempo encendido, que venía con el nombre: la tercera
+                    // línea de la tarjeta que se fue. Solo cuando es corto, que es
+                    // cuando dice algo —un equipo que lleva seis minutos encendido
+                    // explica por qué no hay historial.
+                    if s_uptime < 3600 {
+                        ui.add_space(6.0);
+                        ui.label(
+                            egui::RichText::new(i18n::trf(
+                                "Encendido hace {t}",
+                                &[("t", &fmt_uptime(s_uptime))],
+                            ))
+                            .size(theme::FS_CAPTION)
+                            .color(theme::faint()),
+                        );
+                    }
                     right(ui, 30.0, |ui| self.window_buttons(ui));
                 });
             });
@@ -8013,7 +8638,11 @@ impl eframe::App for App {
         // ── barra de estado ──────────────────────────────────────────────────
         egui::TopBottomPanel::bottom("status")
             .exact_height(26.0)
-            .frame(egui::Frame::none().fill(theme::bg2()).inner_margin(egui::Margin::symmetric(14.0, 0.0)))
+            .frame(
+                egui::Frame::none()
+                    .fill(theme::relleno_cromo())
+                    .inner_margin(egui::Margin::symmetric(14.0, 0.0)),
+            )
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
                     let host = lucy_core::system::hostname();
@@ -8199,7 +8828,11 @@ impl eframe::App for App {
         egui::SidePanel::left("rail")
             .exact_width(96.0)
             .resizable(false)
-            .frame(egui::Frame::none().fill(theme::bg2()).inner_margin(egui::Margin::symmetric(0.0, 10.0)))
+            .frame(
+                egui::Frame::none()
+                    .fill(theme::relleno_cromo())
+                    .inner_margin(egui::Margin::symmetric(0.0, 10.0)),
+            )
             .show(ctx, |ui| {
                 // EL HUECO DE LA PÍLDORA, RESERVADO ANTES DEL BUCLE.
                 //
@@ -8327,15 +8960,26 @@ impl eframe::App for App {
                     } else {
                         p.top()
                     };
-                    let desliz =
-                        egui::Rect::from_min_size(egui::pos2(p.left(), y), p.size());
+                    let desliz = egui::Rect::from_min_size(egui::pos2(p.left(), y), p.size());
+                    // TRES CAPAS Y NO UNA: la píldora, y dos aros más anchos y casi
+                    // transparentes por fuera. Lo que pedía el encargo —«el activo
+                    // brilla sutilmente»— y lo que hace falta desde que el rail no
+                    // tiene color propio: sin relleno detrás, una píldora al 10 % se
+                    // quedaba en una mancha sobre el degradado.
+                    //
+                    // Los alfas caen a la mitad en cada aro porque el resplandor que
+                    // se nota es el que no se ve: en cuanto el segundo aro pasa del
+                    // 5 % deja de parecer luz y empieza a parecer un borde gordo.
+                    let halo = |e: f32, a: f32| {
+                        egui::Shape::rect_filled(
+                            desliz.expand(e),
+                            egui::Rounding::same(theme::R_MD + e),
+                            theme::acc().linear_multiply(a),
+                        )
+                    };
                     ui.painter().set(
                         hueco,
-                        egui::Shape::rect_filled(
-                            desliz,
-                            egui::Rounding::same(theme::R_MD),
-                            theme::acc().linear_multiply(0.10),
-                        ),
+                        egui::Shape::Vec(vec![halo(7.0, 0.025), halo(3.5, 0.045), halo(0.0, 0.10)]),
                     );
                 }
             });
@@ -8422,7 +9066,10 @@ impl eframe::App for App {
         //
         // Solo en Terminal IA. En las demás vistas no hay turno del que enseñar
         // el plan, y un panel vacío permanente enseña a no mirarlo.
-        if self.view == View::TerminalIa && !self.ws_plegado {
+        // La condición ya no se escribe aquí: la decide `carril_derecho`, que es
+        // el único sitio donde se puede mirar qué carril toca en cada vista.
+        let derecha = carril_lucy::carril_derecho(self.view, self.ws_plegado, self.lucy_plegada);
+        if derecha == carril_lucy::Derecha::Workspace {
             // Se puede arrastrar el borde, con los mismos topes que la V2 (280 a
             // 560). No es capricho: el carril enseña comandos completos en
             // monoespaciada, y un `Get-WinEvent` con seis parámetros no cabe en
@@ -8438,7 +9085,7 @@ impl eframe::App for App {
                 .resizable(true)
                 .frame(
                     egui::Frame::none()
-                        .fill(theme::bg2())
+                        .fill(theme::relleno_cromo())
                         .inner_margin(egui::Margin::symmetric(14.0, 10.0)),
                 )
                 .show(ctx, |ui| {
@@ -8458,6 +9105,72 @@ impl eframe::App for App {
             self.ws_width = ancho;
             if plegar {
                 self.ws_plegado = true;
+            }
+        }
+
+        // ── carril derecho: LUCY, en las otras siete vistas ─────────────────
+        //
+        // Va DESPUÉS del workspace y con la condición contraria: nunca hay dos
+        // paneles derechos a la vez. En Terminal IA el carril ya es el plan del
+        // agente, y la conversación está en el centro — poner ahí otra copia
+        // sería ponerla al lado de sí misma.
+        //
+        // Y ES LA MISMA CONVERSACIÓN que la de Terminal IA, no una aparte: lo
+        // que se escribe aquí está allí al cambiar de vista. Ver `carril_lucy`.
+        if derecha != carril_lucy::Derecha::Workspace && derecha != carril_lucy::Derecha::Nada {
+            if derecha == carril_lucy::Derecha::LucyPlegada {
+                // PLEGADO NO ES DESAPARECIDO. Sin esta tira, plegar a Lucy la
+                // escondería sin dejar forma visible de traerla, y el operador
+                // tendría que adivinar que el interruptor está en algún sitio.
+                // Es el mismo trato que el workspace se da a sí mismo con el
+                // botón de su cabecera.
+                egui::SidePanel::right("lucy-plegada")
+                    .exact_width(34.0)
+                    .resizable(false)
+                    .frame(
+                        egui::Frame::none()
+                            .fill(theme::relleno_cromo())
+                            .inner_margin(egui::Margin::symmetric(6.0, 10.0)),
+                    )
+                    .show(ctx, |ui| {
+                        let (r, resp) = ui.allocate_exact_size(
+                            egui::vec2(22.0, 22.0),
+                            egui::Sense::click(),
+                        );
+                        let c = if resp.hovered() { theme::acc() } else { theme::faint() };
+                        icons::draw(ui.painter(), icons::Icon::Sparkles, r.center(), 15.0, c);
+                        if resp
+                            .on_hover_text(i18n::tr("Volver a abrir el carril del agente"))
+                            .clicked()
+                        {
+                            self.lucy_plegada = false;
+                        }
+                    });
+            } else {
+                let mut ancho = self.lucy_width;
+                let mut plegar = false;
+                egui::SidePanel::right("lucy")
+                    .default_width(ancho)
+                    .width_range(carril_lucy::LUCY_MIN..=carril_lucy::LUCY_MAX)
+                    .resizable(true)
+                    .frame(
+                        egui::Frame::none()
+                            .fill(theme::relleno_cromo())
+                            .inner_margin(egui::Margin::symmetric(14.0, 12.0)),
+                    )
+                    .show(ctx, |ui| {
+                        // El ancho de VERDAD y no el pedido, como en el
+                        // workspace: egui lo recorta contra el sitio que hay, y
+                        // guardar el pedido devolvería una ventana estrecha con
+                        // un panel imposible. Los 28 son el margen interior, que
+                        // `available_width` ya ha descontado.
+                        ancho = ui.available_width() + 28.0;
+                        plegar = self.carril_lucy(ui);
+                    });
+                self.lucy_width = ancho;
+                if plegar {
+                    self.lucy_plegada = true;
+                }
             }
         }
 
@@ -8481,8 +9194,16 @@ impl eframe::App for App {
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::none()
-                    .fill(theme::bg())
-                    .inner_margin(egui::Margin { left: 18.0, right: 18.0, top: 14.0, bottom: 12.0 }),
+                    // SIN RELLENO PROPIO: el lienzo ya está pintado debajo, sobre
+                    // la ventana entera, porque con el cristal encendido no es un
+                    // color sino un degradado y un `Frame` solo sabe de colores.
+                    .fill(egui::Color32::TRANSPARENT)
+                    .inner_margin(egui::Margin {
+                        left: 18.0,
+                        right: 18.0,
+                        top: 14.0,
+                        bottom: 12.0,
+                    }),
             )
             .show(ctx, |ui| {
             // ── La entrada de una vista ──────────────────────────────────────
@@ -12595,26 +13316,34 @@ impl App {
             aviso_rojo(ui, &self.cmp_error);
         }
         if self.cmp_rs.is_empty() {
-            ui.centered_and_justified(|ui| {
-                ui.label(
-                    egui::RichText::new(if self.cmp_rx.is_some() {
-                        // Hueco CON NOMBRE: en alemán el equipo va antes que
-                        // la cuenta, y con `{}` posicional la frase quedaría
-                        // clavada al orden del español.
-                        i18n::trf(
-                            "Ejecutando {n} controles CIS en {equipo}…",
-                            &[
-                                ("n", &self.cmp_catalogo().len().to_string()),
-                                ("equipo", &self.cmp_nombre()),
-                            ],
-                        )
-                    } else {
-                        i18n::tr("Pulsa Escanear para pasar los controles CIS a este equipo.").into()
-                    })
-                    .size(theme::FS_FOOTNOTE)
-                    .color(theme::faint()),
+            // UNA VISTA VACIA Y NO UNA LISTA VACIA, y por eso lleva icono y dos
+            // renglones: es la primera pantalla del modulo para quien no lo ha
+            // usado nunca, no el resultado de un filtro.
+            //
+            // El hueco de la frase va CON NOMBRE: en aleman el equipo va antes
+            // que la cuenta, y con `{}` posicional la frase quedaria clavada al
+            // orden del español.
+            if self.cmp_rx.is_some() {
+                estado_vacio(
+                    ui,
+                    View::Compliance.icon(),
+                    &i18n::trf(
+                        "Ejecutando {n} controles CIS en {equipo}…",
+                        &[
+                            ("n", &self.cmp_catalogo().len().to_string()),
+                            ("equipo", &self.cmp_nombre()),
+                        ],
+                    ),
+                    "",
                 );
-            });
+            } else {
+                estado_vacio(
+                    ui,
+                    View::Compliance.icon(),
+                    i18n::tr("Sin escanear todavía"),
+                    i18n::tr("Pulsa Escanear para pasar los controles CIS a este equipo."),
+                );
+            }
             return;
         }
         self.cmp_resumen(ui);
@@ -12642,6 +13371,76 @@ impl App {
     /// minutos: son varios segundos de PowerShell —o de sesión remota— por
     /// vuelta, para un dato que solo cambia cuando alguien instala algo. Aquí
     /// se pide, se lee y se cierra.
+    /// La maquina: marca, graficas, numero de serie y volumenes.
+    ///
+    /// ── VINO DEL TABLERO, Y EL CRITERIO ES EL TIEMPO ───────────────────────
+    ///
+    /// Estaba en el Dashboard ocupando media pantalla entre la fila de servicios y
+    /// la tabla de procesos. Nada de esto se mueve mientras la ventana esta abierta:
+    /// la marca de un portatil no cambia, ni su numero de serie, ni —en la escala de
+    /// un vistazo— los volumenes que tiene montados. Eso es inventario. El tablero
+    /// es para lo que SI se mueve, y mezclar las dos cosas es lo que hacia que
+    /// pareciera un volcado.
+    ///
+    /// Va arriba del todo y FUERA de las cinco pestañas: describe el equipo entero,
+    /// no una categoria. Y antes de la barra de comparacion, porque es la maquina
+    /// sobre la que se compara.
+    fn inv_equipo(&mut self, ui: &mut egui::Ui) {
+        let s = self.sys.snapshot();
+        let full = ui.available_width();
+        if let Some(hw) = self.hw.clone().filter(|h| h.hay_algo()) {
+            tarjeta_fluida(ui, full, PAD_BLOQUE, |ui| {
+                seccion_en_tarjeta(ui, "Equipo", Some(rotulo_equipo(&hw)));
+                row(ui, EQUIPO_FILA_H, |ui| {
+                    let mut trozos: Vec<String> = hw.gpus.clone();
+                    if !hw.serie.is_empty() {
+                        trozos.push(i18n::trf(
+                            "N/S {serie}",
+                            &[("serie", &lucy_core::hardware::enmascara(&hw.serie))],
+                        ));
+                    }
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(trozos.join("  ·  "))
+                                .size(theme::FS_CAPTION)
+                                .monospace()
+                                .color(theme::txt3()),
+                        )
+                        .truncate(),
+                    );
+                });
+            });
+            ui.add_space(GAP);
+        }
+        if !s.disks.is_empty() {
+            let disks = &s.disks;
+            tarjeta_fluida(ui, full, PAD_BLOQUE, |ui| {
+                seccion_en_tarjeta(
+                    ui,
+                    "Discos",
+                    Some(if disks.len() == 1 {
+                        i18n::tr("1 volumen").to_string()
+                    } else {
+                        i18n::trf("{n} volúmenes", &[("n", &disks.len().to_string())])
+                    }),
+                );
+                // Tres columnas como maximo: una barra de uso estirada a lo ancho de
+                // una pantalla de 27" no se lee mejor.
+                let dcols = fit_cols(full - PAD_BLOQUE * 2.0, 420.0).min(3);
+                let dcw = cell_w(full - PAD_BLOQUE * 2.0, dcols);
+                for fila in disks.chunks(dcols) {
+                    row(ui, DISK_H, |ui| {
+                        for d in fila {
+                            disk_card(ui, dcw, d, &self.umbrales);
+                        }
+                    });
+                    ui.add_space(GAP);
+                }
+            });
+            ui.add_space(GAP);
+        }
+    }
+
     fn inventario(&mut self, ui: &mut egui::Ui) {
         self.inv_cabecera(ui);
         if !self.inv_error.is_empty() {
@@ -12685,6 +13484,9 @@ impl App {
                 .color(theme::amber()),
             );
         }
+        // La maquina, antes que sus listas: ver `inv_equipo`.
+        ui.add_space(GAP);
+        self.inv_equipo(ui);
         // La barra de comparación solo aparece con una foto delante: fijar una
         // línea base sin haber escaneado no significa nada, y ofrecerlo sería un
         // botón que solo sabe dar error.
@@ -12866,9 +13668,25 @@ impl App {
         // El sello se pone AL PEDIR y no al recibir: si no, mientras la sonda
         // trabaja el plazo seguiría vencido y se pediría otra vez en cada frame.
         if force || self.procs_last.elapsed() >= Duration::from_secs(3) {
-            if self.proc_probe.pedir(8, self.proc_by_cpu) {
+            if self.proc_probe.pedir(TOP_PROCS, self.proc_by_cpu) {
                 self.procs_last = Instant::now();
             }
+        }
+
+        // ── auditoría: AQUÍ MISMO, EN EL HILO DE INTERFAZ ────────────────────
+        //
+        // Las otras dos sondas de esta función se van a otro hilo porque cuestan
+        // 19,4 ms y cientos de ms. Ésta no, y está medido sobre la base real
+        // —111 filas en 21 MB—: el `SELECT ... LIMIT 6` tarda 0,019 ms de
+        // mediana y 0,042 en el peor de cuarenta intentos. Son dos milésimas de
+        // un frame; montar el canal costaría más que la consulta.
+        //
+        // La cadencia es la del visor, `LV_POLL`, porque es el mismo dato: si la
+        // tira dijera una cosa y el visor otra al cambiar de pantalla, lo que se
+        // rompe es la confianza en las dos.
+        if force || self.tab_aud_last.elapsed() >= LV_POLL {
+            self.tab_aud_last = Instant::now();
+            self.tira_auditoria();
         }
 
         // ── servicios: EN OTRO HILO ──────────────────────────────────────────
@@ -13005,6 +13823,192 @@ impl App {
     /// La cifra NO se tiñe por umbral. En la V2 siempre es `--text-primary`: el
     /// color vive en la barra y en la tira de alertas. Un número que cambia de
     /// color compite con ellas y dice lo mismo dos veces.
+    /// Las tendencias, en una fila de chips.
+    ///
+    /// ── ERA UN BLOQUE ENTERO PARA TRES PALABRAS ────────────────────────────
+    ///
+    /// «CPU estable · RAM estable · C:\ estable» ocupaba una tarjeta a todo lo
+    /// ancho del tablero. La información es buena —el propio código la llama «LA
+    /// FRANJA QUE CONVIERTE UN PANEL EN UN DIAGNÓSTICO», porque «CPU al 91 %» no
+    /// distingue una hora punta de una fuga que lleva subiendo desde el martes— pero
+    /// no pesa lo que ocupaba.
+    ///
+    /// Va a la cabecera porque ahí ya está la píldora de salud, y «CPU estable»
+    /// responde exactamente a la misma pregunta que «Saludable»: no es un dato más,
+    /// es el matiz del que ya hay arriba.
+    ///
+    /// Devuelve la acción del chip que se haya pulsado: los tres llevan a algún
+    /// sitio desde que se arregló que prometieran un clic y no lo cumplieran.
+    fn historial_chips(&mut self, ui: &mut egui::Ui) -> Option<Accion> {
+        if self.hist.muestras == 0 {
+            return None;
+        }
+        let h = &self.hist;
+        let mut accion = None;
+        for (rotulo, t) in [("CPU", h.cpu), ("RAM", h.mem)] {
+            if let Some(t) = t {
+                let txt = frase_tendencia(rotulo, &t);
+                let w = alerta_ancho(ui, &txt).min(ui.available_width());
+                if alerta_chip(ui, w, &txt, nivel_tendencia(&t)) {
+                    accion = Some(if rotulo == "CPU" { Accion::PorCpu } else { Accion::PorRam });
+                }
+            }
+        }
+        for (mount, t) in &h.discos {
+            let txt = frase_tendencia(mount, t);
+            let w = alerta_ancho(ui, &txt).min(ui.available_width());
+            if alerta_chip(ui, w, &txt, nivel_tendencia(t)) {
+                accion = Some(Accion::Disco);
+            }
+        }
+        accion
+    }
+
+    /// La cuarta KPI: la postura CIS del equipo.
+    ///
+    /// ── OCUPA EL SITIO DE «SISTEMA», Y ESO ES LO QUE ARREGLA ───────────────
+    ///
+    /// Ahí había nombre de equipo, sistema operativo y tiempo encendido: identidad,
+    /// no estado. Era además la única de las cuatro sin cifra —su propio código baja
+    /// el tamaño porque «un nombre de equipo no es una lectura, es una etiqueta»—,
+    /// así que rompía la fila de la que formaba parte. El nombre y la salud suben a
+    /// la barra de título, que es donde no estorban y donde se miran.
+    ///
+    /// Lo que entra en su lugar es la pregunta que el operador tiene de verdad
+    /// delante de un equipo: si cumple. Y estaba a dos clics, en otro módulo.
+    ///
+    /// SIN ESCANEAR NO SE INVENTA UN NÚMERO. Un «0 %» afirmaría que el equipo
+    /// incumple todo, y lo que pasa es que nadie ha mirado: ahí va el camino para
+    /// mirarlo, que es el mismo patrón del guion de Inventario.
+    fn kpi_cis(
+        ui: &mut egui::Ui,
+        size: egui::Vec2,
+        rs: &[lucy_core::compliance::Resultado],
+    ) -> bool {
+        use lucy_core::compliance::Estado;
+        let hay = !rs.is_empty();
+        let (pct, _sin_medir) = lucy_core::compliance::porcentaje(rs);
+        let cuenta = |e: Estado| rs.iter().filter(|r| r.estado == e).count();
+        let mut ir = false;
+        card(ui, size, 14.0, |ui| {
+            row_align(ui, 18.0, egui::Align::Center, |ui| {
+                ui.spacing_mut().item_spacing.x = 7.0;
+                icons::show(ui, icons::Icon::Shield, 14.0, theme::acc());
+                ui.add(egui::Label::new(theme::instrument_label(
+                    "Cumplimiento CIS",
+                    theme::faint(),
+                )));
+            });
+            ui.add_space(8.0);
+            if !hay {
+                ui.add_space(6.0);
+                let (rect, resp) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), 26.0),
+                    egui::Sense::click(),
+                );
+                if resp.hovered() {
+                    resp.clone().on_hover_cursor(egui::CursorIcon::PointingHand);
+                }
+                ui.painter().text(
+                    egui::pos2(rect.left(), rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    i18n::tr("Sin escanear todavía"),
+                    egui::FontId::proportional(theme::FS_FOOTNOTE),
+                    if resp.hovered() { theme::txt2() } else { theme::txt3() },
+                );
+                ir = resp.clicked();
+                return;
+            }
+            // La cifra a la izquierda y el anillo a la derecha, como la maqueta: el
+            // número se lee y el anillo se mira, y los dos dicen lo mismo a dos
+            // velocidades distintas.
+            let alto = theme::FS_HERO * 1.45;
+            row_align(ui, alto, egui::Align::Max, |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                ui.label(
+                    egui::RichText::new(format!("{pct:.0}"))
+                        .size(theme::FS_HERO)
+                        .color(theme::txt()),
+                );
+                ui.label(
+                    egui::RichText::new("%").size(theme::FS_HEADING).color(theme::acc()),
+                );
+                right(ui, alto, |ui| {
+                    let r = alto * 0.42;
+                    let (rect, _) = ui.allocate_exact_size(
+                        egui::vec2(r * 2.0 + 4.0, alto),
+                        egui::Sense::hover(),
+                    );
+                    theme::anillo(
+                        ui.painter(),
+                        rect.center(),
+                        r,
+                        3.5,
+                        pct as f32 / 100.0,
+                        theme::acc(),
+                        theme::bg4(),
+                    );
+                });
+            });
+            ui.add_space(8.0);
+            row(ui, theme::H_XS, |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                for (n, color) in [
+                    (cuenta(Estado::Pasa), theme::acc()),
+                    (cuenta(Estado::Aviso), theme::amber()),
+                    (cuenta(Estado::Falla), theme::red()),
+                ] {
+                    if n > 0 {
+                        capsula(ui, &n.to_string(), color);
+                    }
+                }
+            });
+        });
+        ir
+    }
+
+    /// Rellena la tira de auditoría del tablero.
+    ///
+    /// UN FALLO NO LA VACÍA. Si la base no está —instalación nueva, disco
+    /// ocupado— se conserva lo último bueno y la tarjeta solo enseña su estado
+    /// vacío mientras nunca haya habido nada. Es la misma decisión que toma la
+    /// sonda de servicios de la función de arriba y por lo mismo: el resto del
+    /// tablero sigue siendo correcto y no debe parpadear por esto.
+    fn tira_auditoria(&mut self) {
+        if lucy_core::audit::ensure_schema().is_err() {
+            return;
+        }
+        let f = lucy_core::audit::Filter {
+            limit: TIRA_AUDIT as i64,
+            ..Default::default()
+        };
+        if let Ok(filas) = lucy_core::audit::query(&f) {
+            self.tab_aud = filas
+                .iter()
+                .map(|e| LvRow {
+                    t: lv_hora_de(e.created_at, &e.timestamp),
+                    dia: lv_dia_de(e.created_at),
+                    lv: lucy_core::audit::level_of(e),
+                    created_at: e.created_at,
+                    host: e.host_name.clone(),
+                    src: e.source.clone(),
+                    // El comando es la fila; la salida solo si no hay comando.
+                    // Mismo criterio que el visor, y por la misma razón: los dos
+                    // juntos llenan la línea de volcado y tapan lo que se busca.
+                    m: if e.command.is_empty() {
+                        e.output_preview.clone()
+                    } else {
+                        e.command.clone()
+                    },
+                })
+                .collect();
+        }
+        // El resumen se pide aunque las filas fallen: son dos consultas, y la
+        // cabecera de la tarjeta no tiene por qué quedarse en blanco porque la
+        // otra no haya ido.
+        self.tab_aud_res = lucy_core::audit::resumen(30).ok();
+    }
+
     fn kpi_card(ui: &mut egui::Ui, size: egui::Vec2, k: Kpi<'_>) {
         let inner_w = size.x - 28.0;
         card(ui, size, 14.0, |ui| {
@@ -13012,6 +14016,11 @@ impl App {
                 ui.spacing_mut().item_spacing.x = 7.0;
                 icons::show(ui, k.icon, 14.0, theme::acc());
                 ui.add(egui::Label::new(theme::instrument_label(k.title, theme::faint())));
+                if !k.chip.is_empty() {
+                    // Pegada al canto derecho, como en la referencia: el rótulo y el
+                    // dato de contexto son los dos extremos de la misma línea.
+                    right(ui, 18.0, |ui| capsula(ui, &k.chip, theme::txt3()));
+                }
             });
             ui.add_space(8.0);
 
@@ -13038,24 +14047,44 @@ impl App {
                     k.value,
                     if motion() { theme::DUR_CIFRA } else { 0.0 },
                 );
+                // ── PROPORCIONAL, QUE ERA MONOESPACIADA ─────────────────
+                //
+                // La monoespaciada es la letra de la maquina en esta aplicacion
+                // —el comando, el volcado del PTY, la hora de un log— y estaba
+                // puesta en el numero MAS GRANDE de la pantalla. De todo lo que
+                // hacia que el tablero pareciera una terminal, esto era lo que
+                // mas pesaba: una cifra de 30 puntos se ve antes que nada.
+                //
+                // Una lectura no es una salida de maquina: es un dato que se
+                // mira de un vistazo, y para eso la proporcional es mejor
+                // ademas de mas amable. Lo monoespaciado se queda donde dice
+                // algo: en la tabla de procesos, donde las columnas se alinean.
                 ui.label(
                     egui::RichText::new(format!("{shown:.0}"))
                         .size(vsize)
-                        .monospace()
                         .color(theme::txt()),
                 );
                 if !k.unit.is_empty() {
                     ui.label(
+                        // LA UNIDAD EN ACENTO, que estaba en `txt3`. Separa el
+                        // numero de su magnitud sin usar otro tamaño, y es el
+                        // unico sitio del tablero donde el acento toca un dato
+                        // en reposo — por eso no compite con nada.
                         egui::RichText::new(k.unit)
                             .size(theme::FS_HEADING)
-                            .color(theme::txt3()),
+                            .color(theme::acc()),
                     );
                 }
             });
 
             if !k.spark.is_empty() {
                 ui.add_space(10.0);
-                sparkline(ui, inner_w, 26.0, k.spark, theme::acc());
+                // 44 Y NO 26. Con 26 la linea era un hilo en mitad de un hueco:
+                // la tarjeta mide 178 px y la tendencia ocupaba el 15 %, asi que
+                // se leia como un adorno en vez de como el dato que es. La
+                // referencia del operador le da 48; 44 es lo que cabe sin que la
+                // tarjeta crezca mas que la fila en la que vive.
+                sparkline(ui, inner_w, 44.0, k.spark, theme::acc());
                 ui.add_space(6.0);
             }
             if let Some(frac) = k.bar {
@@ -13112,6 +14141,25 @@ impl App {
         let w = (paso - hueco).max(1.0);
         for (i, pct) in cores.iter().enumerate() {
             let x = rect.left() + paso * i as f32;
+            // ── SE INTERPOLA, QUE ANTES SALTABA ────────────────────────────
+            //
+            // El valor se pintaba tal y como llegaba de la sonda, asi que las
+            // treinta y dos barras cambiaban de golpe cada pocos segundos: un
+            // parpadeo en bloque que el ojo lee como un fallo de pintado, no como
+            // una medida. Interpolado, la tira RESPIRA — que es lo que hace que
+            // una pantalla de telemetria parezca viva y no una captura.
+            //
+            // Con `motion()` apagado va directa: quien pide menos movimiento no
+            // quiere treinta y dos animaciones a la vez.
+            let pct = if motion() {
+                ui.ctx().animate_value_with_time(
+                    egui::Id::new(("hilo", i)),
+                    *pct,
+                    theme::DUR_BASE,
+                )
+            } else {
+                *pct
+            };
             let alto = (TIRA_H * (pct / 100.0).clamp(0.02, 1.0)).max(2.0);
             let barra = egui::Rect::from_min_size(
                 egui::pos2(x, rect.bottom() - alto),
@@ -13124,11 +14172,27 @@ impl App {
                 egui::Rounding::same(1.0),
                 theme::bg3(),
             );
-            ui.painter().rect_filled(
-                barra,
-                egui::Rounding::same(1.0),
-                theme::core_color(*pct, host_cpu),
-            );
+            // ── DEGRADADO VERTICAL: LA CRESTA ES LO QUE SE MIRA ────────────
+            //
+            // Treinta y dos rectangulos planos del mismo color son una trama; con
+            // la cresta mas clara que la base, cada barra tiene una punta y la
+            // tira se lee de un vistazo. Es lo que hace la referencia.
+            //
+            // Y se apaga hacia abajo en vez de encenderse hacia arriba: subir la
+            // cresta por encima del color del nivel la sacaria de la escala que
+            // `core_color` ya decide a partir de los umbrales del equipo, y
+            // entonces el color diria una cosa y el brillo otra.
+            let c = theme::core_color(pct, host_cpu);
+            ui.painter().add(theme::lamina(
+                &[
+                    barra.left_top(),
+                    barra.right_top(),
+                    barra.right_bottom(),
+                    barra.left_bottom(),
+                ],
+                c,
+                theme::mezcla_publica(c, theme::bg3(), 0.45),
+            ));
             // El número exacto, al señalar. `interact` sobre el rect entero de la
             // columna y no sobre la barra: apuntar a una barra de tres píxeles de
             // alto —un núcleo parado— sería imposible.
@@ -13412,7 +14476,7 @@ impl App {
             let ancho = (ui.available_width() - 20.0) / 3.0;
 
             let (c, _) = color_nivel(u.cpu(s.cpu_pct));
-            card_on(ui, egui::vec2(ancho, 92.0), 14.0, theme::bg2(), |ui| {
+            card(ui, egui::vec2(ancho, 92.0), 14.0, |ui| {
                 panel_title(ui, icons::Icon::Cpu, "CPU");
                 ui.add_space(6.0);
                 // La MISMA plantilla que ya usa el panel local (`{pct:.1}%`), y
@@ -13436,8 +14500,23 @@ impl App {
 
             let pct = s.mem_pct();
             let (c, _) = color_nivel(u.mem(pct));
-            card_on(ui, egui::vec2(ancho, 92.0), 14.0, theme::bg2(), |ui| {
-                panel_title(ui, icons::Icon::Ram, "Memoria");
+            card(ui, egui::vec2(ancho, 92.0), 14.0, |ui| {
+                // «RAM» Y NO «Memoria», QUE ERA LA CLAVE DE OTRA COSA.
+                //
+                // El literal que había aquí es la misma clave de i18n que el
+                // nombre del módulo de recuerdos —f!("Memoria", "Memory",
+                // "Memória", "Mémoire", "Gedächtnis")—, así que esta tarjeta salía
+                // rotulada GEDÄCHTNIS en alemán, con el icono de un módulo de RAM
+                // al lado y un porcentaje de memoria física debajo. En alemán la
+                // RAM es Arbeitsspeicher; «Gedächtnis» es la de acordarse.
+                //
+                // Y el camino LOCAL de esta misma vista ya rotulaba «RAM»: eran
+                // dos nombres para una métrica, y uno mal traducido en los cuatro
+                // idiomas que no son el español.
+                //
+                // Sin entrada de i18n a propósito: «RAM» se escribe igual en los
+                // cinco, y `tr` devuelve la clave cuando no la encuentra.
+                panel_title(ui, icons::Icon::Ram, "RAM");
                 ui.add_space(6.0);
                 ui.label(egui::RichText::new(format!("{pct:.1}%")).size(theme::FS_DISPLAY).color(c));
                 ui.label(
@@ -13453,7 +14532,7 @@ impl App {
                 );
             });
 
-            card_on(ui, egui::vec2(ancho, 92.0), 14.0, theme::bg2(), |ui| {
+            card(ui, egui::vec2(ancho, 92.0), 14.0, |ui| {
                 panel_title(ui, icons::Icon::Desktop, "Sistema");
                 ui.add_space(6.0);
                 ui.add(
@@ -13478,7 +14557,7 @@ impl App {
             ui.spacing_mut().item_spacing.x = 10.0;
             let ancho = (ui.available_width() - 10.0) / 2.0;
 
-            card_on(ui, egui::vec2(ancho, 150.0), 14.0, theme::bg2(), |ui| {
+            card(ui, egui::vec2(ancho, 150.0), 14.0, |ui| {
                 panel_title(ui, icons::Icon::Disk, "Discos");
                 ui.add_space(8.0);
                 if s.discos.is_empty() {
@@ -13515,7 +14594,7 @@ impl App {
                 }
             });
 
-            card_on(ui, egui::vec2(ancho, 150.0), 14.0, theme::bg2(), |ui| {
+            card(ui, egui::vec2(ancho, 150.0), 14.0, |ui| {
                 panel_title(ui, icons::Icon::Bolt, "Procesos que más ocupan");
                 ui.add_space(8.0);
                 for p in &s.procesos {
@@ -13596,12 +14675,21 @@ impl App {
         // arranque deja de leerse.
         let crashed = self.services.iter().filter(|s| s.crashed()).count();
         if crashed > 0 {
+            // EL «(s)» SALÍA LITERAL EN PANTALLA, en los cinco idiomas: «3
+            // servicio(s) con fallo de arranque». Un plural sin resolver en la tira
+            // de alertas —que es lo primero que se mira cuando algo va mal— se lee
+            // como una plantilla a medio rellenar, y eso resta crédito al aviso que
+            // está dando.
             a.push(Alerta {
                 nivel: Nivel::Aviso,
-                texto: i18n::trf(
-                    "{crashed} servicio(s) con fallo de arranque",
-                    &[("crashed", &crashed.to_string())],
-                ),
+                texto: if crashed == 1 {
+                    i18n::tr("1 servicio con fallo de arranque").to_string()
+                } else {
+                    i18n::trf(
+                        "{crashed} servicios con fallo de arranque",
+                        &[("crashed", &crashed.to_string())],
+                    )
+                },
                 accion: Accion::Servicios,
             });
         }
@@ -13646,6 +14734,12 @@ impl App {
         let ent: [f32; 7] = std::array::from_fn(|i| self.entrance(i));
 
         // ── cabecera ─────────────────────────────────────────────────────────
+        //
+        // El clic de un chip de tendencia se recoge aquí y se despacha con el del
+        // resto: la fila es un cierre, así que no puede tocar `accion` —que se
+        // declara después— y devolverlo por una variable de fuera es lo que hace el
+        // resto de la vista.
+        let mut tendencia: Option<Accion> = None;
         row_align(ui, 30.0, egui::Align::Center, |ui| {
             titulo_modulo(ui, View::Dashboard);
             self.host_picker(ui);
@@ -13686,6 +14780,12 @@ impl App {
                         );
                     }
                 });
+            // LAS TENDENCIAS, PEGADAS A LA SALUD. Ver `historial_chips`: antes
+            // ocupaban un bloque entero del tablero para decir tres cosas de nueve
+            // caracteres, y lo que dicen es el matiz de la píldora de al lado.
+            if let Some(a) = self.historial_chips(ui) {
+                tendencia = Some(a);
+            }
             // EL SELLO DICE A QUÉ SE REFIERE. Este es el de las métricas —CPU,
             // RAM, red— que se remuestrean cada segundo. El de los servicios va
             // en su tarjeta, porque llega cada treinta segundos y puede quedarse
@@ -13735,6 +14835,12 @@ impl App {
                 self.refresh_system(true);
             }
         });
+        // El clic de un chip de tendencia se funde con el del resto: la fila de
+        // cabecera es un cierre y no puede tocar `accion`, asi que lo devuelve por
+        // fuera. Ver `historial_chips`.
+        if accion.is_none() {
+            accion = tendencia;
+        }
         ui.add_space(10.0);
 
         // El cuerpo pertenece al equipo seleccionado. Con uno remoto no se
@@ -13792,7 +14898,7 @@ impl App {
                     let h = alertas_alto(filas.len());
 
                     block(ui, ent[0], |ui| {
-                        card_on(ui, egui::vec2(full, h), 12.0, theme::bg2(), |ui| {
+                        card(ui, egui::vec2(full, h), 12.0, |ui| {
                             let mut alternar = false;
                             for (n, fila) in filas.iter().enumerate() {
                                 if n > 0 {
@@ -13855,6 +14961,9 @@ impl App {
                 let n_kpi = 3 + usize::from(disk0.is_some());
                 let kw = cell_w(full, n_kpi);
                 let mp = mem_pct(&s);
+                // El salto a Compliance se recoge y se despacha fuera: dentro de la
+                // fila, `self` ya esta prestado por los historiales.
+                let mut a_compliance = false;
                 let cpu_hist = &self.cpu_hist;
                 let ram_hist = &self.ram_hist;
                 block(ui, ent[1], |ui| {
@@ -13868,6 +14977,7 @@ impl App {
                                 value: s.cpu_pct,
                                 unit: "%",
                                 spark: cpu_hist,
+                                chip: i18n::trf("{n} hilos", &[("n", &s.cores.to_string())]),
                                 sub: linea_cpu(&s),
                                 ..Default::default()
                             },
@@ -13931,42 +15041,24 @@ impl App {
                                 },
                             );
                         }
-                        Self::kpi_card(
-                            ui,
-                            egui::vec2(kw, KPI_H),
-                            Kpi {
-                                icon: icons::Icon::Desktop,
-                                title: "Sistema",
-                                text: s.host.clone(),
-                                sub: s.os.clone(),
-                                // `trf` Y NO `format!`. Con `format!` la cadena se
-                                // arma sin pasar por la tabla, así que «Uptime»
-                                // salía en inglés con la interfaz en cualquiera
-                                // de los cinco idiomas — y sin fallar, que es lo
-                                // que hace que sobreviva. Es la trampa que la
-                                // cabecera de `i18n` describe.
-                                // «Encendido HACE {t}», que es la clave que hay
-                                // en la tabla. Decía «Encendido {t}» y la tabla
-                                // no la tenía, así que `trf` devolvía el español
-                                // — la misma trampa que este comentario dice
-                                // evitar, dos líneas más arriba, por una palabra
-                                // de diferencia. La traducción llevaba escrita en
-                                // los cinco idiomas desde el principio, sin que
-                                // nadie la pidiera.
-                                sub2: i18n::trf(
-                                    "Encendido hace {t}",
-                                    &[("t", &fmt_uptime(s.uptime_secs))],
-                                ),
-                                ..Default::default()
-                            },
-                        );
+                        if Self::kpi_cis(ui, egui::vec2(kw, KPI_H), &self.cmp_rs) {
+                            a_compliance = true;
+                        }
                     });
                 });
+                if a_compliance {
+                    self.view = View::Compliance;
+                }
                 ui.add_space(GAP_SECCION);
 
-                // ── red + servicios ──────────────────────────────────────────
-                let netw = cell_w(full, 4);
-                let svw = full - netw - GAP;
+                // ── hilos + servicios ────────────────────────────────────────
+                //
+                // DOS TERCIOS Y UN TERCIO, como la maqueta. Antes eran tres filas:
+                // una tarjeta de RED de un cuarto, los servicios en lo que quedaba,
+                // y los hilos a todo lo ancho debajo. Apilar bloques enteros es lo
+                // que convierte un tablero en una lista.
+                let svw = cell_w(full, 3);
+                let hilosw = full - svw - GAP;
                 let services = &self.services;
                 // EL REPARTO SE HACE ANTES DE PEDIR LA ALTURA, no dentro de la
                 // tarjeta. Es la misma cuenta que había ahí abajo, sacada aquí
@@ -13979,31 +15071,69 @@ impl App {
                 let sv_visibles =
                     if sv_ocultos > 0 { sv_cap - 1 } else { services.len() };
                 let sv_filas = sv_visibles.div_ceil(sv_cols);
-                let alto = fila_red_h(sv_filas, sv_ocultos > 0, services.is_empty());
+                // LA FILA MIDE LO QUE PIDA EL MÁS ALTO DE LOS DOS, que antes era
+                // siempre el de servicios porque al lado solo había dos cifras de
+                // red. Con la tira de hilos a la izquierda eso deja de ser cierto:
+                // su cabecera, su hueco y las barras piden 18 + 10 + TIRA_H más los
+                // dos márgenes, y con pocos servicios caídos la tarjeta de al lado
+                // pide menos. Una fila que mide por uno de sus dos lados recorta al
+                // otro en silencio.
+                let alto_hilos = 18.0 + 10.0 + TIRA_H + PAD_BLOQUE * 2.0;
+                let alto = fila_red_h(sv_filas, sv_ocultos > 0, services.is_empty())
+                    .max(alto_hilos);
                 block(ui, ent[2], |ui| {
                     row(ui, alto, |ui| {
-                        card(ui, egui::vec2(netw, alto), 14.0, |ui| {
-                            panel_title(ui, icons::Icon::Network, "Red");
+                        card(ui, egui::vec2(hilosw, alto), PAD_BLOQUE, |ui| {
+                            row_align(ui, 18.0, egui::Align::Center, |ui| {
+                                let (titulo_tira, sub_tira) = rotulo_nucleos(&s);
+                                seccion_en_tarjeta(ui, titulo_tira, Some(sub_tira));
+                                // ── EL CAUDAL, AQUI Y NO EN SU PROPIA TARJETA ──
+                                //
+                                // Gastaba una tarjeta de un cuarto de ancho en dos
+                                // cifras de una linea. La maqueta lo pone justo
+                                // aqui, al otro extremo de la cabecera de los
+                                // hilos, y tiene razon: es del mismo orden que el
+                                // «32 · AMD Ryzen 9» de la izquierda — contexto de
+                                // la maquina, no una lectura que se vigila.
+                                right(ui, 18.0, |ui| {
+                                    for (glyph, rate, col) in [
+                                        ("↑", net.tx_bps, theme::blue()),
+                                        ("↓", net.rx_bps, theme::acc()),
+                                    ] {
+                                        // DOS ETIQUETAS Y NO UN `format!`. La
+                                        // cadena de formato es un literal, y el
+                                        // guardia de cobertura de i18n cuenta todo
+                                        // literal que llegue a pintarse — aunque
+                                        // «{glyph} {}» no tenga ni una palabra que
+                                        // traducir. Tenia razon en el principio: un
+                                        // literal dentro de una llamada que pinta es
+                                        // una cadena que va a salir igual en los
+                                        // cinco idiomas, y la unica forma de que no
+                                        // cuente es que no exista.
+                                        ui.label(
+                                            egui::RichText::new(glyph)
+                                                .size(theme::FS_CAPTION)
+                                                .color(col),
+                                        );
+                                        ui.add_space(3.0);
+                                        ui.label(
+                                            egui::RichText::new(fmt_rate(rate))
+                                                .size(theme::FS_CAPTION)
+                                                .monospace()
+                                                .color(col),
+                                        );
+                                        ui.add_space(8.0);
+                                    }
+                                });
+                            });
                             ui.add_space(10.0);
-                            row_align(ui, 22.0, egui::Align::Max, |ui| {
-                                ui.spacing_mut().item_spacing.x = 4.0;
-                                for (glyph, rate, col) in [
-                                    ("↓", net.rx_bps, theme::acc()),
-                                    ("↑", net.tx_bps, theme::blue()),
-                                ] {
-                                    ui.label(
-                                        egui::RichText::new(glyph)
-                                            .size(theme::FS_HEADING)
-                                            .color(col),
-                                    );
-                                    ui.label(
-                                        egui::RichText::new(fmt_rate(rate))
-                                            .size(theme::FS_HEADING)
-                                            .monospace()
-                                            .color(col),
-                                    );
-                                    ui.add_space(10.0);
-                                }
+                            row(ui, TIRA_H, |ui| {
+                                Self::nucleos_tira(
+                                    ui,
+                                    hilosw - PAD_BLOQUE * 2.0,
+                                    &s.per_core,
+                                    s.cpu_pct,
+                                );
                             });
                         });
 
@@ -14052,292 +15182,349 @@ impl App {
                                 });
                             }
                             if sv_ocultos > 0 {
-                                // Se sacrifica un hueco para decir cuántos
-                                // quedan: una lista recortada en silencio miente
-                                // sobre el estado del equipo.
-                                ui.label(
-                                    egui::RichText::new(i18n::trf(
-                                        "+{n} más",
-                                        &[("n", &(sv_ocultos + 1).to_string())],
-                                    ))
-                                        .size(theme::FS_CAPTION)
-                                        .color(theme::faint()),
+                                // Se sacrifica un hueco para decir cuántos quedan:
+                                // una lista recortada en silencio miente sobre el
+                                // estado del equipo.
+                                //
+                                // Y EL HUECO GASTADO LLEVA A ALGUNA PARTE. El
+                                // comentario de arriba tenía razón en no callar;
+                                // lo que faltaba es que decir «quedan nueve» sea
+                                // también la forma de verlos. Sin pasar por Lucy:
+                                // es una lista que ya está medida, no una pregunta.
+                                let texto = i18n::trf(
+                                    "+{n} más · verlos todos",
+                                    &[("n", &(sv_ocultos + 1).to_string())],
                                 );
+                                let ancho = alerta_ancho(ui, &texto).min(ui.available_width());
+                                let (rect, resp) = ui.allocate_exact_size(
+                                    egui::vec2(ancho, ALERTA_H),
+                                    egui::Sense::click(),
+                                );
+                                let col = if resp.hovered() {
+                                    resp.clone().on_hover_cursor(egui::CursorIcon::PointingHand);
+                                    theme::txt2()
+                                } else {
+                                    theme::faint()
+                                };
+                                ui.painter().text(
+                                    egui::pos2(rect.left(), rect.center().y),
+                                    egui::Align2::LEFT_CENTER,
+                                    &texto,
+                                    egui::FontId::proportional(theme::FS_CAPTION),
+                                    col,
+                                );
+                                if resp.clicked() {
+                                    accion = Some(Accion::ListaServicios);
+                                }
                             }
                         });
                     });
                 });
 
-                // ── núcleos ──────────────────────────────────────────────────
-                if !s.per_core.is_empty() {
-                    let cores = &s.per_core;
-                    let host_cpu = s.cpu_pct;
-                    block(ui, ent[3], |ui| {
-                        section(ui, "Núcleos", Some(rotulo_nucleos(&s)));
-                        row(ui, TIRA_H, |ui| {
-                            Self::nucleos_tira(ui, full, cores, host_cpu);
-                        });
-                        ui.add_space(GAP);
-                    });
-                }
-
-                // ── equipo ───────────────────────────────────────────────────
+                // ── top procesos + auditoría ─────────────────────────────────
                 //
-                // DEBAJO DE LOS NÚCLEOS Y NO EN LA TARJETA DE SISTEMA, porque es
-                // la continuación de lo mismo: arriba se dice qué procesador
-                // pinta esas barras, y aquí de qué máquina es ese procesador.
-                // La tarjeta de Sistema tiene tres líneas —nombre, SO, tiempo
-                // encendido— y meterle una cuarta la descuadraría respecto a las
-                // otras tres de su fila.
-                //
-                // Y NO SALE HASTA QUE HAY ALGO. Llega tarde a propósito, en un
-                // hilo; una sección vacía que aparece dos segundos después de
-                // abrir empuja lo de abajo y da la sensación de que la ventana
-                // se ha movido sola.
-                if let Some(hw) = self.hw.clone().filter(|h| h.hay_algo()) {
-                    block(ui, ent[4].min(EQUIPO_H), |ui| {
-                        section(ui, "Equipo", Some(rotulo_equipo(&hw)));
-                        row(ui, EQUIPO_FILA_H, |ui| {
-                            let mut trozos: Vec<String> = hw.gpus.clone();
-                            if !hw.serie.is_empty() {
-                                trozos.push(i18n::trf(
-                                    "N/S {serie}",
-                                    &[("serie", &lucy_core::hardware::enmascara(&hw.serie))],
-                                ));
-                            }
-                            // RECORTADA A SU CAJA. Dos gráficas con nombre largo
-                            // más el número de serie pasan de los mil píxeles, y
-                            // sin el recorte el texto se sale del panel al
-                            // estrechar la ventana — que es la familia de fallos
-                            // que este dashboard lleva arreglada en trece sitios.
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(trozos.join("  ·  "))
-                                        .size(theme::FS_CAPTION)
-                                        .monospace()
-                                        .color(theme::txt3()),
-                                )
-                                .truncate(),
-                            );
-                        });
-                        ui.add_space(GAP);
-                    });
-                }
-
-                // ── discos ───────────────────────────────────────────────────
-                if !s.disks.is_empty() {
-                    let disks = &s.disks;
-                    block(ui, ent[4], |ui| {
-                        section(
-                            ui,
-                            "Discos",
-                            Some(if disks.len() == 1 {
-                                i18n::tr("1 volumen").to_string()
-                            } else {
-                                i18n::trf(
-                                    "{n} volúmenes",
-                                    &[("n", &disks.len().to_string())],
-                                )
-                            }),
-                        );
-                        // Tres columnas como máximo: una barra de uso estirada a
-                        // lo ancho de una pantalla de 27" no se lee mejor.
-                        let dcols = fit_cols(full, 420.0).min(3);
-                        let dcw = cell_w(full, dcols);
-                        for chunk in disks.chunks(dcols) {
-                            row(ui, DISK_H, |ui| {
-                                for d in chunk {
-                                    disk_card(ui, dcw, d, &self.umbrales);
-                                }
-                            });
-                            ui.add_space(GAP);
-                        }
-                    });
-                }
-
-                // ── historial ────────────────────────────────────────────────
-                //
-                // LA FRANJA QUE CONVIERTE UN PANEL EN UN DIAGNÓSTICO. «CPU al
-                // 91 %» no distingue una hora punta de una fuga que lleva
-                // subiendo desde el martes, y esa es la pregunta que se hace
-                // delante del número.
-                //
-                // No aparece hasta que hay con qué. Una franja que dice
-                // «estable» con veinte minutos de datos es peor que no estar:
-                // afirma algo sobre el equipo que nadie ha medido.
-                if self.hist.muestras > 0 {
-                    let h = &self.hist;
-                    block(ui, ent[5], |ui| {
-                        let desde = h
-                            .desde_ts
-                            .map(|t| dentro_de(ahora_epoch() - t))
-                            .unwrap_or_default();
-                        section(
-                            ui,
-                            "Historial",
-                            Some(i18n::trf(
-                                "{n} muestras desde hace {plazo}",
-                                &[("n", &h.muestras.to_string()), ("plazo", &desde)],
-                            )),
-                        );
-                        row(ui, 22.0, |ui| {
-                            ui.spacing_mut().item_spacing.x = 8.0;
-                            let mut algo = false;
-                            for (rotulo, t) in [("CPU", h.cpu), ("RAM", h.mem)] {
-                                if let Some(t) = t {
-                                    algo = true;
-                                    let w = alerta_ancho(ui, &frase_tendencia(rotulo, &t));
-                                    alerta_chip(
-                                        ui,
-                                        w.min(ui.available_width()),
-                                        &frase_tendencia(rotulo, &t),
-                                        nivel_tendencia(&t),
-                                    );
-                                }
-                            }
-                            for (mount, t) in &h.discos {
-                                algo = true;
-                                let txt = frase_tendencia(mount, t);
-                                let w = alerta_ancho(ui, &txt);
-                                alerta_chip(
-                                    ui,
-                                    w.min(ui.available_width()),
-                                    &txt,
-                                    nivel_tendencia(t),
-                                );
-                            }
-                            // SE DICE QUE TODAVÍA NO SE SABE, en vez de callar.
-                            // Una franja vacía se lee como «no pasa nada», que
-                            // es una afirmación; lo que ocurre es que aún no hay
-                            // seis horas de muestras.
-                            if !algo {
-                                ui.label(
-                                    egui::RichText::new(i18n::tr(
-                                        "todavía no hay bastante para una tendencia",
-                                    ))
-                                    .size(theme::FS_CAPTION)
-                                    .color(theme::faint()),
-                                );
-                            }
-                        });
-                        ui.add_space(GAP);
-                    });
-                }
-
-                // ── top procesos ─────────────────────────────────────────────
+                // MITAD Y MITAD, como la maqueta. La tabla de procesos iba a todo
+                // lo ancho y gastaba 1.400 px en cuatro columnas que caben en 700;
+                // al lado no había nada. Y lo que entra en el hueco es el registro
+                // de lo que Lucy ha hecho, que estaba a dos clics en otro módulo:
+                // es la otra mitad de la pregunta que contesta un tablero —qué
+                // está pasando en la máquina Y qué hemos hecho nosotros con ella.
                 let t_proc = ent[6];
                 let procs = &self.procs;
+                let aud = &self.tab_aud;
+                let aud_res = self.tab_aud_res.as_ref();
                 let mut cambiar: Option<bool> = None;
+                let mut a_logs = false;
                 let by_cpu = self.proc_by_cpu;
                 block(ui, t_proc, |ui| {
+                    let media = cell_w(full, 2);
                     let w_cpu = 60.0;
                     let w_ram = 76.0;
                     let w_pid = 60.0;
-                    let w_name = (full - 28.0 - w_cpu - w_ram - w_pid - GAP * 3.0).max(140.0);
-                    let table_h = 28.0 + 20.0 + 8.0 + procs.len() as f32 * PROC_ROW;
-                    card_on(ui, egui::vec2(full, table_h), 14.0, theme::bg2(), |ui| {
-                        row_align(ui, 20.0, egui::Align::Center, |ui| {
-                            ui.add(egui::Label::new(theme::instrument_label(
-                                "Top procesos",
-                                theme::faint(),
-                            )));
-                            // El selector va en la cabecera de la tabla, que es
-                            // donde el operador ya está mirando cuando decide
-                            // por qué columna ordenar.
-                            // El mismo `segmentado` que el resto de la casa. Ver
-                            // el del visor de logs: aquí había otra geometría
-                            // más —radio de grupo distinto, 2 px de separación
-                            // en vez de 8— para el mismo control.
-                            //
-                            // Cambiar de criterio RECARGA la lista: reordenar la
-                            // que ya está en pantalla mostraría el top-8 por RAM
-                            // reordenado por CPU, que no es el top-8 por CPU.
-                            right(ui, SEG_H + SEG_PAD * 2.0, |ui| {
-                                let i = if by_cpu { 0 } else { 1 };
-                                if let Some(k) = segmentado(ui, "proc-orden", 120.0, &["CPU", "RAM"], i)
-                                {
-                                    cambiar = Some(k == 0);
-                                }
+                    let w_name = (media - 28.0 - w_cpu - w_ram - w_pid - GAP * 3.0).max(140.0);
+                    // La suma vive fuera, en `fila_proc_aud_h`, porque hay una
+                    // prueba que la llama: aquí dentro tendría que rehacerla.
+                    let alto = fila_proc_aud_h(procs.len(), aud.len());
+                    row(ui, alto, |ui| {
+                        card(ui, egui::vec2(media, alto), 14.0, |ui| {
+                            row_align(ui, 20.0, egui::Align::Center, |ui| {
+                                ui.add(egui::Label::new(theme::instrument_label(
+                                    "Top procesos",
+                                    theme::faint(),
+                                )));
+                                // El selector va en la cabecera de la tabla, que es
+                                // donde el operador ya está mirando cuando decide
+                                // por qué columna ordenar.
+                                // El mismo `segmentado` que el resto de la casa. Ver
+                                // el del visor de logs: aquí había otra geometría
+                                // más —radio de grupo distinto, 2 px de separación
+                                // en vez de 8— para el mismo control.
+                                //
+                                // Cambiar de criterio RECARGA la lista: reordenar la
+                                // que ya está en pantalla mostraría el top-8 por RAM
+                                // reordenado por CPU, que no es el top-8 por CPU.
+                                right(ui, SEG_H + SEG_PAD * 2.0, |ui| {
+                                    let i = if by_cpu { 0 } else { 1 };
+                                    if let Some(k) = segmentado(ui, "proc-orden", 120.0, &["CPU", "RAM"], i)
+                                    {
+                                        cambiar = Some(k == 0);
+                                    }
+                                });
                             });
-                        });
-                        ui.add_space(8.0);
-                        let head = |t: &str| {
-                            egui::RichText::new(t.to_string())
-                                .size(theme::FS_CAPTION)
-                                .color(theme::faint())
-                        };
-                        row(ui, 18.0, |ui| {
-                            cell(ui, w_name, 18.0, false, head(i18n::tr("PROCESO")));
-                            cell(ui, w_cpu, 18.0, true, head("CPU"));
-                            cell(ui, w_ram, 18.0, true, head("RAM"));
-                            cell(ui, w_pid, 18.0, true, head("PID"));
-                        });
-                        for (i, p) in procs.iter().enumerate() {
-                            row(ui, PROC_ROW, |ui| {
-                                if i > 0 {
-                                    // Filete fino entre filas, como el CSS. Se
-                                    // puede pintar en el sitio exacto porque la
-                                    // fila tiene altura conocida.
-                                    let r = ui.max_rect();
-                                    ui.painter().hline(
-                                        r.left()..=r.right(),
-                                        r.top(),
-                                        egui::Stroke::new(1.0_f32, theme::bdr()),
+                            ui.add_space(8.0);
+                            let head = |t: &str| {
+                                egui::RichText::new(t.to_string())
+                                    .size(theme::FS_CAPTION)
+                                    .color(theme::faint())
+                            };
+                            row(ui, 18.0, |ui| {
+                                cell(ui, w_name, 18.0, false, head(i18n::tr("PROCESO")));
+                                cell(ui, w_cpu, 18.0, true, head("CPU"));
+                                cell(ui, w_ram, 18.0, true, head("RAM"));
+                                cell(ui, w_pid, 18.0, true, head("PID"));
+                            });
+                            for (i, p) in procs.iter().enumerate() {
+                                row(ui, PROC_ROW, |ui| {
+                                    if i > 0 {
+                                        // Filete fino entre filas, como el CSS. Se
+                                        // puede pintar en el sitio exacto porque la
+                                        // fila tiene altura conocida.
+                                        let r = ui.max_rect();
+                                        ui.painter().hline(
+                                            r.left()..=r.right(),
+                                            r.top(),
+                                            egui::Stroke::new(1.0_f32, theme::bdr()),
+                                        );
+                                    }
+                                    cell(
+                                        ui,
+                                        w_name,
+                                        PROC_ROW,
+                                        false,
+                                        egui::RichText::new(&p.name)
+                                            .size(theme::FS_FOOTNOTE)
+                                            .monospace()
+                                            .color(theme::txt2()),
                                     );
+                                    // La columna por la que se ordena va en acento:
+                                    // dice cuál manda sin repetirlo en un rótulo.
+                                    cell(
+                                        ui,
+                                        w_cpu,
+                                        PROC_ROW,
+                                        true,
+                                        egui::RichText::new(format!("{:.0}%", p.cpu_pct))
+                                            .size(theme::FS_FOOTNOTE)
+                                            .monospace()
+                                            .color(if by_cpu { theme::acc() } else { theme::txt3() }),
+                                    );
+                                    cell(
+                                        ui,
+                                        w_ram,
+                                        PROC_ROW,
+                                        true,
+                                        egui::RichText::new(fmt_gb(p.mem_bytes))
+                                            .size(theme::FS_FOOTNOTE)
+                                            .monospace()
+                                            .color(if by_cpu { theme::txt3() } else { theme::acc() }),
+                                    );
+                                    cell(
+                                        ui,
+                                        w_pid,
+                                        PROC_ROW,
+                                        true,
+                                        egui::RichText::new(p.pid.to_string())
+                                            .size(theme::FS_CAPTION)
+                                            .monospace()
+                                            .color(theme::faint()),
+                                    );
+                                });
+                            }
+                        });
+                        // ── LA TIRA DE AUDITORÍA ────────────────────────────────
+                        card(ui, egui::vec2(media, alto), 14.0, |ui| {
+                            row_align(ui, 20.0, egui::Align::Center, |ui| {
+                                ui.add(egui::Label::new(theme::instrument_label(
+                                    "Auditoría y eventos",
+                                    theme::faint(),
+                                )));
+                                // LAS DOS CIFRAS DE LA MAQUETA, que resultan ser las
+                                // que el visor ya calculaba: cuánto de lo que corrió
+                                // lo aprobó una persona, y cuánto de lo que Lucy
+                                // propuso se llegó a correr. Ver `resumen_auditoria`,
+                                // que es de donde salen las dos.
+                                if let Some(r) = aud_res {
+                                    right(ui, 20.0, |ui| {
+                                        ui.add(
+                                            egui::Label::new(
+                                                egui::RichText::new(resumen_auditoria(r))
+                                                    .size(theme::FS_CAPTION)
+                                                    .color(theme::faint()),
+                                            )
+                                            .truncate(),
+                                        );
+                                    });
                                 }
-                                cell(
-                                    ui,
-                                    w_name,
-                                    PROC_ROW,
-                                    false,
-                                    egui::RichText::new(&p.name)
-                                        .size(theme::FS_FOOTNOTE)
-                                        .monospace()
-                                        .color(theme::txt2()),
-                                );
-                                // La columna por la que se ordena va en acento:
-                                // dice cuál manda sin repetirlo en un rótulo.
-                                cell(
-                                    ui,
-                                    w_cpu,
-                                    PROC_ROW,
-                                    true,
-                                    egui::RichText::new(format!("{:.0}%", p.cpu_pct))
-                                        .size(theme::FS_FOOTNOTE)
-                                        .monospace()
-                                        .color(if by_cpu { theme::acc() } else { theme::txt3() }),
-                                );
-                                cell(
-                                    ui,
-                                    w_ram,
-                                    PROC_ROW,
-                                    true,
-                                    egui::RichText::new(fmt_gb(p.mem_bytes))
-                                        .size(theme::FS_FOOTNOTE)
-                                        .monospace()
-                                        .color(if by_cpu { theme::txt3() } else { theme::acc() }),
-                                );
-                                cell(
-                                    ui,
-                                    w_pid,
-                                    PROC_ROW,
-                                    true,
-                                    egui::RichText::new(p.pid.to_string())
-                                        .size(theme::FS_CAPTION)
-                                        .monospace()
-                                        .color(theme::faint()),
-                                );
                             });
-                        }
+                            ui.add_space(8.0);
+                            if aud.is_empty() {
+                                lista_vacia(ui, i18n::tr("Sin actividad registrada."));
+                                return;
+                            }
+                            let ancho = ui.available_width();
+                            for r in aud {
+                                let (rect, resp) = ui.allocate_exact_size(
+                                    egui::vec2(ancho, AUD_ROW),
+                                    egui::Sense::click(),
+                                );
+                                let err = r.lv == lucy_core::logs::Level::Error;
+                                // EL FONDO ES LO QUE LA HACE UN BLOQUE y no un renglón.
+                                // Un error se tiñe de rojo flojísimo —alfa 10 de 255—
+                                // porque el color tiene que llegar de reojo sin competir
+                                // con la insignia, que ya lo dice en letra; y el mismo
+                                // techo que midió el degradado de las tarjetas manda
+                                // aquí: por encima, el fondo le come contraste al texto.
+                                let fondo = if err {
+                                    theme::tinte_de(theme::red(), 10)
+                                } else if resp.hovered() {
+                                    theme::tinte_de(theme::txt(), 10)
+                                } else {
+                                    theme::tinte_de(theme::txt(), 5)
+                                };
+                                ui.painter().rect_filled(
+                                    rect.shrink2(egui::vec2(0.0, 1.5)),
+                                    theme::R_SM,
+                                    fondo,
+                                );
+                                let col = match r.lv {
+                                    lucy_core::logs::Level::Error => theme::red(),
+                                    lucy_core::logs::Level::Warn => theme::amber(),
+                                    lucy_core::logs::Level::Info => theme::blue(),
+                                };
+                                // ERROR, WARN e INFO sin traducir, igual que en el
+                                // visor: son el nombre del nivel tal y como lo escribe
+                                // el propio registro, y una fila que dijera FEHLER
+                                // junto a una línea que dice ERROR se lee peor que las
+                                // dos en inglés.
+                                let etiqueta = match r.lv {
+                                    lucy_core::logs::Level::Error => "ERROR",
+                                    lucy_core::logs::Level::Warn => "WARN",
+                                    lucy_core::logs::Level::Info => "INFO",
+                                };
+                                let mut x = rect.left() + 8.0;
+                                let y = rect.center().y;
+                                let p = ui.painter();
+                                // ── CUÁNTO HACE, Y NO LA HORA ───────────────────
+                                //
+                                // La maqueta pone «23:23:17» y aquí no vale, porque
+                                // sus tres filas son de la misma noche y las de Lucy
+                                // no: la lista va por fecha, así que salía 06:01:06
+                                // encima de 23:23:17 y parecía desordenada. El visor
+                                // lo resuelve con una línea entre días; en seis filas
+                                // no hay sitio para una separación cada dos.
+                                //
+                                // «Hace 3 h» además es lo que una tira EN VIVO quiere
+                                // decir, y la hora exacta no se pierde: está en el
+                                // globo del ratón y en el visor, a un clic.
+                                p.text(
+                                    egui::pos2(x, y),
+                                    egui::Align2::LEFT_CENTER,
+                                    rel_time(r.created_at),
+                                    egui::FontId::proportional(theme::FS_CAPTION),
+                                    theme::faint(),
+                                );
+                                // Setenta y ocho: lo que mide «il y a 59 min», la más
+                                // larga de los cinco idiomas, a este tamaño.
+                                x += 78.0;
+                                let cap = egui::Rect::from_min_size(
+                                    egui::pos2(x, y - 8.0),
+                                    egui::vec2(44.0, 16.0),
+                                );
+                                p.rect_filled(cap, theme::R_SM, theme::tinte_de(col, 38));
+                                p.text(
+                                    cap.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    etiqueta,
+                                    egui::FontId::monospace(theme::FS_MICRO),
+                                    col,
+                                );
+                                x += 52.0;
+                                // ── EL RECORTE LO HACE EGUI, NO UNA DIVISIÓN ────
+                                //
+                                // Aquí había una cuenta: el ancho de una «M» por los
+                                // caracteres que caben. Se veía en la captura que no
+                                // servía —la línea llegaba al filo SIN puntos
+                                // suspensivos, o sea que la cuenta decía que cabía—, y
+                                // la razón es que la monoespaciada no tiene todos los
+                                // caracteres que trae un comando: los que faltan los
+                                // pinta la fuente de respaldo, más ancha, y una
+                                // constante por carácter deja de describir nada.
+                                //
+                                // `max_rows = 1` recorta con las métricas de verdad, la
+                                // del respaldo incluida, y pone el puntito él mismo.
+                                // `break_anywhere` porque esto son comandos: partir por
+                                // palabras deja el renglón a medio camino del borde.
+                                let ancho_libre = rect.right() - 8.0 - x;
+                                let mut job = egui::text::LayoutJob::simple_singleline(
+                                    una_linea(&r.m),
+                                    egui::FontId::monospace(theme::FS_CAPTION),
+                                    theme::txt2(),
+                                );
+                                job.wrap.max_width = ancho_libre;
+                                job.wrap.max_rows = 1;
+                                job.wrap.break_anywhere = true;
+                                let galley = ui.fonts(|f| f.layout_job(job));
+                                let alto_g = galley.size().y;
+                                ui.painter().galley(
+                                    egui::pos2(x, y - alto_g / 2.0),
+                                    galley,
+                                    theme::txt2(),
+                                );
+                                if resp.hovered() {
+                                    resp.clone().on_hover_cursor(egui::CursorIcon::PointingHand);
+                                }
+                                // EL COMANDO ENTERO Y LA HORA EXACTA AL PASAR EL
+                                // RATÓN. Lo que se recortó arriba es la etiqueta, no
+                                // el dato: recortar el dato de verdad fue el fallo que
+                                // escondió el motivo de un error de WinRM. Y la hora
+                                // vuelve aquí porque arriba se cambió por «hace 3 h»,
+                                // que dice cuándo pero no cuál.
+                                //
+                                // Se arma empujando trozos y no con un `format!`
+                                // porque el guardia de cobertura de i18n cuenta todo
+                                // literal que llegue a pintarse, y una plantilla sin
+                                // una sola palabra que traducir cuenta igual.
+                                let mut globo = String::new();
+                                if !r.dia.is_empty() {
+                                    globo.push_str(&r.dia);
+                                    globo.push(' ');
+                                }
+                                globo.push_str(&r.t);
+                                globo.push('\n');
+                                globo.push('\n');
+                                globo.push_str(&r.m);
+                                if resp.on_hover_text(globo).clicked() {
+                                    a_logs = true;
+                                }
+                            }
+                        });
                     });
                 });
+                if a_logs {
+                    // Y EL VISOR SE PONE EN AUDITORÍA AL LLEGAR. Si el operador lo
+                    // dejó mirando un fichero, pulsar una línea de auditoría y
+                    // aterrizar en un `.log` es la promesa rota de siempre: el clic
+                    // dice «enséñame esta lista», no «llévame a esa pantalla».
+                    self.lv_mode = LvMode::Auditoria;
+                    self.view = View::LogViewer;
+                }
                 if let Some(by_cpu) = cambiar {
                     if by_cpu != self.proc_by_cpu {
                         self.proc_by_cpu = by_cpu;
                         // Se PIDE, no se espera: el sondeo tarda 19 ms y hacerlo
                         // aquí congelaba la ventana justo en el clic, que es el
                         // momento en que peor se lleva.
-                        self.proc_probe.pedir(8, by_cpu);
+                        self.proc_probe.pedir(TOP_PROCS, by_cpu);
                         self.procs_last = Instant::now();
                     }
                 }
@@ -14363,6 +15550,10 @@ impl App {
         // esta pantalla y no había motivo para que las demás no lo tuvieran.
         match accion {
             Some(Accion::Disco) => self.view = View::Inventario,
+            Some(Accion::ListaServicios) => {
+                self.inv_cat = lucy_core::inventory::Categoria::Servicios;
+                self.view = View::Inventario;
+            }
             // Quién se está comiendo la máquina es la siguiente pregunta, y la
             // tabla ya está abajo: se reordena por esa columna en vez de mandar
             // al operador a otra pantalla.
@@ -14370,7 +15561,7 @@ impl App {
                 let por_cpu = accion == Some(Accion::PorCpu);
                 if por_cpu != self.proc_by_cpu {
                     self.proc_by_cpu = por_cpu;
-                    self.proc_probe.pedir(8, por_cpu);
+                    self.proc_probe.pedir(TOP_PROCS, por_cpu);
                     self.procs_last = Instant::now();
                 }
             }
@@ -14441,7 +15632,12 @@ impl App {
             .resizable(false)
             .frame(
                 egui::Frame::none()
-                    .fill(theme::bg2())
+                    // CROMO Y NO SUPERFICIE, por lo mismo que el rail de módulos:
+                    // es una lista por la que se navega, no una lámina de datos.
+                    // Con `bg2` encima del degradado quedaba una losa plana al
+                    // lado de una consola hundida, que son dos profundidades
+                    // distintas para dos cosas que están al mismo nivel.
+                    .fill(theme::relleno_cromo())
                     .inner_margin(egui::Margin::symmetric(10.0, 8.0)),
             )
             .show_inside(ui, |ui| self.nx_host_rail(ui));
@@ -14593,7 +15789,7 @@ impl App {
 
         // ── la pantalla ──────────────────────────────────────────────────────
         egui::Frame::none()
-            .fill(theme::bg())
+            .fill(theme::relleno_consola())
             .stroke(egui::Stroke::new(1.0_f32, theme::bdr()))
             .rounding(egui::Rounding::same(theme::R_MD))
             .inner_margin(egui::Margin::symmetric(12.0, 10.0))
@@ -14615,11 +15811,15 @@ impl App {
                                         .size(theme::FS_HEADING)
                                         .color(theme::txt2()),
                                 );
+                                // SIN `tr` SALIA EN ESPANOL con la aplicacion en
+                                // aleman, dos renglones debajo de un titulo que si
+                                // se traducia. La fila lleva en la tabla desde
+                                // siempre; lo que faltaba era envolverla.
                                 ui.label(
-                                    egui::RichText::new(
+                                    egui::RichText::new(i18n::tr(
                                         "Escribe un comando, o dime qué quieres saber y lo \
                                          traduzco.",
-                                    )
+                                    ))
                                     .size(theme::FS_CAPTION)
                                     .color(theme::faint()),
                                 );
@@ -15359,7 +16559,7 @@ mod layout {
             "Disco C:\\ al 95%",
             "Disco D:\\ al 91%",
             "Disco E:\\ al 88%",
-            "3 servicio(s) con fallo de arranque",
+            "3 servicios con fallo de arranque",
         ];
         // El alemán es más largo, y un recurso de red es lo más largo que un
         // punto de montaje llega a ser de verdad.
@@ -15381,7 +16581,12 @@ mod layout {
                         let cab_w = alerta_ancho(ui, &cab) + 8.0;
                         let filas = alertas_filas(ui, full - 24.0, &lista, cab_w);
                         let h = alertas_alto(filas.len());
-                        card_on(ui, egui::vec2(full, h), 12.0, theme::bg2(), |ui| {
+                        // LA MISMA LLAMADA QUE PRODUCCION, y antes no lo era: esta
+                        // copia se quedo en `card_on(..., bg2)` cuando la tira paso
+                        // a `card()`. Una prueba de maquetacion que mide una
+                        // variante que nadie pinta mide su propia copia, que es un
+                        // fallo con precedente en esta casa.
+                        card(ui, egui::vec2(full, h), 12.0, |ui| {
                             for (i, fila) in filas.iter().enumerate() {
                                 if i > 0 {
                                     ui.add_space(ALERTA_GAP);
@@ -15397,7 +16602,12 @@ mod layout {
                                     for &j in fila {
                                         let w = alerta_ancho(ui, &lista[j])
                                             .min(ui.available_width());
-                                        alerta_chip(
+                                        // `let _` A PROPOSITO: esto mide anchos, no
+                                        // pinta una pantalla, asi que aqui el clic
+                                        // no lleva a ningun sitio y se dice. Lo
+                                        // exige `los_chips_del_tablero_no_prometen_
+                                        // un_clic_que_no_lleva`.
+                                        let _ = alerta_chip(
                                             ui,
                                             w,
                                             &lista[j],
@@ -16512,6 +17722,25 @@ mod layout {
     }
 
     #[test]
+    fn la_tira_de_auditoria_cabe_al_lado_de_los_procesos_sin_estirar_la_fila() {
+        // Es lo que afirma el comentario de `TIRA_AUDIT`: seis entradas caben en
+        // lo que la tabla de procesos ya pide, y una séptima haría crecer LAS DOS
+        // tarjetas por una línea más de registro. Se comprueban las dos mitades
+        // porque las dos se rompen solas — basta subir el tope, cambiar `AUD_ROW`
+        // o añadirle un renglón a la cabecera de cualquiera de las dos.
+        let solo_tabla = fila_proc_aud_h(TOP_PROCS, 0);
+        assert_eq!(
+            fila_proc_aud_h(TOP_PROCS, TIRA_AUDIT),
+            solo_tabla,
+            "con {TIRA_AUDIT} entradas manda la tira y no la tabla: la fila crece"
+        );
+        assert!(
+            fila_proc_aud_h(TOP_PROCS, TIRA_AUDIT + 1) > solo_tabla,
+            "cabía una más de {TIRA_AUDIT}: el tope está por debajo del sitio que hay"
+        );
+    }
+
+    #[test]
     fn las_kpi_caben_en_su_caja_con_el_contenido_mas_alto() {
         let size = egui::vec2(300.0, KPI_H);
 
@@ -17368,6 +18597,7 @@ mod bucle {
             t: "14:22:12".into(),
             dia: "2026-08-19".into(),
             lv,
+            created_at: 0,
             host: src.into(),
             src: "agente".into(),
             m: m.into(),
@@ -17404,6 +18634,103 @@ mod bucle {
         // Y los dos filtros se componen, no se sustituyen.
         assert_eq!(lv_filtrar(&r, Some(lucy_core::logs::Level::Info), "win-ad"), vec![3]);
         assert!(lv_filtrar(&r, None, "no-existe-esto").is_empty());
+    }
+
+    #[test]
+    fn el_carril_derecho_solo_lo_ocupa_una_cosa() {
+        use carril_lucy::Derecha;
+        // Las dos condiciones vivían sueltas en el fotograma —`== TerminalIa`
+        // para el workspace, `!= TerminalIa` para Lucy— y mientras sean
+        // exactamente contrarias no pasa nada. El día que dejen de serlo, egui
+        // apila los dos carriles y la ventana se queda sin centro.
+        //
+        // Esto recorre las OCHO vistas por los cuatro estados de los dos
+        // interruptores: treinta y dos casos, que es justo el tipo de cuenta que
+        // nadie repasa a mano cuando añade la novena vista.
+        for v in View::ALL {
+            for ws in [false, true] {
+                for lu in [false, true] {
+                    let d = carril_lucy::carril_derecho(v, ws, lu);
+                    if v == View::TerminalIa {
+                        assert!(
+                            d == Derecha::Workspace || d == Derecha::Nada,
+                            "{} pondría a Lucy al lado de sí misma: {d:?}", v.label()
+                        );
+                        // Y el interruptor que manda ahí es el del workspace.
+                        assert_eq!(
+                            d == Derecha::Nada,
+                            ws,
+                            "{}: el carril no obedece a su propio interruptor", v.label()
+                        );
+                    } else {
+                        assert!(
+                            d == Derecha::Lucy || d == Derecha::LucyPlegada,
+                            "{} saca el workspace fuera de Terminal IA: {d:?}", v.label()
+                        );
+                        assert_eq!(
+                            d == Derecha::LucyPlegada,
+                            lu,
+                            "{}: plegar a Lucy no la pliega, o la pliega sin pedirlo", v.label()
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn un_comando_de_varias_lineas_se_pinta_en_una_sola() {
+        // Pintado tal cual, un `if` de tres líneas ocupaba tres renglones dentro
+        // de una fila de treinta píxeles: se montaba encima de la siguiente. Se
+        // vio en una captura y no en la suite, que es lo que esto cierra.
+        let cmd = "if (Test-Path $LogPath) {\n    Start-Sleep -Seconds 30\n}";
+        let plano = una_linea(cmd);
+        assert!(!plano.contains('\n'), "sigue trayendo saltos: {plano:?}");
+        assert_eq!(plano, "if (Test-Path $LogPath) { Start-Sleep -Seconds 30 }");
+        // Y la sangría no se queda como un río de espacios por el medio, que es
+        // lo que deja un `replace` de saltos por espacios.
+        assert!(!plano.contains("  "), "dos espacios seguidos: {plano:?}");
+    }
+
+    #[test]
+    fn la_tira_del_tablero_no_pinta_el_comando_tal_y_como_viene() {
+        // PROBAR `una_linea` SOLA NO VALE: el fallo no es que aplane mal, es
+        // olvidar llamarla —así nació, y así volvería si alguien reescribe la
+        // fila—. Esto mira el sitio donde se pinta.
+        //
+        // La aguja se arma en ejecución por lo mismo que la de
+        // `no_hay_nada_que_ensenar_se_dibuja_de_una_sola_manera`: escrita entera,
+        // `include_str!` traería el literal del propio test y casaría consigo
+        // mismo aunque el dibujo la hubiera perdido.
+        let fuente = crate::fuente_sin_pruebas::produccion(include_str!("main.rs"));
+        let aguja = format!("{}(&r.m)", "una_linea");
+        assert!(
+            fuente.contains(&aguja),
+            "la tira de auditoría pinta el comando sin aplanar: no encuentro `{aguja}`"
+        );
+    }
+
+    #[test]
+    fn sin_actividad_la_auditoria_no_dice_cero_por_ciento() {
+        // Un «0 % supervisado» afirma que todo lo que corrió pasó sin que nadie
+        // lo mirara. Lo que pasa en una instalación nueva es que no corrió nada,
+        // y las dos cosas se parecen demasiado en pantalla para dejarlas iguales.
+        // El núcleo ya lo decide —`supervision` devuelve `None`—, pero quien
+        // pinta puede deshacerlo con un `unwrap_or(0.0)`, y ahora pintan dos.
+        let texto = resumen_auditoria(&lucy_core::audit::Resumen::default());
+        assert!(!texto.contains('%'), "sin actividad sale un porcentaje: {texto:?}");
+
+        // Y con actividad salen las dos cifras, que es lo que va al lado del
+        // rótulo en la tira del tablero y en la cabecera del visor.
+        let r = lucy_core::audit::Resumen {
+            por_origen: vec![("ai".into(), 2, 2, 0), ("auto".into(), 1, 1, 0)],
+            aprobados: 2,
+            solos: 1,
+            descartados: 0,
+        };
+        let texto = resumen_auditoria(&r);
+        assert!(texto.contains("67"), "dos aprobados de tres no son el 67 %: {texto:?}");
+        assert!(texto.contains("100"), "nada descartado no es el 100 %: {texto:?}");
     }
 
     #[test]
@@ -18767,15 +20094,280 @@ mod presupuesto {
     }
 
     #[test]
-    fn el_rotulo_de_nucleos_dice_de_que_procesador_son() {
-        // `cpu_brand` se medía en cada arranque, se guardaba, y no se dibujaba
-        // en ninguna parte del shell. La tira de barras es de ESE procesador y
-        // hasta ahora no decía de cuál — que en un equipo remoto es la única
-        // forma de saber a qué máquina se está mirando.
-        assert_eq!(rotulo_nucleos(&foto(32, 16, "AMD Ryzen 9 8940HX")), "32 · AMD Ryzen 9 8940HX");
+    fn ninguna_tarjeta_se_pinta_sobre_la_superficie_de_los_paneles() {
+        // ── LA PRUEBA DE LA SEPARACION SOLO MIRABA UN CAMINO ───────────────
+        //
+        // `la_tarjeta_flota_sobre_el_lienzo_en_toda_la_pagina` demuestra que
+        // `relleno_tarjeta()` se separa del lienzo 1.10:1 como minimo. Lo que no
+        // podia ver es que en el tablero convivian DOS caminos: `card()`, que pasa
+        // por ahi, y siete `card_on(..., theme::bg2())` que no. Y `bg2` esta en
+        // L=0.01350 contra el extremo alto del lienzo en 0.00896: 1.077:1, por
+        // debajo del suelo que la propia prueba declara.
+        //
+        // Ademas contradecia una regla escrita doce lineas encima de `card_on`:
+        // «las tarjetas van sobre --surface-2 y los paneles grandes QUE LAS
+        // CONTIENEN sobre --surface-1». Las siete no contenian ninguna tarjeta —
+        // eran la foto de un equipo remoto, la tira de alertas y la tabla de
+        // procesos—, o sea hermanas de las otras, no sus padres.
+        //
+        // La aguja en dos trozos por lo de siempre: `produccion` no quita el modulo
+        // de pruebas de este fichero, y aqui dentro hay `card_on` con `bg2` a
+        // proposito, que es la prueba de maquetacion de la tira.
+        let v = crate::fuente_sin_pruebas::produccion(include_str!("main.rs"));
+        let aguja = format!("theme::bg2(), |{}| {{", "ui");
+        let n = v.matches(aguja.as_str()).count();
+        assert_eq!(
+            n, 0,
+            "{n} tarjetas se pintan sobre la superficie de los paneles: no llegan al              suelo de separacion contra el lienzo, y apilan dos superficies iguales"
+        );
+    }
+
+    #[test]
+    fn los_chips_del_tablero_no_prometen_un_clic_que_no_lleva() {
+        // ── PROMETER UN CLIC Y NO LLEVAR ES PEOR QUE NO PROMETERLO ─────────
+        //
+        // `alerta_chip` lleva `Sense::click()`, cambia el cursor a la manita y
+        // pinta un anillo al pasar por encima: las dos senales que tiene egui para
+        // decir «esto se pulsa». En la tira de alertas de arriba el bool se recoge
+        // y lleva a algun sitio; en HISTORIAL se tiraba en los dos bucles. El
+        // operador aprende el patron en un bloque de la pantalla y lo desaprende
+        // cien pixeles mas abajo.
+        //
+        // La aguja se arma en ejecucion por lo mismo que en el guardia de los
+        // estados vacios: `produccion` NO quita el modulo de pruebas de `main.rs`
+        // —comprobado—, asi que un literal entero aqui se contaria a si mismo.
+        let v = crate::fuente_sin_pruebas::produccion(include_str!("main.rs"));
+        let aguja = format!("alerta_{}(", "chip");
+        // DOS FORMAS VALEN, y la segunda hace falta: `produccion` no quita
+        // todos los modulos de prueba de este fichero —la prueba de maquetacion
+        // de la tira sobrevive al filtro— y ahi el chip se pinta para medirlo, no
+        // para pulsarlo. Un `let _ =` es la forma de Rust de decir «este clic no
+        // lleva a ningun sitio y lo se», que es justo lo que el guardia quiere
+        // que sea explicito.
+        let recogido = format!("if alerta_{}(", "chip");
+        let ignorado = format!("let _ = alerta_{}(", "chip");
+        // Menos uno: la definicion de la propia funcion.
+        let llamadas = v.matches(aguja.as_str()).count() - 1;
+        let con_destino =
+            v.matches(recogido.as_str()).count() + v.matches(ignorado.as_str()).count();
+        assert!(llamadas > 0, "ya no hay chips de alerta; este guardia sobra");
+        assert_eq!(
+            llamadas, con_destino,
+            "{} de {llamadas} chips de alerta tiran el bool que devuelven: pintan \
+             la manita y el anillo, y no llevan a ninguna parte",
+            llamadas - con_destino
+        );
+    }
+
+    #[test]
+    fn no_hay_nada_que_ensenar_se_dibuja_de_una_sola_manera() {
+        // ── ERAN CINCO MAQUETACIONES PARA UN SOLO MOMENTO ──────────────────
+        //
+        // «No hay nada que enseñar» es el sitio donde cae quien abre un modulo
+        // por primera vez, y estaba escrito cinco veces: centrado y MONOESPACIADO
+        // en el visor de logs y en Inventario —los dos con el comentario «igual
+        // que en el visor», que es como se propaga una copia—, lo mismo pero
+        // PROPORCIONAL en Compliance, la baldosa con glifo del workspace, y un
+        // parrafo pegado al margen en Memoria. Y en Memorias no habia ninguna: el
+        // panel salia en blanco.
+        //
+        // Ahora hay dos caminos y solo dos: `lista_vacia` para un renglon y
+        // `estado_vacio` para una vista entera. Este guardia cuenta el aparato de
+        // centrar: si aparece en cualquier sitio que no sea `lista_vacia`, es que
+        // alguien ha vuelto a escribir el suyo.
+        // ── LA AGUJA SE ARMA EN EJECUCION, Y NO ES UN CAPRICHO ─────────────
+        //
+        // Escrita entera, este guardia se caza A SI MISMO: `include_str!` trae el
+        // fichero con el test dentro, y el literal del test cuenta como una
+        // aparicion mas. La primera version fallo diciendo «main.rs: 2 (se
+        // permiten 1)», y la segunda habria sido subir el permitido a 2 — o sea,
+        // dejar el guardia midiendo su propia sombra. Partida en dos trozos, el
+        // texto completo no existe en ningun punto del fichero.
+        let aguja = format!("centered_and_{}", "justified");
+        let raiz = crate::fuente_sin_pruebas::produccion(include_str!("main.rs"));
+        let mut fuera: Vec<String> = Vec::new();
+        let ficheros = [
+            (
+                "main.rs",
+                crate::fuente_sin_pruebas::produccion(include_str!("main.rs")),
+            ),
+            (
+                "vista_compliance.rs",
+                include_str!("vista_compliance.rs").to_string(),
+            ),
+            (
+                "vista_inventario.rs",
+                include_str!("vista_inventario.rs").to_string(),
+            ),
+            (
+                "vista_logviewer.rs",
+                include_str!("vista_logviewer.rs").to_string(),
+            ),
+            (
+                "vista_paleta.rs",
+                include_str!("vista_paleta.rs").to_string(),
+            ),
+            (
+                "vista_workspace.rs",
+                include_str!("vista_workspace.rs").to_string(),
+            ),
+            (
+                "vista_memoria.rs",
+                include_str!("vista_memoria.rs").to_string(),
+            ),
+            (
+                "vista_nexshell.rs",
+                include_str!("vista_nexshell.rs").to_string(),
+            ),
+            (
+                "vista_config.rs",
+                include_str!("vista_config.rs").to_string(),
+            ),
+        ];
+        for (f, src) in ficheros.iter() {
+            let n = src.matches(aguja.as_str()).count();
+            // En `main.rs` hay UNA y es la de `lista_vacia`, que es la que todos
+            // usan. En cualquier otro fichero, cero.
+            let permitidas = usize::from(*f == "main.rs");
+            if n != permitidas {
+                fuera.push(format!("{f}: {n} (se permiten {permitidas})"));
+            }
+        }
+        assert!(
+            fuera.is_empty(),
+            "alguien volvio a maquetar su propio estado vacio en vez de usar \
+             `lista_vacia` o `estado_vacio`:\n{}",
+            fuera.join("\n")
+        );
+        // ── Y QUE LA LISTA DE ARRIBA NO SE QUEDE CORTA ──────────────────────
+        //
+        // `include_str!` pide rutas literales, asi que la lista se escribe a mano —
+        // y nacio incompleta: dejaba fuera `vista_paleta.rs` y `vista_workspace.rs`.
+        // Un guardia que recorre siete de nueve ficheros da exactamente el mismo
+        // verde que uno que los recorre todos, y nadie se entera. Esto cuenta los
+        // modulos de vista que declara el crate y exige que esten todos, para que la
+        // siguiente vista que se añada no entre en silencio.
+        let declaradas = raiz.matches("\nmod vista_").count();
+        let miradas = ficheros.iter().filter(|(f, _)| f.starts_with("vista_")).count();
+        assert_eq!(
+            declaradas, miradas,
+            "el crate declara {declaradas} vistas y este guardia solo mira {miradas}"
+        );
+    }
+
+    #[test]
+    fn las_baldosas_de_inventario_se_traducen_en_el_ayudante() {
+        // El caso de verdad —que las cinco categorias esten en la tabla— lo
+        // vigila `los_textos_que_vienen_del_core_estan_traducidos`. Esto vigila lo
+        // otro: que el sitio que las pinta siga pasandolas por `tr`. Las dos cosas
+        // hacen falta, y la historia lo demuestra: las filas llevaban anos en la
+        // tabla y el rotulo salia en espanol igual.
+        let v = crate::fuente_sin_pruebas::produccion(include_str!("main.rs"));
+        let i = v.find("fn inv_tarjeta(").expect("ya no existe la baldosa");
+        // POR CARACTERES Y NO POR BYTES. `&v[i..i + 3000]` entra en PANICO si el
+        // corte cae en mitad de un caracter multibyte, y este fichero esta lleno de
+        // acentos; pasaba por suerte, y la suerte cambia al editar cualquier linea
+        // de encima. Tampoco se sale del final: `take` se para solo.
+        let cuerpo: String = v[i..].chars().take(4000).collect();
+        assert!(
+            cuerpo.contains("i18n::tr(label).to_uppercase()"),
+            "la baldosa de Inventario vuelve a pintar su rotulo sin traducir"
+        );
+    }
+
+    #[test]
+    fn la_lista_de_compliance_pone_lo_que_falla_arriba() {
+        use lucy_core::compliance::{Check, Espera, Estado, Resultado, Severidad};
+        let r = |id: &str, estado: Estado, severity: Severidad| Resultado {
+            check: Check {
+                id: id.into(),
+                title: String::new(),
+                category: String::new(),
+                severity,
+                command: String::new(),
+                espera: Espera::Salida(0),
+                remediation: String::new(),
+            },
+            estado,
+            evidencia: String::new(),
+            exit_code: 0,
+        };
+
+        // ── EL CASO QUE SE COMIA UNA FALLA CRITICA ──────────────────────────
+        //
+        // Tal y como llega del catalogo: nueve controles que pasan y el que falla
+        // el ultimo. Con el anillo, la linea ambar y los chips por encima caben
+        // cuatro o cinco filas, asi que en orden de catalogo esa falla estaba
+        // debajo del pliegue y el primer vistazo decia que el equipo esta bien.
+        let mut rs: Vec<Resultado> = (1..=9)
+            .map(|n| r(&format!("W{n}.1"), Estado::Pasa, Severidad::High))
+            .collect();
+        rs.push(r("W9.9", Estado::Falla, Severidad::Critical));
+
+        let v = crate::vista_compliance::visibles_ordenados(&rs, None);
+        assert_eq!(
+            rs[v[0]].check.id, "W9.9",
+            "lo que falla tiene que salir el primero"
+        );
+        assert!(
+            v.iter().skip(1).all(|&i| rs[i].estado == Estado::Pasa),
+            "detras de la falla solo puede quedar lo que pasa"
+        );
+
+        // ── Y DENTRO DE LO QUE FALLA, MANDA LA GRAVEDAD ─────────────────────
+        //
+        // Es para lo que `Severidad` deriva `Ord`, y lo lleva escrito en el nucleo:
+        // «para ordenar la tabla por gravedad, y lo que se quiere ver arriba es lo
+        // critico». Se meten en orden inverso para que un `sort` que no mire la
+        // gravedad no pueda acertar por casualidad.
+        let rs = vec![
+            r("W2.1", Estado::Falla, Severidad::Low),
+            r("W3.1", Estado::Falla, Severidad::Critical),
+            r("W1.1", Estado::Aviso, Severidad::Critical),
+            r("W4.1", Estado::Error, Severidad::Critical),
+            r("W5.1", Estado::Pasa, Severidad::Critical),
+        ];
+        let orden: Vec<&str> = crate::vista_compliance::visibles_ordenados(&rs, None)
+            .iter()
+            .map(|&i| rs[i].check.id.as_str())
+            .collect();
+        // Falla critica, falla baja, aviso, no medible, y al final el aprobado.
+        assert_eq!(orden, ["W3.1", "W2.1", "W1.1", "W4.1", "W5.1"]);
+
+        // El filtro sigue filtrando, y lo que deja sigue ordenado.
+        let solo = crate::vista_compliance::visibles_ordenados(&rs, Some(Estado::Falla));
+        assert_eq!(solo.len(), 2);
+        assert_eq!(rs[solo[0]].check.id, "W3.1");
+    }
+
+    #[test]
+    fn la_tira_no_llama_nucleos_a_los_hilos_y_dice_de_que_procesador_son() {
+        // ── ESTA PRUEBA CLAVABA EL FALLO, NO LO IMPEDÍA ─────────────────────
+        //
+        // Antes exigía «32 · AMD Ryzen 9 8940HX» para una foto de 32 hilos sobre 16
+        // núcleos, y el sitio de llamada pintaba eso bajo el rótulo fijo «Núcleos».
+        // O sea que la prueba verde garantizaba que en pantalla pusiera «NÚCLEOS 32»
+        // en un procesador de dieciséis. Lo que no medía era la palabra, que es la
+        // mitad del rótulo.
+        //
+        // Con SMT las barras son hilos y el rótulo lo dice.
+        assert_eq!(
+            rotulo_nucleos(&foto(32, 16, "AMD Ryzen 9 8940HX")),
+            ("Hilos", "32 · AMD Ryzen 9 8940HX".to_string())
+        );
+        // Sin SMT los dos números coinciden y «Núcleos» vuelve a ser exacto. Aquí
+        // no se gana nada diciendo «16 hilos»: se pierde la palabra que el operador
+        // usa para dimensionar.
+        assert_eq!(
+            rotulo_nucleos(&foto(16, 16, "Intel Xeon E-2336")),
+            ("Núcleos", "16 · Intel Xeon E-2336".to_string())
+        );
+        // Y si no se sabe cuántos físicos hay, no se inventa: se dice lo que se
+        // cuenta, que son las barras.
+        assert_eq!(rotulo_nucleos(&foto(8, 0, "")).0, "Núcleos");
         // Sin marca no se deja un separador colgando.
-        assert_eq!(rotulo_nucleos(&foto(32, 16, "")), "32");
-        assert_eq!(rotulo_nucleos(&foto(32, 16, "   ")), "32");
+        assert_eq!(rotulo_nucleos(&foto(32, 16, "")).1, "32");
+        assert_eq!(rotulo_nucleos(&foto(32, 16, "   ")).1, "32");
     }
 
     #[test]
@@ -20638,16 +22230,31 @@ mod de_donde_salio_una_memoria {
 
     #[test]
     fn el_rotulo_del_decaimiento_se_traduce_donde_se_pinta() {
-        // LA GUARDIA DE i18n NO LO CAZABA, y por eso estuvo meses en ingles: esa
-        // comprueba que las palabras del nucleo ESTEN en la tabla, no que el sitio
-        // que las pinta las traduzca. Y el rascador de cobertura tampoco lo ve,
-        // porque `decay_label(...)` no es un literal.
+        // ── ESTA GUARDIA MIRABA CERCA Y HABIA QUE MIRAR LEJOS ───────────────
+        //
+        // Pedia un `i18n::tr(` a menos de 120 caracteres de `decay_label`, y lo
+        // habia: el envoltorio estaba puesto. Lo que no miraba —ni esta ni la de
+        // i18n— es que la columna espanola de esas tres filas ERA la palabra
+        // inglesa, asi que `tr` devolvia «fresh» y el rotulo salia en ingles en
+        // espanol con las dos guardias en verde. Una comprobacion de proximidad
+        // dice que hay una llamada, no que haga algo.
+        //
+        // Ahora la exigencia es de ESTRUCTURA: `decay_label` entra en la pantalla
+        // por un unico sitio, el traductor, y lo que se pinta es su salida.
         let v = crate::fuente_sin_pruebas::produccion(include_str!("vista_memoria.rs"));
-        let i = v.find("decay_label").expect("ya no se pinta el decaimiento");
-        let antes = &v[i.saturating_sub(120)..i];
+        assert_eq!(
+            v.matches("decay_label").count(),
+            1,
+            "`decay_label` se pinta desde mas de un sitio; el traductor deja de ser \
+             el unico camino"
+        );
         assert!(
-            antes.contains("i18n::tr("),
-            "el rotulo del decaimiento vuelve a pintarse crudo:\n{antes}"
+            v.contains("fn decaimiento(score: f32)"),
+            "ya no esta el traductor del decaimiento"
+        );
+        assert!(
+            v.contains("i18n::tr(decaimiento("),
+            "el rotulo del decaimiento vuelve a pintarse sin pasar por la tabla"
         );
     }
 }

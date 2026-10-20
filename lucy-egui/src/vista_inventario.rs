@@ -138,25 +138,23 @@ impl App {
         use lucy_core::drift::Cambio;
         ui.add_space(8.0);
         if r.is_empty() {
-            ui.centered_and_justified(|ui| {
-                ui.label(
-                    egui::RichText::new(if r.efimeros_ignorados == 0 {
-                        i18n::tr("Nada ha cambiado desde la línea base.").to_string()
-                    } else {
-                        // El «sin cambios» se explica: descartar cuarenta filas
-                        // por su cuenta y no decirlo hace que la próxima vez que
-                        // alguien eche en falta un puerto sospeche del programa.
-                        i18n::trf(
-                            "Nada ha cambiado desde la línea base.\n\
-                             ({n} puertos dinámicos ignorados — el sistema los reparte en \
-                             cada arranque.)",
-                            &[("n", &r.efimeros_ignorados.to_string())],
-                        )
-                    })
-                    .size(theme::FS_FOOTNOTE)
-                    .color(theme::faint()),
-                );
-            });
+            // Por el mismo camino que los otros tres renglones. No es un estado
+            // vacio —es un RESULTADO, y ademas el bueno— pero se pinta donde iria
+            // la tabla y con la misma forma, asi que compartirla es lo coherente.
+            let msg = if r.efimeros_ignorados == 0 {
+                i18n::tr("Nada ha cambiado desde la línea base.").to_string()
+            } else {
+                // El «sin cambios» se explica: descartar cuarenta filas por su
+                // cuenta y no decirlo hace que la próxima vez que alguien eche en
+                // falta un puerto sospeche del programa.
+                i18n::trf(
+                    "Nada ha cambiado desde la línea base.\n\
+                     ({n} puertos dinámicos ignorados — el sistema los reparte en \
+                     cada arranque.)",
+                    &[("n", &r.efimeros_ignorados.to_string())],
+                )
+            };
+            lista_vacia(ui, &msg);
             return;
         }
 
@@ -509,16 +507,10 @@ impl App {
             } else {
                 i18n::tr("Sin coincidencias.")
             };
-            ui.centered_and_justified(|ui| {
-                ui.label(
-                    // Igual que en el visor: el `tr` va donde se pinta, porque
-                    // `msg` sale de una cadena de `if` con cuatro literales.
-                    egui::RichText::new(msg)
-                        .monospace()
-                        .size(theme::FS_FOOTNOTE)
-                        .color(theme::faint()),
-                );
-            });
+            // El `tr` ya viene puesto desde arriba: `msg` sale de una cadena de
+            // `if` con cuatro literales, y envolver cada uno seria envolver cuatro
+            // veces lo que se pinta una.
+            lista_vacia(ui, msg);
             return;
         }
 

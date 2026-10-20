@@ -369,6 +369,13 @@ pub const FRASES: &[Frase] = &[
     ),
     f!("+{n} más", "+{n} more", "+{n} mais", "+{n} autres", "+{n} weitere"),
     f!(
+        "+{n} más · verlos todos",
+        "+{n} more · see them all",
+        "+{n} mais · vê-los todos",
+        "+{n} autres · les voir tous",
+        "+{n} weitere · alle ansehen",
+    ),
+    f!(
         "+{n} más — sigue escribiendo para acotar",
         "+{n} more — keep typing to narrow it down",
         "+{n} mais — continua a escrever para afinar",
@@ -402,6 +409,13 @@ pub const FRASES: &[Frase] = &[
         "1 padrão descartado — não voltará",
         "1 motif écarté — il ne reviendra pas",
         "1 Muster verworfen — es kommt nicht zurück",
+    ),
+    f!(
+        "1 servicio con fallo de arranque",
+        "1 service failed to start",
+        "1 serviço com falha de arranque",
+        "1 service en échec de démarrage",
+        "1 Dienst mit Startfehler",
     ),
     f!("1 volumen", "1 volume", "1 volume", "1 volume", "1 Laufwerk"),
     f!(
@@ -472,6 +486,7 @@ pub const FRASES: &[Frase] = &[
         "Pièce jointe retenue : {nombre}",
         "Anhang zurückgehalten: {nombre}",
     ),
+    f!("Agente activo", "Agent active", "Agente ativo", "Agent actif", "Agent aktiv"),
     f!(
         "Agéntico y multimodal (más reciente)",
         "Agentic and multimodal (latest)",
@@ -545,6 +560,13 @@ pub const FRASES: &[Frase] = &[
     f!("Artefactos", "Artifacts", "Artefactos", "Artefacts", "Artefakte"),
     f!("Atención", "Warning", "Atenção", "Attention", "Achtung"),
     f!("Auditoría", "Audit", "Auditoria", "Audit", "Audit"),
+    f!(
+        "Auditoría y eventos",
+        "Audit and events",
+        "Auditoria e eventos",
+        "Audit et événements",
+        "Audit und Ereignisse",
+    ),
     f!(
         "Auto-introspección: skills, MCPs, frameworks",
         "Self-introspection: skills, MCPs, frameworks",
@@ -975,6 +997,13 @@ pub const FRASES: &[Frase] = &[
         "Kristalle und Muster",
     ),
     f!("Crítico", "Critical", "Crítico", "Critique", "Kritisch"),
+    f!(
+        "Cumplimiento CIS",
+        "CIS compliance",
+        "Conformidade CIS",
+        "Conformité CIS",
+        "CIS-Konformität",
+    ),
     f!(
         "Cuándo: {cuando}",
         "When: {cuando}",
@@ -1761,14 +1790,14 @@ pub const FRASES: &[Frase] = &[
         "Gasto real",
         "Dépensé réellement",
         "Tatsächlich ausgegeben",
-    ),    f!(
+    ),
+    f!(
         "Google vía NVIDIA",
         "Google via NVIDIA",
         "Google via NVIDIA",
         "Google via NVIDIA",
         "Google über NVIDIA",
     ),
-
     f!(
         "Grafo de conocimiento (V1)",
         "Knowledge graph (V1)",
@@ -1799,6 +1828,7 @@ pub const FRASES: &[Frase] = &[
         "J'ai exécuté la commande que tu as proposée, voici sa sortie littérale. {cola}\n\n$ {cmd}\n\n{body}",
         "Ich habe den vorgeschlagenen Befehl ausgeführt, das ist seine wörtliche Ausgabe. {cola}\n\n$ {cmd}\n\n{body}",
     ),
+    f!("Hilos", "Threads", "Fios", "Threads", "Threads"),
     f!("Historial", "History", "Histórico", "Historique", "Verlauf"),
     f!("Idioma", "Language", "Idioma", "Langue", "Sprache"),
     f!(
@@ -2073,6 +2103,10 @@ pub const FRASES: &[Frase] = &[
         "Les deux tâches se lancent seules à échéance — même si le programme était fermé le moment venu. Ceci sert à ne pas attendre le délai.",
         "Beide Jobs laufen bei Fälligkeit von selbst — auch wenn das Programm zum Termin geschlossen war. Das hier ist, um nicht auf die Frist zu warten.",
     ),
+    // IGUAL EN LOS CINCO, y aun así en la tabla: el guardia de cobertura cuenta
+    // todo literal que llegue a pintarse, y un nombre propio no es una excepción
+    // que merezca subirle el tope. Está aquí para que la cuenta siga siendo cero.
+    f!("Lucy", "Lucy", "Lucy", "Lucy", "Lucy"),
     f!(
         "Lucy desglosa la tarea en pasos y los va marcando conforme avanza.",
         "Lucy breaks the task into steps and checks them off as work progresses.",
@@ -2093,6 +2127,18 @@ pub const FRASES: &[Frase] = &[
         "A Lucy ainda não apontou nada sobre ti. Fá-lo sozinha quando lhe contas algo que lhe servirá noutro dia.",
         "Lucy n'a encore rien noté sur toi. Elle le fait seule quand tu lui dis quelque chose qui lui servira un autre jour.",
         "Lucy hat noch nichts über dich notiert. Sie macht das von selbst, wenn du ihr etwas erzählst, das ihr an einem anderen Tag nützt.",
+    ),
+    f!(
+        "Lucy todavía no ha guardado ninguna memoria. Las apunta sola cuando algo le va a \
+         servir otro día.",
+        "Lucy hasn't saved any memory yet. She notes them down herself when something will \
+         be useful another day.",
+        "A Lucy ainda não guardou nenhuma memória. Apanha-as sozinha quando algo lhe vai \
+         servir noutro dia.",
+        "Lucy n'a encore enregistré aucune mémoire. Elle les note toute seule quand quelque \
+         chose servira un autre jour.",
+        "Lucy hat noch keine Erinnerung gespeichert. Sie notiert sie selbst, wenn etwas an \
+         einem anderen Tag nützlich sein wird.",
     ),
     f!(
         "Lucy ya corre como administrador: esto no es un problema de privilegios.",
@@ -2714,6 +2760,13 @@ pub const FRASES: &[Frase] = &[
         "PowerShell · PTY",
     ),
     f!(
+        "Pregúntame sobre lo que tienes delante — veo el mismo equipo que tú.",
+        "Ask me about whatever is in front of you — I see the same machine you do.",
+        "Pergunta-me sobre o que tens à frente — vejo a mesma máquina que tu.",
+        "Pose-moi une question sur ce que tu as sous les yeux — je vois la même machine que toi.",
+        "Frag mich zu dem, was du vor dir hast — ich sehe denselben Rechner wie du.",
+    ),
+    f!(
         "Presets de framing (AD, Hyper-V, SQL…)",
         "Framing presets (AD, Hyper-V, SQL…)",
         "Presets de framing (AD, Hyper-V, SQL…)",
@@ -2737,6 +2790,13 @@ pub const FRASES: &[Frase] = &[
         "Processos que mais ocupam",
         "Processus les plus lourds",
         "Größte Prozesse",
+    ),
+    f!(
+        "Profundidad del fondo",
+        "Depth of the background",
+        "Profundidade do fundo",
+        "Profondeur de l'arrière-plan",
+        "Tiefe des Hintergrunds",
     ),
     f!("Protocolo", "Protocol", "Protocolo", "Protocole", "Protokoll"),
     f!(
@@ -3086,6 +3146,13 @@ pub const FRASES: &[Frase] = &[
         "Keine Remote-Rechner.",
     ),
     f!(
+        "Sin escanear todavía",
+        "Not scanned yet",
+        "Ainda sem análise",
+        "Pas encore analysé",
+        "Noch nicht geprüft",
+    ),
+    f!(
         "Sin línea base para este equipo.",
         "No baseline for this machine.",
         "Sem linha de base para esta máquina.",
@@ -3093,6 +3160,13 @@ pub const FRASES: &[Frase] = &[
         "Keine Baseline für diesen Rechner.",
     ),
     f!("Sin medir", "Unmeasured", "Sem medir", "Non mesurés", "Ungemessen"),
+    f!(
+        "Sin memorias todavía",
+        "No memories yet",
+        "Sem memórias ainda",
+        "Pas encore de mémoires",
+        "Noch keine Erinnerungen",
+    ),
     f!("Sin plan todavía", "No plan yet", "Ainda sem plano", "Pas encore de plan", "Noch kein Plan"),
     f!(
         "Sin privilegios y con UAC desactivado: hay que abrir Lucy con una cuenta de \
@@ -3474,14 +3548,14 @@ pub const FRASES: &[Frase] = &[
         "à partir de quelle valeur elle avertit et à partir de laquelle elle passe en critique",
         "ab welchem Wert gewarnt und ab welchem alarmiert wird",
     ),
-    f!("act. {hora}", "upd. {hora}", "atu. {hora}", "maj {hora}", "akt. {hora}"),
     f!(
-        "aging",
-        "aging",
-        "a envelhecer",
-        "vieillit",
-        "altert",
+        "a punto de caerse del prompt",
+        "about to drop out of the prompt",
+        "prestes a sair do prompt",
+        "sur le point de sortir du prompt",
+        "fällt bald aus dem Prompt",
     ),
+    f!("act. {hora}", "upd. {hora}", "atu. {hora}", "maj {hora}", "akt. {hora}"),
     f!("ahora", "now", "agora", "à l'instant", "jetzt"),
     f!("alta", "high", "alta", "élevée", "hoch"),
     // Una sola, y con el punto medio escrito tal cual. Llegó a haber dos —esta y
@@ -3652,6 +3726,13 @@ pub const FRASES: &[Frase] = &[
         "aus einem Dokument",
     ),
     f!(
+        "degradado, láminas y sombras · el contraste sigue demostrado",
+        "a gradient, laminated cards and shadows · the contrast proof still holds",
+        "degradado, cartões laminados e sombras · o contraste continua demonstrado",
+        "un dégradé, des cartes laminées et des ombres · le contraste reste démontré",
+        "Verlauf, laminierte Karten und Schatten · der Kontrast bleibt bewiesen",
+    ),
+    f!(
         "desconectado",
         "disconnected",
         "desconectado",
@@ -3701,6 +3782,13 @@ pub const FRASES: &[Frase] = &[
         "o seguinte não traz comando",
         "le suivant n'a pas de commande",
         "der nächste hat keinen Befehl",
+    ),
+    f!(
+        "en el prompt",
+        "in the prompt",
+        "no prompt",
+        "dans le prompt",
+        "im Prompt",
     ),
     f!(
         "en producción avisa antes de reiniciar un servicio",
@@ -3793,11 +3881,11 @@ pub const FRASES: &[Frase] = &[
         "nach Text filtern — Enter für semantische Suche",
     ),
     f!(
-        "fresh",
-        "fresh",
-        "fresca",
-        "fraîche",
-        "frisch",
+        "fuera del prompt",
+        "out of the prompt",
+        "fora do prompt",
+        "hors du prompt",
+        "nicht mehr im Prompt",
     ),
     f!(
         "funde memorias que dicen lo mismo; nada se borra",
@@ -3944,6 +4032,13 @@ pub const FRASES: &[Frase] = &[
         "impossible de vérifier : {motivo}",
         "nicht überprüfbar: {motivo}",
     ),
+    f!(
+        "no todos los proveedores las aceptan · apágalo si las lecturas dejan de volver",
+        "not every provider accepts them · turn it off if reads stop coming back",
+        "nem todos os fornecedores as aceitam · desliga-o se as leituras deixarem de voltar",
+        "tous les fournisseurs ne les acceptent pas · désactive-le si les lectures ne reviennent plus",
+        "nicht jeder Anbieter akzeptiert sie · schalte es aus, wenn keine Lesungen mehr zurückkommen",
+    ),
     f!("no vale", "not valid", "não serve", "invalide", "ungültig"),
     f!("nombre", "name", "nome", "nom", "Name"),
     f!("nuevo", "new", "novo", "nouveau", "neu"),
@@ -4041,13 +4136,6 @@ pub const FRASES: &[Frase] = &[
         "ohne ihn erinnert sich Lucy nur über Wörter und findet deutlich weniger",
     ),
     f!(
-        "solo Gemini · apágalo si las lecturas dejan de volver",
-        "Gemini only · turn it off if reads stop coming back",
-        "só Gemini · desliga-o se as leituras deixarem de voltar",
-        "Gemini uniquement · désactive-le si les lectures ne reviennent plus",
-        "nur Gemini · schalte es aus, wenn keine Lesungen mehr zurückkommen",
-    ),
-    f!(
         "solo se encuentran por palabras — pasó si Ollama estaba caído al guardarlas",
         "only found by keyword — happens when Ollama was down as they were saved",
         "só se encontram por palavras — aconteceu se o Ollama estava em baixo ao guardá-las",
@@ -4060,13 +4148,6 @@ pub const FRASES: &[Frase] = &[
         "só se encontram por palavras — aconteceu se o Ollama estava em baixo ao ingerir",
         "on ne les trouve que par mots — arrive si Ollama était en panne à l'ingestion",
         "nur über Wörter auffindbar — passiert, wenn Ollama beim Einlesen aus war",
-    ),
-    f!(
-        "stale",
-        "stale",
-        "rançosa",
-        "périmée",
-        "veraltet",
     ),
     f!(
         "sube {pts} pts/día",
@@ -4186,11 +4267,11 @@ pub const FRASES: &[Frase] = &[
         "{con} von {total} mit Vektor — der Rest wird nur über Wörter gefunden",
     ),
     f!(
-        "{crashed} servicio(s) con fallo de arranque",
-        "{crashed} service(s) failed to start",
-        "{crashed} serviço(s) com falha de arranque",
-        "{crashed} service(s) en échec de démarrage",
-        "{crashed} Dienst(e) mit Startfehler",
+        "{crashed} servicios con fallo de arranque",
+        "{crashed} services failed to start",
+        "{crashed} serviços com falha de arranque",
+        "{crashed} services en échec de démarrage",
+        "{crashed} Dienste mit Startfehler",
     ),
     f!(
         "{elegibles} elegibles · {grupos} grupos · {creados} patrones nuevos · {reforzados} reforzados",
@@ -4331,6 +4412,7 @@ pub const FRASES: &[Frase] = &[
         "{n} Zeilen sind wieder nach Bedeutung durchsuchbar.",
     ),
     f!("{n} h", "{n} h", "{n} h", "{n} h", "{n} Std."),
+    f!("{n} hilos", "{n} threads", "{n} fios", "{n} threads", "{n} Threads"),
     f!(
         "{n} hilos · {f} núcleos",
         "{n} threads · {f} cores",
@@ -5000,7 +5082,8 @@ mod tests {
             "seg(ui,",
             "lv_chip(ui,",
             "svc_row(ui,",
-            "inv_tarjeta(ui,",
+            "lista_vacia(ui,",
+            "estado_vacio(",
             // Las seis pestañas de Memoria salían en español porque esta marca
             // no estaba. Cada vez que aparece una pantalla con su propio
             // ayudante, la lista se queda corta hasta que alguien lo nota — y
@@ -5015,6 +5098,11 @@ mod tests {
             "segmentado(",
             "instrument_label(",
             "cmp_tarjeta(",
+            // Estaba en `PINTAN` y no servia: lo que pinta es `c.label()`, que no
+            // es un literal, asi que esta guardia no tenia nada que mirar ahi.
+            // Desde que traduce dentro, el caso lo cubre
+            // `los_textos_que_vienen_del_core_estan_traducidos`.
+            "inv_tarjeta(ui,",
             "etiqueta_campo(",
             "campo(ui,",
             // `di` es la única puerta por la que Lucy escribe una línea en el
@@ -5373,7 +5461,15 @@ mod tests {
         // ido con los módulos eran plantillas de las de abajo, ya contadas aquí.
         // O sea que el listado de arriba resultó ser exacto — pero por suerte,
         // no porque nadie lo estuviera comprobando.
-        const TOPE: usize = 27;
+        // 28 DESDE LA TARJETA DE CUMPLIMIENTO CIS, y el que entra no es prosa:
+        // es el numero de version de la barra de titulo, que no se traduce en
+        // ningun idioma. El tope sube UNO y se dice por que, que es lo que esta
+        // guardia pide — lo que no se puede es subirlo sin mirar que ha entrado.
+        //
+        // Los otros veintisiete son de la misma familia: cadenas de formato sin
+        // una sola palabra («{pct:.0}%», «{os} · {ms} ms»). El trinquete sirve
+        // igual: lo que vigila es que no CREZCA sin que alguien lo justifique.
+        const TOPE: usize = 28;
         assert!(
             faltan.len() <= TOPE,
             "{} textos sin traducir y el tope son {TOPE}. Si acabas de añadir \
@@ -5591,6 +5687,15 @@ mod tests {
         // traduzca. Los `label()` que son nombres propios —los protocolos,
         // «Windows (WinRM)»— quedan fuera a propósito.
         let mut faltan: Vec<&str> = Vec::new();
+        // ── AQUI SE INTENTO AÑADIR UNA COPIA DE ESTE BUCLE, Y NO GUARDABA ───
+        //
+        // Al arreglar las cinco baldosas de Inventario —que salian en español en
+        // los cinco idiomas— se metio cincuenta lineas mas abajo otro bucle sobre
+        // las mismas cinco categorias y la misma comprobacion. Cobertura cero: no
+        // podia fallar sin que fallara este primero. Y encima enumeraba las cinco
+        // variantes A MANO, asi que el dia que el nucleo gane una sexta la copia se
+        // habria quedado corta en silencio, que es justo contra lo que existe
+        // `Categoria::ALL`.
         for c in lucy_core::inventory::Categoria::ALL {
             if busca(c.label()).is_none() {
                 faltan.push(c.label());
@@ -5613,13 +5718,32 @@ mod tests {
                 faltan.push(e.label());
             }
         }
-        // Y las tres palabras del DECAIMIENTO de una memoria del núcleo, que es
-        // justo la familia que esta guardia no miraba: se descubrieron en inglés
-        // en una pantalla en español, que es exactamente lo que este test existe
-        // para que no vuelva a pasar. Enumeradas por su umbral y no a mano, para
-        // que una cuarta variante llegue aquí sola.
-        for s in [1.0_f32, 0.5, 0.0] {
-            let l = lucy_core::memory::decay_label(s);
+        // Y el DECAIMIENTO de una memoria del núcleo, que es la familia que esta
+        // guardia creía mirar y no miraba.
+        //
+        // ── POR QUÉ YA NO SE PREGUNTA POR `decay_label` ─────────────────────
+        //
+        // Porque sus palabras ya no llegan a la pantalla. El núcleo dice «fresh»,
+        // «aging» o «stale» —una medida— y la pantalla lo traduce a lo que eso
+        // significa, que es si el hecho sigue viajando en el prompt. Preguntar aquí
+        // por «fresh» comprobaría una fila que nadie pinta.
+        //
+        // Lo que se pregunta es por lo que SALE del traductor. Y se barre el rango
+        // entero en vez de tres puntuaciones sueltas: una cuarta variante del núcleo
+        // cae en la rama desconocida de `decaimiento`, sale cruda, y aparece aquí
+        // sola. Con tres valores a mano podía esconderse entre dos.
+        let mut vistas: Vec<&'static str> = Vec::new();
+        for paso in 0..=100 {
+            let l = crate::vista_memoria::decaimiento(paso as f32 / 100.0);
+            if !vistas.contains(&l) {
+                vistas.push(l);
+            }
+        }
+        assert!(
+            vistas.len() >= 3,
+            "el decaimiento ha dejado de distinguir tres casos: {vistas:?}"
+        );
+        for l in vistas {
             if busca(l).is_none() {
                 faltan.push(l);
             }

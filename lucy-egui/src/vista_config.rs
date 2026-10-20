@@ -498,7 +498,10 @@ impl App {
                 fila(
                     ui,
                     "Pedir lecturas por el canal del proveedor",
-                    Some("solo Gemini \u{b7} apágalo si las lecturas dejan de volver"),
+                    Some(
+                        "no todos los proveedores las aceptan \u{b7} apágalo si \
+                         las lecturas dejan de volver",
+                    ),
                     false,
                     |ui| {
                         if let Some(i) = segmentado(
@@ -513,6 +516,51 @@ impl App {
                             // final de la función como los demás ajustes, porque
                             // aquí no hay variable local que recoger.
                             lucy_core::cloud::set_nativas(i == 0);
+                        }
+                    },
+                );
+                // ── LA PROFUNDIDAD DEL FONDO ────────────────────────────
+                //
+                // ESTE COMENTARIO DECÍA LO CONTRARIO QUE SU PROPIA PISTA, y lo cazó
+                // una revisión: afirmaba que «a este alfa cuatro tintas del tema
+                // oscuro y casi toda la escalera del claro bajan del mínimo de
+                // contraste sobre un escritorio cualquiera», y la pista que se pinta
+                // doce líneas más abajo dice «el contraste sigue demostrado».
+                //
+                // La que tiene razón es la pista. Aquello valía cuando esto iba a
+                // ser una ventana translúcida de verdad y la superficie bajo el
+                // texto era el escritorio del operador; esa ventana no se pudo
+                // hacer. Lo que hay es un degradado que pone Lucy, con sus dos
+                // extremos dentro de la demostración —ver
+                // `el_cristal_de_dentro_sigue_siendo_demostrable`—, y por eso nace
+                // encendido en vez de estar «para mirarlo y decidir».
+                //
+                // Y no se esconde detrás de una comprobación de versión de
+                // Windows: en una que no tenga el material, el atributo se pide,
+                // falla en silencio y el lienzo se queda translúcido sobre el
+                // escritorio pelado — que es más honesto que una fila que
+                // aparece y desaparece.
+                fila(
+                    ui,
+                    "Profundidad del fondo",
+                    Some(
+                        "degradado, láminas y sombras \u{b7} el contraste sigue \
+                         demostrado",
+                    ),
+                    false,
+                    |ui| {
+                        if let Some(i) = segmentado(
+                            ui,
+                            "cristal",
+                            180.0,
+                            &["Activado", "Apagado"],
+                            usize::from(!theme::cristal()),
+                        ) {
+                            // AL GLOBAL DEL TEMA, que es de donde lo leen el lienzo
+                            // y el color de limpieza. Quien le pide el material a
+                            // Windows es el fotograma siguiente: aquí no hay
+                            // identificador de ventana. Ver `App::pide_el_material`.
+                            theme::set_cristal(i == 0);
                         }
                     },
                 );
@@ -782,7 +830,9 @@ impl App {
                     |ui| {
                         let etiquetas: Vec<&str> =
                             theme::PALETAS.iter().map(|p| p.nombre).collect();
-                        if let Some(k) = segmentado(ui, "paleta", 300.0, &etiquetas, pal) {
+                        // 370 Y NO 300: son cinco desde que existe Grafito, y a
+                        // 300 le tocaban 60 px por opcion — «Esmeralda» no cabe.
+                        if let Some(k) = segmentado(ui, "paleta", 370.0, &etiquetas, pal) {
                             if k != pal {
                                 nueva_paleta = Some(k);
                             }
