@@ -6878,7 +6878,18 @@ const K_WS_PLEGADO: &str = "lucy.ws_plegado";
 /// enseña comandos y el otro prosa—, y compartir la clave haría que estrechar
 /// uno estrechara el otro en la vista siguiente.
 const K_LUCY_PLEGADA: &str = "lucy.lucy_plegada";
-const K_LUCY_WIDTH: &str = "lucy.lucy_width";
+/// El ancho del carril de Lucy.
+///
+/// ── LA CLAVE CAMBIÓ DE NOMBRE, Y ESO ES LA REPARACIÓN ───────────────────────
+///
+/// La anterior se llamaba `lucy.lucy_width` y guardaba un 320 que nadie eligió:
+/// nació de un primer fotograma con la ventana hecha un tocón (ver
+/// `carril_lucy::carril_derecho`, que explica la cadena entera). Un 320 elegido
+/// a mano y un 320 estrangulado se escriben igual, así que no hay forma de
+/// distinguirlos leyendo el valor — lo único que se puede hacer es no leerlo.
+/// Con la clave nueva el carril vuelve a nacer en [`carril_lucy::LUCY_W`] sobre
+/// una ventana ya sana, y el arreglo de arriba impide que vuelva a pasar.
+const K_LUCY_WIDTH: &str = "lucy.carril_ancho";
 /// Cuánto se extiende Lucy al contestar.
 /// El idioma de la interfaz.
 ///
@@ -9068,7 +9079,14 @@ impl eframe::App for App {
         // el plan, y un panel vacío permanente enseña a no mirarlo.
         // La condición ya no se escribe aquí: la decide `carril_derecho`, que es
         // el único sitio donde se puede mirar qué carril toca en cada vista.
-        let derecha = carril_lucy::carril_derecho(self.view, self.ws_plegado, self.lucy_plegada);
+        let pantalla = ctx.screen_rect();
+        let derecha = carril_lucy::carril_derecho(
+            self.view,
+            pantalla.width(),
+            pantalla.height(),
+            self.ws_plegado,
+            self.lucy_plegada,
+        );
         if derecha == carril_lucy::Derecha::Workspace {
             // Se puede arrastrar el borde, con los mismos topes que la V2 (280 a
             // 560). No es capricho: el carril enseña comandos completos en
@@ -9167,7 +9185,16 @@ impl eframe::App for App {
                         ancho = ui.available_width() + 28.0;
                         plegar = self.carril_lucy(ui);
                     });
-                self.lucy_width = ancho;
+                // Y SE APUNTA SOLO SI CABE. El guardia de `carril_derecho` ya
+                // impide abrirlo con la ventana enana, pero esto es lo que
+                // escribe en disco: si alguna vez se cuela un fotograma raro
+                // —una restauración desde minimizada, un cambio de pantalla—, un
+                // ancho recortado contra un hueco que no existía se quedaría
+                // guardado para siempre. Medir no cuesta nada; desaprender un
+                // número malo, sí.
+                if ancho >= carril_lucy::LUCY_MIN {
+                    self.lucy_width = ancho;
+                }
                 if plegar {
                     self.lucy_plegada = true;
                 }
@@ -18637,6 +18664,49 @@ mod bucle {
     }
 
     #[test]
+    fn con_la_ventana_hecha_un_tocon_no_se_estrena_ningun_carril() {
+        use carril_lucy::Derecha;
+        // ── LO QUE DEFIENDE, Y NO ES PRUDENCIA: ES UN FALLO MEDIDO ──────────
+        //
+        // `app.ron` guardaba `"lucy.lucy_width": "320"` habiendo pedido 384, y
+        // 320 es exactamente `LUCY_MIN`. El carril se estrenaba en el PRIMER
+        // fotograma —el Dashboard es la vista de arranque— y en esta máquina la
+        // ventana sin decoraciones a veces nace como una tira de ~230×90; egui
+        // recorta el panel a lo que hay (`panel.rs:243`), guarda ese ancho, y el
+        // shell lo copiaba a disco. El estrangulamiento sobrevivía al reinicio.
+        //
+        // Se prueban los dos ejes por separado porque `ventana_enana` mira los
+        // dos y una condición escrita con `&&` en vez de `||` pasaría el caso
+        // fácil —el tocón de 230×90— y fallaría el de una ventana ancha y baja.
+        for (an, al, que) in [
+            (230.0_f32, 90.0_f32, "el tocón de winit, medido en esta máquina"),
+            (300.0, 900.0, "estrecha y alta"),
+            (1600.0, 200.0, "ancha y baja"),
+        ] {
+            for v in View::ALL {
+                for ws in [false, true] {
+                    for lu in [false, true] {
+                        assert_eq!(
+                            carril_lucy::carril_derecho(v, an, al, ws, lu),
+                            Derecha::Nada,
+                            "{} ({an}×{al}, {que}) estrena un carril que nacerá estrangulado",
+                            v.label()
+                        );
+                    }
+                }
+            }
+        }
+
+        // Y EN CUANTO LA VENTANA ES LEGAL, el carril vuelve. Sin esta mitad, la
+        // prueba la pasaría un `carril_derecho` que no abriera nunca nada.
+        assert_eq!(
+            carril_lucy::carril_derecho(View::Dashboard, VENTANA_MIN[0], VENTANA_MIN[1], false, false),
+            Derecha::Lucy,
+            "en el tamaño mínimo declarado de la ventana el carril tendría que caber"
+        );
+    }
+
+    #[test]
     fn el_carril_derecho_solo_lo_ocupa_una_cosa() {
         use carril_lucy::Derecha;
         // Las dos condiciones vivían sueltas en el fotograma —`== TerminalIa`
@@ -18647,10 +18717,14 @@ mod bucle {
         // Esto recorre las OCHO vistas por los cuatro estados de los dos
         // interruptores: treinta y dos casos, que es justo el tipo de cuenta que
         // nadie repasa a mano cuando añade la novena vista.
+        // Una ventana sana, que es lo que mira esta prueba: el tocón tiene la
+        // suya justo debajo.
+        const ANCHA: f32 = 1600.0;
+        const ALTA: f32 = 900.0;
         for v in View::ALL {
             for ws in [false, true] {
                 for lu in [false, true] {
-                    let d = carril_lucy::carril_derecho(v, ws, lu);
+                    let d = carril_lucy::carril_derecho(v, ANCHA, ALTA, ws, lu);
                     if v == View::TerminalIa {
                         assert!(
                             d == Derecha::Workspace || d == Derecha::Nada,

@@ -70,7 +70,39 @@ pub(crate) enum Derecha {
 ///
 /// Devolviendo UNA cosa eso deja de poder pasar, y además hay algo a lo que una
 /// prueba pueda preguntar por las ocho vistas.
-pub(crate) fn carril_derecho(v: View, ws_plegado: bool, lucy_plegada: bool) -> Derecha {
+///
+/// ── Y NINGUNO CON LA VENTANA HECHA UN TOCÓN ─────────────────────────────────
+///
+/// Esto no es prudencia: es un fallo medido. `app.ron` guardaba
+/// `"lucy.lucy_width": "320"` habiendo pedido 384, y 320 es exactamente
+/// [`LUCY_MIN`]. La cadena es:
+///
+///  1. el Dashboard es la vista de arranque, así que el carril se estrena en el
+///     PRIMER fotograma;
+///  2. en esa máquina —escala del 150 %— la ventana sin decoraciones a veces
+///     nace como una tira de ~230×90 antes de que winit le aplique el tamaño
+///     pedido. Es el mismo caso que cura `ventana_enana` unas líneas más
+///     arriba de este fichero;
+///  3. egui recorta el panel a lo que hay —`panel.rs:243`,
+///     `width.at_most(available_rect.width())`— y guarda ESE ancho en su estado;
+///  4. el fotograma siguiente lo sube al suelo del `width_range` y ahí se queda;
+///  5. y como el shell copia el ancho medido a disco, el estrangulamiento
+///     sobrevive al reinicio.
+///
+/// Con la ventana enana no se abre NINGÚN carril: tampoco el workspace, que
+/// tiene el mismo agujero latente y hoy se libra solo porque nadie abre Terminal
+/// IA en el primer fotograma. Un fotograma sin carril no se ve —la ventana se
+/// está curando en ese mismo frame— y es lo que impide que el ancho malo nazca.
+pub(crate) fn carril_derecho(
+    v: View,
+    ancho_ventana: f32,
+    alto_ventana: f32,
+    ws_plegado: bool,
+    lucy_plegada: bool,
+) -> Derecha {
+    if ventana_enana(ancho_ventana, alto_ventana) {
+        return Derecha::Nada;
+    }
     // Terminal IA se queda con su workspace, plegado o no: la conversación ya
     // está en el centro de esa vista y Lucy al lado sería Lucy junto a Lucy.
     if v == View::TerminalIa {
