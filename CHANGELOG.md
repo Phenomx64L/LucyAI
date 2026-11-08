@@ -48,6 +48,27 @@ a la derecha** en las siete vistas que no son la suya, así que se le puede preg
 sin irse de donde estás; y **el tablero enseña la auditoría** al lado de los procesos,
 que es la otra mitad de la pregunta que contesta un tablero.
 
+### Fix — el carril de Lucy nacía estrangulado y lo guardaba en disco
+
+Medido, no supuesto: el ajuste en disco decía **320** habiendo pedido **384**, y 320
+es exactamente el suelo del rango. La cadena son cinco cosas encajando y ninguna es
+un despiste. El Dashboard es la vista de arranque, así que el carril —que sale en las
+siete vistas que no son Terminal IA— **se estrena en el primer fotograma**; en esta
+máquina, con la escala al 150 %, la ventana sin decoraciones a veces nace como una
+tira de ~230×90 antes de que winit le aplique el tamaño pedido —eso ya estaba
+documentado y curado desde hace tiempo—; egui recorta el panel a lo que hay y
+**guarda ese ancho**; el fotograma siguiente lo sube al suelo del rango y ahí se
+queda; y como el shell copiaba el ancho medido a disco, **el estrangulamiento
+sobrevivía al reinicio**.
+
+El arreglo va donde ya se decía qué carril toca: **con la ventana enana no se abre
+ninguno**. Eso cubre también al panel del agente, que tiene el mismo agujero latente
+y hoy se libra solo porque nadie abre Terminal IA en el primer fotograma.
+
+Y **la clave cambia de nombre, que es la reparación**: un 320 elegido a mano y un 320
+estrangulado se escriben igual, así que no hay forma de distinguirlos leyendo el
+valor — lo único que se puede hacer es no leerlo.
+
 ### Feat — Lucy deja de ser una pantalla y se acopla a la derecha
 
 Para preguntarle algo a Lucy había que irse de donde estabas. Eso convierte al
