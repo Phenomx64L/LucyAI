@@ -222,7 +222,9 @@ pub struct Ctx<'a> {
     /// ── POR QUÉ ES UN CAMPO Y NO SE DEDUCE AQUÍ ─────────────────────────────
     ///
     /// Depende de tres cosas que este módulo no conoce: el proveedor del turno
-    /// —solo Gemini, por ahora—, el interruptor maestro `cloud::nativas`, y la
+    /// —Gemini, Anthropic, OpenAI y xAI con su forma, y en local el modelo que la
+    /// sonda de `chat::soporta_herramientas` dé por bueno; DeepSeek y NVIDIA no—,
+    /// el interruptor maestro `cloud::nativas`, y la
     /// puerta por la que se entró, porque el generador de títulos y las
     /// sugerencias de la paleta pasan por el mismo `stream` y a ellos no se les
     /// declara nada. Quien arma el prompt sabe las tres; `Ctx` solo trae la

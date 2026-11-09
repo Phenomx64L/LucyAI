@@ -137,8 +137,12 @@ pub fn resolve_anthropic(raw: &str) -> (String, Option<&'static str>) {
         "max" | "maximo" | "máximo" => Some("max"),
         _ => None,
     };
+    // Los cinco niveles en la generación 5.5 también: la tabla «Effort levels» de
+    // la referencia, el 8-nov-2026, lista `xhigh` y `max` para Fable 5.1, Opus
+    // 5.5, Sonnet 5.5 y Haiku 5.5.
     let supported: &[&str] = match base {
-        "claude-opus-5" | "claude-sonnet-5" | "claude-fable-5" | "claude-opus-4-8"
+        "claude-fable-5-1" | "claude-opus-5-5" | "claude-sonnet-5-5" | "claude-haiku-5-5"
+        | "claude-opus-5" | "claude-sonnet-5" | "claude-fable-5" | "claude-opus-4-8"
         | "claude-opus-4-7" => &["low", "medium", "high", "xhigh", "max"],
         "claude-sonnet-4-6" => &["low", "medium", "high", "max"],
         "claude-opus-4-5" => &["low", "medium", "high"],
@@ -260,9 +264,14 @@ fn arranca(
 ) -> Receiver<ChatEvent> {
     let p = provider_of(&model);
     if p == Provider::Ollama {
-        // Ollama va por su propia caja y de momento no declara nada: la fase de
-        // Manos que le toca pide además que el modelo local tenga herramientas y
-        // una ventana que quepa, y eso no lo decide esta función.
+        // Ollama va por su propia caja: `chat::start_ollama` arma su petición,
+        // le declara las herramientas cuando la sonda de
+        // `chat::soporta_herramientas` dice que el modelo las sostiene, y lee sus
+        // `tool_calls` en su propio lector. NADA DE OLLAMA PASA POR `stream`, así
+        // que el brazo de Ollama de `junta_llamadas` no se alcanza desde aquí.
+        //
+        // (Decía «de momento no declara nada». Era verdad antes de la fase de
+        // Manos local y dejó de serlo en el mismo commit que la encendió.)
         return crate::chat::start_ollama(model, turns, stop);
     }
     let (tx, rx) = channel();
@@ -797,8 +806,16 @@ fn junta_llamadas(
     obras: &mut std::collections::BTreeMap<u64, EnObras>,
 ) -> Vec<crate::tools::Llamada> {
     match p {
-        // Las dos que mandan la llamada entera: no hay nada que juntar.
-        Provider::Gemini | Provider::Ollama => llamadas(p, v),
+        // Gemini manda la llamada entera: no hay nada que juntar.
+        Provider::Gemini => llamadas(p, v),
+        // OLLAMA NO LLEGA AQUÍ: va por `chat::start_ollama`, que lee sus
+        // `tool_calls` en su propio lector. Iba agrupado con Gemini bajo «las dos
+        // que mandan la llamada entera», y `llamadas` devuelve vacío para todo lo
+        // que no sea Gemini —y busca `candidates`, que una trama de Ollama no
+        // trae—: el día que alguien lo enrutara por `stream`, se le declararían
+        // las herramientas y no se leería ni una llamada, en silencio. Explícito
+        // y vacío, para que se vea.
+        Provider::Ollama => Vec::new(),
         Provider::Anthropic => {
             let i = v.get("index").and_then(|i| i.as_u64());
             match v.get("type").and_then(|t| t.as_str()) {
@@ -1362,23 +1379,41 @@ struct Vuelta {
     corto: bool,
 }
 
-/// Una vuelta: arma la petición, la manda y lee su flujo hasta el final.
+/// El cuerpo de una petición, sin mandar nada.
 ///
-/// SEPARADA DE `stream` PARA QUE EL BUCLE QUEPA. El bloque que arma la petición
-/// son ciento veinte líneas con las tres casas dentro, y meterlo en un `loop`
-/// habría reindentado las tres. Aquí entra tal cual: la primera línea desvela
-/// `Peticion` en los mismos nombres que tenía como variables locales.
-fn una_vuelta(
-    pet: &Peticion,
+/// ── SALIÓ DE `una_vuelta` PORQUE AHÍ NO SE PODÍA PROBAR ─────────────────────
+///
+/// El 8-nov-2026 se vio que SOLO la rama de Gemini metía en la petición las
+/// herramientas (`tools`) y lo contestado dentro del turno (`nativos`). La de
+/// Anthropic y la de los compatibles con OpenAI no hacían ni lo uno ni lo otro,
+/// mientras `declara_herramientas` decía que sí a Claude, GPT y Grok — y el
+/// prompt, que mira esa misma función, les decía «tienes herramientas de verdad,
+/// LLÁMALAS; no las escribas en el texto» y les quitaba la lista de etiquetas de
+/// lectura. O sea: con esos tres, Lucy no tenía forma de leer un fichero. El
+/// commit que lo encendió decía «el canal declarado en las cuatro casas de nube»;
+/// estaba la forma de cada casa (`herramientas_json`, `junta_llamadas`,
+/// `eco_y_respuesta`) y faltaba el cable.
+///
+/// La prueba que debía verlo miraba el TEXTO de `stream` —que llamara a
+/// `declara_herramientas`— y no la petición. Aquí el cuerpo sale de una función
+/// pura, y la prueba mira el cuerpo.
+fn cuerpo_de(
+    p: Provider,
+    model: &str,
+    system: &str,
+    hist: &[Turn],
     nativos: &[serde_json::Value],
     declara: bool,
-    uso: &mut UsoDelTurno,
-) -> Result<Vuelta, String> {
-    let Peticion { p, model, key, system, hist, tx, stop } = *pet;
-    let (req, body) = match p {
+) -> serde_json::Value {
+    // LAS HERRAMIENTAS, EN TODAS LAS VUELTAS Y EN TODAS LAS CASAS. La
+    // declaración no es un saludo inicial: en la vuelta que contesta a una
+    // lectura el modelo tiene que poder pedir la siguiente, y sin el campo no
+    // sabría que puede.
+    let herramientas = if declara { herramientas_json(p) } else { None };
+    match p {
         Provider::Anthropic => {
             let (id, effort) = resolve_anthropic(model);
-            let msgs: Vec<serde_json::Value> = hist
+            let mut msgs: Vec<serde_json::Value> = hist
                 .iter()
                 .map(|t| {
                     serde_json::json!({
@@ -1387,9 +1422,13 @@ fn una_vuelta(
                     })
                 })
                 .collect();
+            // Lo pedido y lo contestado dentro de esta petición, detrás de la
+            // conversación: el eco del `assistant` con sus `tool_use` y el turno
+            // `user` con los `tool_result`. Ver `eco_y_respuesta`.
+            msgs.extend(nativos.iter().cloned());
             let mut body = serde_json::json!({
                 "model": id,
-                "max_tokens": 4096,
+                "max_tokens": crate::models::techo_de_salida(&id),
                 "stream": true,
                 "messages": msgs,
             });
@@ -1399,18 +1438,12 @@ fn una_vuelta(
             if let Some(e) = effort {
                 body["output_config"] = serde_json::json!({ "effort": e });
             }
-            (
-                ureq::post("https://api.anthropic.com/v1/messages")
-                    .set("x-api-key", key)
-                    .set("anthropic-version", "2023-06-01"),
-                body,
-            )
+            if let Some(t) = herramientas {
+                body["tools"] = t;
+            }
+            body
         }
         Provider::Gemini => {
-            let url = format!(
-                "https://generativelanguage.googleapis.com/v1beta/models/{}:streamGenerateContent?alt=sse",
-                clean_gemini(model)
-            );
             let mut contents: Vec<serde_json::Value> = hist
                 .iter()
                 .map(|t| {
@@ -1431,21 +1464,10 @@ fn una_vuelta(
                 body["systemInstruction"] =
                     serde_json::json!({ "parts": [{ "text": sistema_json(p, system) }] });
             }
-            // LAS HERRAMIENTAS, EN TODAS LAS VUELTAS. La declaración no es un
-            // saludo inicial: en la vuelta que contesta a una lectura el modelo
-            // tiene que poder pedir la siguiente, y sin el campo no sabría que
-            // puede.
-            if declara {
-                if let Some(t) = herramientas_json(p) {
-                    body["tools"] = t;
-                }
+            if let Some(t) = herramientas {
+                body["tools"] = t;
             }
-            (
-                // La clave va en cabecera y no en la query: una URL con el
-                // secreto dentro acaba en cualquier log de proxy.
-                ureq::post(&url).set("x-goog-api-key", key),
-                body,
-            )
+            body
         }
         _ => {
             // Los compatibles con OpenAI SÍ aceptan el sistema dentro de la
@@ -1467,6 +1489,9 @@ fn una_vuelta(
                     })
                 }),
             );
+            // El eco del `assistant` con sus `tool_calls` y un mensaje `tool` por
+            // llamada, detrás. Ver `eco_y_respuesta`.
+            msgs.extend(nativos.iter().cloned());
             let mut body =
                 serde_json::json!({ "model": model, "stream": true, "messages": msgs });
             // ── HAY QUE PEDIR EL RECUENTO, O NO VIENE ────────────────────────
@@ -1486,11 +1511,42 @@ fn una_vuelta(
             if !matches!(p, Provider::Ollama) {
                 body["stream_options"] = serde_json::json!({ "include_usage": true });
             }
-            (
-                ureq::post(p.openai_endpoint()).set("Authorization", &format!("Bearer {key}")),
-                body,
-            )
+            if let Some(t) = herramientas {
+                body["tools"] = t;
+            }
+            body
         }
+    }
+}
+
+/// Una vuelta: arma la petición, la manda y lee su flujo hasta el final.
+///
+/// SEPARADA DE `stream` PARA QUE EL BUCLE QUEPA. El bloque que arma la petición
+/// son ciento veinte líneas con las tres casas dentro, y meterlo en un `loop`
+/// habría reindentado las tres. Aquí entra tal cual: la primera línea desvela
+/// `Peticion` en los mismos nombres que tenía como variables locales.
+fn una_vuelta(
+    pet: &Peticion,
+    nativos: &[serde_json::Value],
+    declara: bool,
+    uso: &mut UsoDelTurno,
+) -> Result<Vuelta, String> {
+    let Peticion { p, model, key, system, hist, tx, stop } = *pet;
+    let body = cuerpo_de(p, model, system, hist, nativos, declara);
+    let req = match p {
+        Provider::Anthropic => ureq::post("https://api.anthropic.com/v1/messages")
+            .set("x-api-key", key)
+            .set("anthropic-version", "2023-06-01"),
+        Provider::Gemini => {
+            let url = format!(
+                "https://generativelanguage.googleapis.com/v1beta/models/{}:streamGenerateContent?alt=sse",
+                clean_gemini(model)
+            );
+            // La clave va en cabecera y no en la query: una URL con el
+            // secreto dentro acaba en cualquier log de proxy.
+            ureq::post(&url).set("x-goog-api-key", key)
+        }
+        _ => ureq::post(p.openai_endpoint()).set("Authorization", &format!("Bearer {key}")),
     };
     // La petición entera a texto. `serde_json` sabe serializar; `ureq` necesita
     // `json`, igual que en el resto de la caja. Serializar a mano cuesta una
@@ -3762,5 +3818,73 @@ mod herramientas_nativas {
         set_nativas(false);
         assert!(!declara_herramientas("gemini-3.5-flash"), "el interruptor maestro no apaga");
         set_nativas(true);
+    }
+
+    /// Un modelo de cada casa de nube, para las pruebas del cuerpo.
+    const UNO_DE_CADA: &[(Provider, &str)] = &[
+        (Provider::Anthropic, "claude-opus-5-5::medium"),
+        (Provider::Gemini, "gemini-3.5-flash"),
+        (Provider::OpenAi, "gpt-5.6-terra"),
+        (Provider::Xai, "grok-4.5"),
+        (Provider::DeepSeek, "deepseek-v4-pro"),
+        (Provider::Nvidia, "nvidia/nemotron-3-super-120b-a12b"),
+    ];
+
+    #[test]
+    fn la_peticion_lleva_las_herramientas_en_toda_casa_que_tiene_su_forma() {
+        // EL CABLE QUE FALTABA. `herramientas_json` tenía la forma de Anthropic,
+        // OpenAI y xAI, `declara_herramientas` decía que sí a los tres —y con eso
+        // el prompt les mandaba llamar y les quitaba las etiquetas—, pero solo la
+        // rama de Gemini metía `tools` en la petición. Con Claude, GPT o Grok,
+        // Lucy no podía leer un fichero.
+        //
+        // Se mira el CUERPO, que es lo que llega al proveedor, y no el texto de
+        // la función que lo arma: la prueba de arriba miraba el texto y pasó.
+        for (p, modelo) in UNO_DE_CADA {
+            let con = cuerpo_de(*p, modelo, "sistema", &[], &[], true);
+            let sin = cuerpo_de(*p, modelo, "sistema", &[], &[], false);
+            assert_eq!(
+                con.get("tools").is_some(),
+                herramientas_json(*p).is_some(),
+                "{}: la petición no declara lo que la casa sabe declarar",
+                p.label()
+            );
+            assert!(sin.get("tools").is_none(), "{}: declara con el canal apagado", p.label());
+        }
+    }
+
+    #[test]
+    fn lo_contestado_dentro_del_turno_va_al_final_de_la_conversacion() {
+        // La otra mitad del mismo cable: sin esto el modelo pide una lectura, se
+        // la contesta Lucy, y la vuelta siguiente se manda SIN la respuesta — el
+        // modelo la vuelve a pedir hasta el tope de vueltas.
+        let marca = serde_json::json!({ "marca": "lo contestado" });
+        for (p, modelo) in UNO_DE_CADA {
+            let hist = [Turn::orden("hola")];
+            let c = cuerpo_de(*p, modelo, "sistema", &hist, std::slice::from_ref(&marca), true);
+            let lista = c
+                .get("messages")
+                .or_else(|| c.get("contents"))
+                .and_then(|m| m.as_array())
+                .unwrap_or_else(|| panic!("{}: no hay lista de mensajes", p.label()));
+            assert_eq!(lista.last(), Some(&marca), "{}: lo contestado no viaja", p.label());
+        }
+    }
+
+    #[test]
+    fn a_anthropic_se_le_pide_el_techo_de_su_ficha_y_no_cuatro_mil() {
+        // El pensamiento de la generación 5 cuenta contra `max_tokens`: con los
+        // 4.096 de antes, un Opus 5 en `high` podía gastárselo pensando y no
+        // escribir ni una línea de respuesta.
+        let techo = |m: &str| cuerpo_de(Provider::Anthropic, m, "", &[], &[], false)["max_tokens"].clone();
+        assert_eq!(techo("claude-opus-5-5::max"), 128_000);
+        assert_eq!(techo("claude-opus-5::high"), 128_000);
+        assert_eq!(techo("claude-haiku-4-5"), 64_000);
+        assert_eq!(techo("claude-que-no-existe"), crate::models::SALIDA_DESCONOCIDA);
+        // Y el id que viaja es el del modelo, sin el sufijo del nivel, con el
+        // nivel en su campo.
+        let c = cuerpo_de(Provider::Anthropic, "claude-sonnet-5-5::low", "", &[], &[], false);
+        assert_eq!(c["model"], "claude-sonnet-5-5");
+        assert_eq!(c["output_config"]["effort"], "low");
     }
 }
