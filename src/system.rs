@@ -444,8 +444,46 @@ impl Default for SysMonitor {
 
 impl SysMonitor {
     pub fn new() -> Self {
-        let mut sys = System::new_all();
-        sys.refresh_all();
+        // ── NI `new_all()` NI EL `refresh_all()` DE DETRÁS ──────────────────
+        //
+        // Esto se paga ANTES DEL PRIMER FOTOGRAMA, así que cuenta. Medido en
+        // frío el 8-nov-2026, tres pasadas en procesos recién arrancados y
+        // contando también los discos y las redes que vienen debajo:
+        //
+        // ```text
+        //   new_all() + refresh_all()   292 / 288 / 292 ms
+        //   new() + refresh_cpu/memory  254 / 251 / 255 ms
+        // ```
+        //
+        // UNOS 38 MS, Y NO LOS 276 QUE PARECÍA. Hay que decirlo porque la
+        // primera medida que tomé estaba CALIENTE: `System::new()` da 0,0 ms
+        // después de que otro `new_all` haya corrido en el mismo proceso, y de
+        // ahí salía un «0,3 ms» que no era cierto en el arranque real. Lo que de
+        // verdad cuesta son los **240 ms del primer `refresh_cpu()`**, que es la
+        // inicialización de los contadores de CPU de Windows y que `new_all`
+        // pagaba igual. Eso no se quita desde aquí.
+        //
+        // Lo que sí se quita: el `refresh_all()` de detrás era un barrido
+        // ENTERO repetido —`new_all` ya refresca— y la tabla de procesos de
+        // `new_all`, de la que aquí no se lee nada. `top_processes` la refresca
+        // por su cuenta, y el Dashboard usa `ProcProbe`, con su propio `System`
+        // en otro hilo.
+        //
+        // Comprobado que lo que se saca sigue saliendo igual con las dos formas:
+        // la marca de la CPU, los núcleos físicos y la frecuencia base.
+        //
+        // Lo encontró el arranque del shell: su constructor tardaba 2,35 s, de
+        // los que 2,1 eran una consulta HTTP a Ollama y el resto, esto.
+        //
+        // SIN GUARDIA, Y QUEDA DICHO. La mutación que importa —volver a
+        // `new_all()`— no la tumba ninguna prueba, y no es un descuido: la
+        // diferencia son unos 38 ms sobre 250, así que un test de tiempo que la
+        // distinguiera sería intermitente en cuanto la máquina esté ocupada. Lo
+        // que sí se puede comprobar es que lo que se lee de aquí no cambia, y
+        // eso lo cubren las pruebas de `fijos` y de `snapshot`.
+        let mut sys = System::new();
+        sys.refresh_cpu();
+        sys.refresh_memory();
         let fijos = Fijos {
             host: System::host_name().unwrap_or_default(),
             // LA LARGA Y NO `name()`. `System::name()` devuelve «Windows» a
