@@ -390,11 +390,32 @@ pub const FRASES: &[Frase] = &[
         "- PowerShell, cmd, wmic, netsh, reg und cscript ausführen, mit deiner Freigabe",
     ),
     f!(
+        "1 aviso",
+        "1 warning",
+        "1 aviso",
+        "1 avertissement",
+        "1 Warnung",
+    ),
+    f!(
         "1 comando propuesto — apruébalo en el panel de Plan",
         "1 command proposed — approve it in the Plan panel",
         "1 comando proposto — aprova-o no painel de Plano",
         "1 commande proposée — approuve-la dans le panneau Plan",
         "1 Befehl vorgeschlagen — gib ihn im Plan-Panel frei",
+    ),
+    f!(
+        "1 comando propuesto — ya no está en el panel; pídeselo otra vez",
+        "1 command proposed — it is no longer in the panel; ask for it again",
+        "1 comando proposto — já não está no painel; pede-lho outra vez",
+        "1 commande proposée — elle n'est plus dans le panneau ; redemande-la",
+        "1 Befehl vorgeschlagen — er ist nicht mehr im Panel; frag erneut danach",
+    ),
+    f!(
+        "1 crítica",
+        "1 critical",
+        "1 crítica",
+        "1 critique",
+        "1 kritisch",
     ),
     f!(
         "1 paso sin aprobar caduca",
@@ -500,6 +521,20 @@ pub const FRASES: &[Frase] = &[
         "Agora resolve para",
         "Actuellement résolu en",
         "Aktuell aufgelöst als",
+    ),
+    f!(
+        "Alto",
+        "High",
+        "Alto",
+        "Élevé",
+        "Hoch",
+    ),
+    f!(
+        "Alto (2,5× el costo de Opus 5.5)",
+        "High (2.5× the cost of Opus 5.5)",
+        "Alto (2,5× o custo do Opus 5.5)",
+        "Élevé (2,5× le coût d'Opus 5.5)",
+        "Hoch (2,5× die Kosten von Opus 5.5)",
     ),
     f!(
         "Alto (2× el costo de Opus 5)",
@@ -625,6 +660,13 @@ pub const FRASES: &[Frase] = &[
         "Adicionar máquina",
         "Ajouter une machine",
         "Rechner hinzufügen",
+    ),
+    f!(
+        "Bajo (el más rápido)",
+        "Low (fastest)",
+        "Baixo (o mais rápido)",
+        "Faible (le plus rapide)",
+        "Niedrig (am schnellsten)",
     ),
     f!(
         "Bajo (sensible a latencia)",
@@ -1538,11 +1580,25 @@ pub const FRASES: &[Frase] = &[
          füllen sich im Workspace →",
     ),
     f!(
+        "Escribe una orden…",
+        "Type a command…",
+        "Escreve uma ordem…",
+        "Écris une commande…",
+        "Schreib einen Befehl…",
+    ),
+    f!(
         "Escribe una orden…   ·   Shift+Enter = salto de línea",
         "Type a command…   ·   Shift+Enter = new line",
         "Escreve uma ordem…   ·   Shift+Enter = quebra de linha",
         "Écris une commande…   ·   Maj+Entrée = saut de ligne",
         "Schreib einen Befehl…   ·   Shift+Enter = Zeilenumbruch",
+    ),
+    f!(
+        "Escribe…",
+        "Type…",
+        "Escreve…",
+        "Écris…",
+        "Schreib…",
     ),
     f!("Escribir", "Write", "Escrever", "Écrire", "Schreiben"),
     f!(
@@ -1666,6 +1722,13 @@ pub const FRASES: &[Frase] = &[
         "Exportar o run (copia para a área de transferência)",
         "Exporter le run (copie dans le presse-papiers)",
         "Run exportieren (in die Zwischenablage)",
+    ),
+    f!(
+        "Extra Alto (2,5× el costo de Opus 5.5)",
+        "Extra High (2.5× the cost of Opus 5.5)",
+        "Extra Alto (2,5× o custo do Opus 5.5)",
+        "Très élevé (2,5× le coût d'Opus 5.5)",
+        "Extra hoch (2,5× die Kosten von Opus 5.5)",
     ),
     f!(
         "Extra Alto (2× el costo de Opus 5)",
@@ -2171,6 +2234,13 @@ pub const FRASES: &[Frase] = &[
     ),
     f!("Maximizar", "Maximize", "Maximizar", "Agrandir", "Maximieren"),
     f!(
+        "Medio (agéntico y ahorro)",
+        "Medium (agentic and savings)",
+        "Médio (agêntico e poupança)",
+        "Moyen (agentique et économie)",
+        "Mittel (agentisch und sparsam)",
+    ),
+    f!(
         "Medio (ahorro de costo)",
         "Medium (cost saving)",
         "Médio (poupança de custo)",
@@ -2183,6 +2253,13 @@ pub const FRASES: &[Frase] = &[
         "Médio (geração anterior)",
         "Moyen (génération précédente)",
         "Mittel (Vorgängergeneration)",
+    ),
+    f!(
+        "Medio (predeterminado)",
+        "Medium (default)",
+        "Médio (predefinido)",
+        "Moyen (par défaut)",
+        "Mittel (Standard)",
     ),
     f!(
         "Medio (sensible al costo)",
@@ -3078,6 +3155,13 @@ pub const FRASES: &[Frase] = &[
         "Migra-se o bloco inteiro ou não se migra.",
         "Le bloc se migre en entier, ou pas du tout.",
         "Der Block wird ganz migriert oder gar nicht.",
+    ),
+    f!(
+        "Se retira el 30-nov-2026 (pasa a Sonnet 5.5)",
+        "Retires on 30 Nov 2026 (moves to Sonnet 5.5)",
+        "Retirado a 30-nov-2026 (passa para o Sonnet 5.5)",
+        "Retiré le 30 nov. 2026 (passe à Sonnet 5.5)",
+        "Wird am 30.11.2026 eingestellt (Wechsel zu Sonnet 5.5)",
     ),
     f!(
         "Seguimos",
@@ -4390,11 +4474,32 @@ pub const FRASES: &[Frase] = &[
         "{n_claves} von {total}",
     ),
     f!(
+        "{n} avisos",
+        "{n} warnings",
+        "{n} avisos",
+        "{n} avertissements",
+        "{n} Warnungen",
+    ),
+    f!(
         "{n} comandos propuestos — apruébalos en el panel de Plan",
         "{n} commands proposed — approve them in the Plan panel",
         "{n} comandos propostos — aprove-os no painel Plano",
         "{n} commandes proposées — approuvez-les dans le panneau Plan",
         "{n} Befehle vorgeschlagen — genehmige sie im Plan-Panel",
+    ),
+    f!(
+        "{n} comandos propuestos — ya no están en el panel; pídeselos otra vez",
+        "{n} commands proposed — they are no longer in the panel; ask for them again",
+        "{n} comandos propostos — já não estão no painel; pede-lhos outra vez",
+        "{n} commandes proposées — elles ne sont plus dans le panneau ; redemande-les",
+        "{n} Befehle vorgeschlagen — sie sind nicht mehr im Panel; frag erneut danach",
+    ),
+    f!(
+        "{n} críticas",
+        "{n} critical",
+        "{n} críticas",
+        "{n} critiques",
+        "{n} kritisch",
     ),
     f!("{n} días", "{n} days", "{n} dias", "{n} jours", "{n} Tage"),
     f!(
@@ -4719,25 +4824,11 @@ pub const FRASES: &[Frase] = &[
     f!("◈ Semántica", "◈ Semantic", "◈ Semântica", "◈ Sémantique", "◈ Semantisch"),
     f!("● ESCANEADO {hora}", "● SCANNED {hora}", "● ANALISADO {hora}", "● ANALYSÉ {hora}", "● GESCANNT {hora}"),
     f!(
-        "⚠ {avisos} avisos",
-        "⚠ {avisos} warnings",
-        "⚠ {avisos} avisos",
-        "⚠ {avisos} avertissements",
-        "⚠ {avisos} Warnungen",
-    ),
-    f!(
         "⚠ {cat}: se enseñan {vistas} de {total}. Una lista recortada en silencio se lee como una lista completa.",
         "⚠ {cat}: showing {vistas} of {total}. A list trimmed in silence reads like a complete one.",
         "⚠ {cat}: mostram-se {vistas} de {total}. Uma lista cortada em silêncio lê-se como uma lista completa.",
         "⚠ {cat} : affichage de {vistas} sur {total}. Une liste tronquée en silence se lit comme une liste complète.",
         "⚠ {cat}: {vistas} von {total} werden angezeigt. Eine still gekürzte Liste liest sich wie eine vollständige.",
-    ),
-    f!(
-        "⚠ {criticas} críticas · {avisos} avisos",
-        "⚠ {criticas} critical · {avisos} warnings",
-        "⚠ {criticas} críticas · {avisos} avisos",
-        "⚠ {criticas} critiques · {avisos} avertissements",
-        "⚠ {criticas} kritisch · {avisos} Warnungen",
     ),
     f!(
         "⚠ {sin} de {total} no se pudieron medir y quedan fuera del porcentaje — el motivo \

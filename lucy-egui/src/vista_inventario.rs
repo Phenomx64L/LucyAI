@@ -491,10 +491,27 @@ impl App {
         let filas = inv_filas(&self.inv_data, cat, &self.inv_query, self.inv_sort[ci]);
 
         if filas.is_empty() {
+            // ── LA PRIMERA VEZ ES UNA VISTA VACÍA, NO UNA LISTA VACÍA ───────
+            //
+            // Iba por `lista_vacia` como los otros tres casos, y no es lo mismo:
+            // los otros son el resultado de mirar —no hay puertos, el filtro no
+            // casa— y éste es la pantalla antes de haber mirado nada. Con el
+            // botón a 2.400 px, en la captura del 8-nov-2026, la frase decía qué
+            // pulsar y no dejaba pulsarlo. Ver `estado_vacio_con`.
+            if self.inv_data.is_empty() && self.inv_last.is_empty() {
+                if estado_vacio_con(
+                    ui,
+                    View::Inventario.icon(),
+                    i18n::tr("Sin escanear todavía"),
+                    i18n::tr("Pulsa Escanear para hacerle una foto a este equipo."),
+                    Some(i18n::tr("⟳  Escanear")),
+                ) {
+                    self.inv_escanear();
+                }
+                return;
+            }
             // Envuelto donde está el literal, por lo mismo que en el visor.
-            let msg = if self.inv_data.is_empty() && self.inv_last.is_empty() {
-                i18n::tr("Pulsa Escanear para hacerle una foto a este equipo.")
-            } else if self.inv_data.len_de(cat) == 0 {
+            let msg = if self.inv_data.len_de(cat) == 0 {
                 match self.inv_data.fallo_de(cat) {
                     // Distinguir «no hay» de «no se pudo mirar» es la mitad del
                     // valor de un inventario: lo primero es un hecho del equipo y

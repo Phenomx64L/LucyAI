@@ -1181,7 +1181,10 @@ pub const H_LG: f32 = 32.0;
 /// métricas, y para repartir aire sobra con esto. Donde hace falta el valor
 /// exacto —¿cabe este texto en esta caja?— está el arnés de `layout::measure`,
 /// que se lo pregunta a egui.
-pub fn linea(fs: f32) -> f32 {
+/// `const` para poder derivar constantes con ella —`FILA_AIRE` sale de aquí— en
+/// vez de escribir el resultado a mano, que es como el factor se vuelve a
+/// repartir por el fichero.
+pub const fn linea(fs: f32) -> f32 {
     fs * 1.45
 }
 

@@ -515,12 +515,12 @@ impl App {
                                     );
                                 });
                                 if !m.content.trim().is_empty() {
-                                    ui.label(
-                                        egui::RichText::new(
-                                            m.content.chars().take(220).collect::<String>(),
-                                        )
-                                        .weak(),
-                                    );
+                                    // DOS RENGLONES Y NO 220 CARACTERES: ver
+                                    // `adelanto`. La tarjeta tiene que medir lo
+                                    // mismo con una memoria de una línea que con
+                                    // la cabecera de un PDF ingerido, o la lista
+                                    // no se puede recorrer.
+                                    adelanto(ui, &m.content, 2);
                                 }
                                 // ETIQUETAS COMO CHIPS Y NO COMO UNA CADENA.
                                 // Salían tal cual venían de la base —

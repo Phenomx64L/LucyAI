@@ -3259,6 +3259,16 @@ const FILA_ETIQUETA: f32 = 0.55;
 /// líneas sin perder nada; un botón encogido deja de poder pulsarse.
 const FILA_CONTROL_MIN: f32 = 220.0;
 
+/// El aire por lado de una fila de ajuste.
+///
+/// Es lo que la banda de 50 le deja a un texto de dos líneas, y sale de la
+/// misma cuenta que lo fijó: 12×1,45 + 2 de separación + 11×1,45 = 35,4 px de
+/// texto en 50 de banda, o sea 7,3 por lado. La banda de 32 con una línea da lo
+/// mismo. Escrito así y no como «7.3» porque el día que cambie un tamaño de
+/// fuente esto se ajusta solo. Ver `fila`.
+const FILA_AIRE: f32 =
+    (50.0 - (theme::linea(theme::FS_FOOTNOTE) + 2.0 + theme::linea(theme::FS_CAPTION))) / 2.0;
+
 /// Lo que se le reserva al botón de las filas de Mantenimiento.
 ///
 /// Más estrecho que [`FILA_CONTROL_MIN`] porque ahí el control es un botón solo
@@ -3378,12 +3388,7 @@ fn fila(
     //
     // Cincuenta iguala las dos en 7,3 por lado. La de una línea NO se toca:
     // subirla a 36 le daría 9,3 y volvería a descompensar, en el otro sentido.
-    let texto_alto = if sub.is_some() {
-        theme::linea(theme::FS_FOOTNOTE) + 2.0 + theme::linea(theme::FS_CAPTION)
-    } else {
-        theme::linea(theme::FS_FOOTNOTE)
-    };
-    let alto = if sub.is_some() { 50.0 } else { 32.0 };
+    let base: f32 = if sub.is_some() { 50.0 } else { 32.0 };
     // DOS MITADES CON ANCHO FIJO, y ninguna puede empujar a la otra.
     //
     // Aquí hubo antes un reparto de derecha a izquierda —el control primero, la
@@ -3408,6 +3413,29 @@ fn fila(
     let total = ui.available_width();
     let w_control = FILA_CONTROL_MIN.max(total * (1.0 - FILA_ETIQUETA)).min(total - 80.0);
     let w_etiqueta = (total - w_control - GAP).max(60.0);
+    // ── EL ALTO SE MIDE, QUE ERA FIJO ───────────────────────────────────────
+    //
+    // Era `if sub { 50 } else { 32 }`, y la etiqueta ENVUELVE —es lo que
+    // permite que el control tenga su mínimo—. El cálculo de arriba hace el caso
+    // de dos líneas, y con tres no caben: 12×1,45 + 2 + 2×(11×1,45) son unos 51
+    // píxeles en una banda de 50. Lo enseñó la captura de Configuración el
+    // 8-nov-2026, con la tercera línea de «Tema» y de «Idioma» metida en la fila
+    // de debajo.
+    //
+    // Se mide como lo va a pintar `Label` —la misma fuente, el mismo ancho de
+    // envoltura— y la banda crece lo que haga falta, con el mismo aire por lado
+    // que la de dos líneas. Nunca baja de la base: así las filas normales no
+    // cambian ni un píxel.
+    let mide = |t: &str, fs: f32| {
+        ui.fonts(|f| {
+            f.layout(t.to_string(), egui::FontId::proportional(fs), egui::Color32::WHITE, w_etiqueta)
+                .size()
+                .y
+        })
+    };
+    let texto_alto = mide(etiqueta, theme::FS_FOOTNOTE)
+        + sub.map_or(0.0, |s| 2.0 + mide(s, theme::FS_CAPTION));
+    let alto = base.max(texto_alto + 2.0 * FILA_AIRE);
     ui.allocate_ui_with_layout(
         egui::vec2(total, alto),
         egui::Layout::left_to_right(egui::Align::Center),
@@ -3419,6 +3447,14 @@ fn fila(
                 egui::Layout::top_down(egui::Align::LEFT),
                 |ui| {
                     ui.set_max_width(w_etiqueta);
+                    // Y MÍNIMO, que faltaba. Sin él la columna solo consumía lo
+                    // que ocupara el texto, y el control empezaba justo después
+                    // de la etiqueta: medido el 8-nov-2026, en una fila de 700
+                    // con la etiqueta «Etiqueta» el control veía 616 px desde
+                    // x=84, no 315 desde x=385. Cada fila arrancaba su control en
+                    // un sitio distinto según lo larga que fuera su etiqueta, que
+                    // es el dentado de la captura de Configuración.
+                    ui.set_min_width(w_etiqueta);
                     ui.spacing_mut().item_spacing.y = 2.0;
                     // CENTRADA A MANO, y hace falta. El bloque se pide con la
                     // altura EXACTA de la banda y con `top_down`, así que no
@@ -3732,7 +3768,23 @@ fn segmentado(
             } else {
                 activo as f32
             };
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            // ── CON SU ANCHO EXACTO, NO CON TODO EL QUE QUEDA ─────────────────
+            //
+            // Era `ui.with_layout(left_to_right)`, que se queda con TODO el ancho
+            // disponible y coloca las opciones desde su borde izquierdo. Dentro
+            // del reparto de derecha a izquierda de `fila`, eso pintaba el grupo
+            // lejos del borde: medido el 8-nov-2026 en una fila de 700, la última
+            // píldora acababa en 348, 470 o 534 según tuviera dos, tres o cinco
+            // opciones, y todas empezaban en x≈166, DENTRO de la columna de la
+            // etiqueta. En la captura de Configuración eran cuatro bordes
+            // derechos distintos, a entre 154 y 300 px del de los demás controles.
+            //
+            // La prueba que debía verlo —`los_controles_de_una_columna_acaban_…`—
+            // medía el rectángulo del `scope` que envolvía al control, que sí
+            // llegaba a 700, y no dónde se pintaba. Ver
+            // `el_segmentado_se_pinta_pegado_al_borde_de_su_columna`.
+            let grupo = egui::vec2(n as f32 * w + (n as f32 - 1.0) * 2.0, SEG_H);
+            ui.allocate_ui_with_layout(grupo, egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 let mut primero: Option<egui::Rect> = None;
                 for (i, o) in opciones.iter().enumerate() {
                     let on = i == activo;
@@ -4201,6 +4253,27 @@ fn set_motion(on: bool) {
     MOTION.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Si se anima al arrancar, a partir de lo guardado y de `LUCY_NO_MOTION`.
+///
+/// ── LA VARIABLE NO HACÍA NADA DESDE EL PRIMER ARRANQUE ──────────────────────
+///
+/// Se leía SOLO cuando `app.ron` no tenía `lucy.motion`, y `save()` la escribe
+/// siempre: después del primer cierre, la variable de entorno ya no se miraba
+/// nunca. Comprobado el 8-nov-2026 en este equipo —`"lucy.motion": "true"` en el
+/// fichero— y descubierto porque invalidó una medida: arranqué con la variable
+/// puesta para medir el tablero sin animaciones y las animaciones seguían ahí.
+///
+/// Y es la ÚNICA puerta que hay para quien necesita menos movimiento —egui no
+/// expone `prefers-reduced-motion`—, y la fila de Configuración lo promete:
+/// «LUCY_NO_MOTION=1 las apaga al arrancar». Así que la variable MANDA cuando
+/// está, y lo guardado manda cuando no.
+fn motion_inicial(guardado: Option<&str>, entorno: Option<&str>) -> bool {
+    if entorno == Some("1") {
+        return false;
+    }
+    guardado.is_none_or(|v| v == "true")
+}
+
 /// La opacidad de entrada de algo que acaba de aparecer, de 0 a 1.
 ///
 /// NO SE USA `animate_bool_with_time` PARA ESTO, y ahí había un fallo silencioso:
@@ -4224,6 +4297,48 @@ fn entrada(ctx: &egui::Context, id: egui::Id, dur: f32) -> f32 {
         ctx.request_repaint();
     }
     theme::ease_out(t)
+}
+
+/// Desliza un valor hacia `objetivo` en un tiempo PROPORCIONAL al salto.
+///
+/// ── EL TABLERO PASABA EL 65 % DEL TIEMPO ANIMANDO ───────────────────────────
+///
+/// Las tres cifras grandes se deslizaban `DUR_CIFRA` —0,65 s— hacia cada valor
+/// nuevo, y el equipo se mide cada segundo: la CPU cambia siempre, así que el
+/// tablero repintaba a la velocidad del monitor dos tercios de cada segundo,
+/// para siempre, más las treinta y dos barras de hilos y los tres medidores.
+/// Medido el 8-nov-2026: con «Animaciones» apagadas el tablero bajaba de 14,9 a
+/// 11,0 puntos de un núcleo con el panel a 60 Hz, y el mismo tablero había dado
+/// 43–48 puntos en otra medida de esa sesión, con el panel en otro estado.
+///
+/// Un salto pequeño se anima poco y uno grande entero: «19 → 21 %» dura una
+/// décima de lo que dura «19 → 60 %». Se sigue viendo que la cifra se movió
+/// —que es por lo que existe la animación, dice `DUR_CIFRA`— y el tablero deja
+/// de vivir repintando.
+///
+/// ── LA DURACIÓN SE GUARDA CON EL OBJETIVO ───────────────────────────────────
+///
+/// `animate_value_with_time` usa la duración EN CADA FOTOGRAMA para calcular por
+/// dónde va —es un `remap` sobre `0..=duración`—, no solo al empezar. Calculada
+/// otra vez en el fotograma siguiente contra el objetivo nuevo daría cero, y con
+/// cero egui salta al final: la animación duraría un fotograma.
+fn anima_salto(ctx: &egui::Context, id: egui::Id, objetivo: f32, base: f32, salto_pleno: f32) -> f32 {
+    if !motion() {
+        return objetivo;
+    }
+    let clave = id.with("salto");
+    let guardado: Option<(f32, f32)> = ctx.data(|d| d.get_temp(clave));
+    let dur = match guardado {
+        Some((t, d)) if t == objetivo => d,
+        anterior => {
+            let d = anterior.map_or(base, |(t, _)| {
+                base * ((objetivo - t).abs() / salto_pleno.max(f32::EPSILON)).clamp(0.0, 1.0)
+            });
+            ctx.data_mut(|m| m.insert_temp(clave, (objetivo, d)));
+            d
+        }
+    };
+    ctx.animate_value_with_time(id, objetivo, dur)
 }
 
 /// Lo mismo, escalonado: cada elemento de una lista entra un poco después que el
@@ -4407,12 +4522,9 @@ fn sparkline(ui: &mut egui::Ui, w: f32, h: f32, data: &[f32], color: egui::Color
 /// grande se ven pesadas, y son las que más a menudo cambian.
 fn meter(ui: &mut egui::Ui, w: f32, h: f32, frac: f32, color: egui::Color32, key: &str, dur: f32) {
     let frac = frac.clamp(0.0, 1.0);
-    let shown = if motion() {
-        ui.ctx()
-            .animate_value_with_time(egui::Id::new(("meter", key)), frac, dur)
-    } else {
-        frac
-    };
+    // Proporcional al salto: un 20 % de la barra es un salto entero. Ver
+    // `anima_salto`.
+    let shown = anima_salto(ui.ctx(), egui::Id::new(("meter", key)), frac, dur, 0.20);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
     let r = egui::Rounding::same(h / 2.0);
     ui.painter().rect_filled(rect, r, theme::bg4());
@@ -4420,6 +4532,169 @@ fn meter(ui: &mut egui::Ui, w: f32, h: f32, frac: f32, color: egui::Color32, key
         let fill = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width() * shown, rect.height()));
         ui.painter().rect_filled(fill, r, color);
     }
+}
+
+/// Un adelanto del contenido, en un número fijo de renglones como mucho.
+///
+/// ── UNA TARJETA DE MEMORIA MEDÍA 350 PX ─────────────────────────────────────
+///
+/// Medido sobre la captura del 8-nov-2026: con 105 memorias cabían DOS en una
+/// ventana de 2.052 px, o sea cincuenta y tres pantallas para recorrer la lista.
+/// El adelanto era `content.chars().take(220)`, y 220 caracteres de un PDF
+/// ingerido traen dentro sus saltos de línea: ocho renglones, con el pie de
+/// copyright del fabricante y cortado a media frase sin puntos suspensivos.
+///
+/// Es el mismo fallo que la tira de auditoría del tablero, y se arregla igual:
+/// los blancos se juntan con `una_linea` —lo que sigue siendo cierto del texto
+/// es su contenido, no su maquetación— y el recorte lo hace egui al maquetar,
+/// que es quien sabe lo que cabe. El tope de renglones hace que la tarjeta mida
+/// lo mismo con cualquier contenido, que es lo que permite recorrer una lista.
+fn adelanto(ui: &mut egui::Ui, texto: &str, filas: usize) {
+    let mut job = egui::text::LayoutJob::simple(
+        una_linea(texto),
+        egui::FontId::proportional(theme::FS_FOOTNOTE),
+        theme::txt2(),
+        ui.available_width(),
+    );
+    // `overflow_character` ya es `Some('…')` de serie: el recorte se ve.
+    job.wrap.max_rows = filas.max(1);
+    ui.add(egui::Label::new(job));
+}
+
+/// El texto del chip que cuelga de una respuesta con comandos propuestos.
+///
+/// ── MANDABA A UN PANEL VACÍO ────────────────────────────────────────────────
+///
+/// «1 comando propuesto — apruébalo en el panel de Plan» con el panel diciendo
+/// «Sin plan todavía», los dos en la misma captura del 8-nov-2026. La causa es
+/// que se guardan cosas distintas: la CONVERSACIÓN se persiste en `app.ron`
+/// —título y mensajes, ver `save`— y el `Workspace` vive en memoria y no tiene
+/// clave. El chip se pinta contando las etiquetas del texto del mensaje, que
+/// sobrevive; el paso al que apunta, no.
+///
+/// NO SE PERSISTE EL PLAN, y no es pereza: un paso lleva su visto bueno dentro
+/// (`PlanStep::aprobado`), y devolver al arranque siguiente una aprobación dada
+/// antes de un cierre —que a lo mejor fue un cuelgue— es exactamente lo que
+/// `save` se niega a hacer con el modo automático, dos líneas más arriba y por
+/// el mismo motivo.
+///
+/// Así que lo que se arregla es la PROMESA: si el paso ya no está, el chip lo
+/// dice en vez de señalar un sitio donde no hay nada. Y vale para las dos
+/// formas de quedarse sin plan, la del reinicio y la de vaciarlo a mano.
+fn chip_de_comandos(n: usize, pausa: Option<&str>, hay_plan: bool) -> String {
+    // EL MOTIVO MANDA SOBRE EL TEXTO GENÉRICO. «Apruébalo en el panel» es cierto
+    // y no explica nada; con el automático encendido, lo que hace falta saber es
+    // POR QUÉ no lo tomó.
+    if let Some(m) = pausa {
+        return m.to_string();
+    }
+    match (n, hay_plan) {
+        (1, true) => i18n::tr("1 comando propuesto — apruébalo en el panel de Plan").to_string(),
+        (n, true) => i18n::trf(
+            "{n} comandos propuestos — apruébalos en el panel de Plan",
+            &[("n", &n.to_string())],
+        ),
+        (1, false) => i18n::tr("1 comando propuesto — ya no está en el panel; pídeselo otra vez")
+            .to_string(),
+        (n, false) => i18n::trf(
+            "{n} comandos propuestos — ya no están en el panel; pídeselos otra vez",
+            &[("n", &n.to_string())],
+        ),
+    }
+}
+
+/// Qué se mide en este fotograma: `(vigilar, refrescar el tablero)`.
+///
+/// ── DOS PREGUNTAS QUE ESTABAN PEGADAS ───────────────────────────────────────
+///
+/// La regla era «solo se mide lo que se está mirando», y para pintar es la regla
+/// buena: la tabla de procesos despierta el pool de `rayon` que trae `sysinfo`
+/// —32 hilos en esta máquina— cada tres segundos, y eso son 10,7 puntos de un
+/// núcleo medidos CON LA VENTANA MINIMIZADA y el tablero como vista activa: la
+/// condición miraba la vista y no si se veía.
+///
+/// Pero la misma condición tapaba lo que vigila, y vigilar no es pintar: el
+/// historial, el vigilante que avisa de un servicio caído y la ronda de los
+/// equipos remotos se paraban al cambiar de pestaña. Ver `vigilar`.
+fn que_se_mide(vista: View, minimizada: bool) -> (bool, bool) {
+    (true, vista == View::Dashboard && !minimizada)
+}
+
+/// La pista del compositor que cabe entera en `ancho`.
+///
+/// ── EN EL CARRIL SE LEÍA «Escribe una» ──────────────────────────────────────
+///
+/// Era una sola frase para los dos compositores —el ancho de Terminal IA y el
+/// del carril de Lucy, de 384 px— y la pista de un `TextEdit` de egui no lleva
+/// puntos suspensivos: se corta donde acaba el campo. En las ocho capturas del
+/// 8-nov-2026, el carril enseñaba una frase partida a media palabra en todas las
+/// pantallas de la aplicación.
+///
+/// Se MIDE con la fuente del campo en vez de decidirlo por el ancho del carril:
+/// la frase cambia de largo con el idioma —«Schreib einen Befehl…» no mide lo que
+/// «Type a command…»— y lo que decide es si cabe, no dónde está el compositor.
+fn pista_compositor(ui: &egui::Ui, ancho: f32) -> &'static str {
+    let fuente = egui::FontId::proportional(theme::FS_BODY);
+    let mide = |t: &str| {
+        ui.fonts(|f| f.layout_no_wrap(t.to_string(), fuente.clone(), egui::Color32::WHITE).size().x)
+    };
+    [
+        i18n::tr("Escribe una orden…   ·   Shift+Enter = salto de línea"),
+        i18n::tr("Escribe una orden…"),
+    ]
+    .into_iter()
+    .find(|t| mide(t) <= ancho)
+    .unwrap_or_else(|| i18n::tr("Escribe…"))
+}
+
+/// «se llena en ~N días», solo si el disco de verdad está subiendo.
+///
+/// ── DECÍA «se llena en ~11304 días» ─────────────────────────────────────────
+///
+/// Captura del tablero, 8-nov-2026: treinta y un años, con el mismo peso que «se
+/// llena esta tarde», y con la cabecera de la MISMA pantalla diciendo «C:\
+/// estable». Las dos frases salían del mismo objeto: la tendencia ya había
+/// decidido que el disco no subía —por debajo de `UMBRAL_DISCO`, 0,2 puntos al
+/// día— y la tarjeta proyectaba igual con una pendiente que la tendencia había
+/// dado por ruido.
+///
+/// Así que se proyecta solo con `Rumbo::Sube`. Con ese umbral la proyección más
+/// larga posible ronda los doscientos días desde el 58 %, que sigue siendo una
+/// respuesta a «¿esto cabe en el mantenimiento?».
+fn cuando_se_llena(t: &lucy_core::history::Tendencia, pct: f32) -> Option<String> {
+    if t.rumbo != lucy_core::history::Rumbo::Sube {
+        return None;
+    }
+    t.dias_hasta(pct, 100.0)
+        .map(|dias| i18n::trf("se llena en ~{dias} días", &[("dias", &format!("{dias:.0}"))]))
+}
+
+/// La cabecera de la tira de alertas: «⚠ 1 crítica · 2 avisos».
+///
+/// DECÍA «⚠ 1 avisos». Lo enseñó la captura del tablero el 8-nov-2026, con un
+/// servicio caído: la plantilla no tenía rama singular. Y la de las críticas
+/// decía «· 0 avisos» cuando todas eran críticas. Es la primera línea que se lee
+/// cuando algo va mal, y un plural sin resolver ahí se lee como una plantilla a
+/// medio rellenar.
+///
+/// Con el mismo patrón que «1 servicio con fallo de arranque»: el singular es su
+/// propia clave, porque en cada idioma es una frase distinta y no una `s` menos.
+fn cabecera_alertas(criticas: usize, avisos: usize) -> String {
+    let cuenta = |n: usize, uno: &'static str, varios: &'static str| {
+        if n == 1 {
+            i18n::tr(uno).to_string()
+        } else {
+            i18n::trf(varios, &[("n", &n.to_string())])
+        }
+    };
+    let mut partes = Vec::new();
+    if criticas > 0 {
+        partes.push(cuenta(criticas, "1 crítica", "{n} críticas"));
+    }
+    if avisos > 0 || criticas == 0 {
+        partes.push(cuenta(avisos, "1 aviso", "{n} avisos"));
+    }
+    format!("⚠ {}", partes.join(" · "))
 }
 
 /// Alto de un chip de alerta, y el hueco entre filas de chips.
@@ -4942,6 +5217,29 @@ fn lista_vacia(ui: &mut egui::Ui, mensaje: &str) {
 /// cosas. Lo que cambia es que deja de ser de los carriles del workspace y pasa a
 /// ser la de cualquier módulo.
 fn estado_vacio(ui: &mut egui::Ui, icono: icons::Icon, titulo: &str, pista: &str) {
+    estado_vacio_con(ui, icono, titulo, pista, None);
+}
+
+/// Lo mismo, con el botón de lo que la pista pide. Devuelve si se pulsó.
+///
+/// ── LA PISTA DECÍA QUÉ PULSAR Y NO DEJABA PULSARLO ──────────────────────────
+///
+/// Medido sobre las capturas del 8-nov-2026, con la ventana maximizada a 3876:
+/// en Compliance y en Inventario el texto dice «Pulsa Escanear…» en el centro y
+/// el botón está en la esquina superior derecha, a unos 2.400 px. Son las dos
+/// pantallas que un operador ve vacías la primera vez que entra, y la única
+/// acción que tienen está lo más lejos posible de donde se explica.
+///
+/// El botón de la esquina SE QUEDA: es donde se busca cuando ya se conoce la
+/// pantalla, y es el que sirve para volver a escanear con la lista llena. Este
+/// es el de la primera vez.
+fn estado_vacio_con(
+    ui: &mut egui::Ui,
+    icono: icons::Icon,
+    titulo: &str,
+    pista: &str,
+    accion: Option<&str>,
+) -> bool {
     // ── CENTRADO A SECAS, Y LA VUELTA QUE DI PARA LLEGAR AQUI ─────────────
     //
     // Llegue a escribir tres versiones de esto creyendo que el bloque salia al
@@ -4959,6 +5257,7 @@ fn estado_vacio(ui: &mut egui::Ui, icono: icons::Icon, titulo: &str, pista: &str
     // Se queda la forma simple. Las otras dos no arreglaban nada porque no habia
     // nada que arreglar.
     ui.add_space(30.0);
+    let mut pulsado = false;
     ui.vertical_centered(|ui| {
         icons::show(ui, icono, 26.0, theme::faint());
         ui.add_space(8.0);
@@ -4978,7 +5277,20 @@ fn estado_vacio(ui: &mut egui::Ui, icono: icons::Icon, titulo: &str, pista: &str
                     .color(theme::faint()),
             );
         }
+        if let Some(etiqueta) = accion {
+            ui.add_space(14.0);
+            // El mismo botón de acento que el de la esquina, para que se lea
+            // como la misma acción y no como una segunda distinta.
+            let b = egui::Button::new(
+                egui::RichText::new(etiqueta).size(theme::FS_CAPTION).color(theme::acc_ink()),
+            )
+            .fill(theme::acc())
+            .rounding(egui::Rounding::same(theme::R_SM))
+            .min_size(egui::vec2(104.0, 26.0));
+            pulsado = ui.add(b).clicked();
+        }
     });
+    pulsado
 }
 
 /// El estado vacío de un carril del workspace: el glifo en su baldosa, el
@@ -7116,14 +7428,10 @@ impl App {
         // fábrica. Se deja dicho en vez de borrar la línea a secas, porque el
         // sitio natural para leer un ajuste guardado ES éste y quien venga a
         // añadir el siguiente va a mirar aquí.
-        set_motion(
-            storage
-                .and_then(|s| s.get_string(K_MOTION))
-                .map_or_else(
-                    || std::env::var("LUCY_NO_MOTION").unwrap_or_default() != "1",
-                    |v| v == "true",
-                ),
-        );
+        set_motion(motion_inicial(
+            storage.and_then(|s| s.get_string(K_MOTION)).as_deref(),
+            std::env::var("LUCY_NO_MOTION").ok().as_deref(),
+        ));
         let privacy = storage
             .and_then(|s| s.get_string(K_PRIVACY))
             .map(|v| v == "true")
@@ -8386,17 +8694,21 @@ impl eframe::App for App {
                 live = true;
             }
         }
-        // Solo se mide lo que se está mirando. Refrescar métricas mientras el
-        // usuario lee el chat gasta CPU para pintar algo que no está en pantalla
-        // — y en una app que vive abierta todo el día eso se nota en la batería.
-        if self.view == View::Dashboard {
+        // Lo que solo sirve para PINTAR se mide solo cuando se está mirando; lo
+        // que VIGILA, siempre. Ver `que_se_mide`.
+        let minimizada = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+        let (vigila, tablero) = que_se_mide(self.view, minimizada);
+        if vigila {
+            self.vigilar(false);
+        }
+        if tablero {
             // El reloj de la entrada arranca al ENTRAR en la vista, no al
             // arrancar la app: la V2 monta el componente cada vez, y volver al
             // dashboard vuelve a armarlo delante de ti.
             if self.dash_shown.is_none() {
                 self.dash_shown = Some(now);
             }
-            self.refresh_system(false);
+            self.refresh_tablero(false);
         } else {
             self.dash_shown = None;
         }
@@ -10178,6 +10490,8 @@ impl App {
                         // media frase. Es lo que se veía. Con esta línea, el
                         // texto apunta a un sitio que existe.
                         if !code_gen && shown.commands > 0 {
+                            // ¿SIGUE AHÍ EL PASO AL QUE APUNTA? Ver `chip_de_comandos`.
+                            let hay_plan = !self.tabs[self.tab].ws.plan.is_empty();
                             ui.add_space(6.0);
                             egui::Frame::none()
                                 .fill(theme::acc_bg())
@@ -10187,22 +10501,11 @@ impl App {
                                     ui.spacing_mut().item_spacing.x = 7.0;
                                     icons::show(ui, icons::Icon::Terminal, 13.0, theme::acc());
                                     ui.label(
-                                        egui::RichText::new(match (&pausa, shown.commands) {
-                                            // EL MOTIVO MANDA SOBRE EL TEXTO
-                                            // GENÉRICO. «Apruébalo en el panel»
-                                            // es cierto y no explica nada; con el
-                                            // automático encendido, lo que hace
-                                            // falta saber es POR QUÉ no lo tomó.
-                                            (Some(m), _) => m.clone(),
-                                            (None, 1) => i18n::tr(
-                                                "1 comando propuesto — apruébalo en el panel de Plan",
-                                            )
-                                            .to_string(),
-                                            (None, n) => i18n::trf(
-                                                "{n} comandos propuestos — apruébalos en el panel de Plan",
-                                                &[("n", &n.to_string())],
-                                            ),
-                                        })
+                                        egui::RichText::new(chip_de_comandos(
+                                            shown.commands,
+                                            pausa.as_deref(),
+                                            hay_plan,
+                                        ))
                                         .size(theme::FS_CAPTION)
                                         // En ámbar cuando es una negativa: el
                                         // acento dice «esto está bien», y una
@@ -10621,7 +10924,7 @@ impl App {
                                     egui::Modifiers::SHIFT,
                                     egui::Key::Enter,
                                 ))
-                                .hint_text(i18n::tr("Escribe una orden…   ·   Shift+Enter = salto de línea"))
+                                .hint_text(pista_compositor(ui, field_w))
                                 .desired_width(field_w)
                                 .desired_rows(lineas)
                                 .frame(false)
@@ -13363,13 +13666,14 @@ impl App {
                     ),
                     "",
                 );
-            } else {
-                estado_vacio(
-                    ui,
-                    View::Compliance.icon(),
-                    i18n::tr("Sin escanear todavía"),
-                    i18n::tr("Pulsa Escanear para pasar los controles CIS a este equipo."),
-                );
+            } else if estado_vacio_con(
+                ui,
+                View::Compliance.icon(),
+                i18n::tr("Sin escanear todavía"),
+                i18n::tr("Pulsa Escanear para pasar los controles CIS a este equipo."),
+                Some(i18n::tr("⟳  Escanear")),
+            ) {
+                self.cmp_escanear();
             }
             return;
         }
@@ -13570,6 +13874,30 @@ impl App {
     /// — es lo que hace el botón ↻, que debe dar datos frescos ahora y no
     /// "dentro de 27 segundos".
     fn refresh_system(&mut self, force: bool) {
+        self.vigilar(force);
+        self.refresh_tablero(force);
+    }
+
+    /// Lo que se mide SIEMPRE, mire el operador donde mire.
+    ///
+    /// ── ESTO SOLO CORRÍA CON EL TABLERO DELANTE ─────────────────────────────
+    ///
+    /// Todo vivía en `refresh_system`, y `refresh_system` solo se llamaba con
+    /// `self.view == View::Dashboard`. O sea que la muestra por minuto del
+    /// historial, el vigilante local —el que manda los avisos de Windows— y la
+    /// ronda remota, cuyo comentario dice que corre «mire el operador donde
+    /// mire», se paraban en cuanto el operador abría Terminal IA. Medido el
+    /// 8-nov-2026 en la base: 99 muestras locales en treinta días, y las de ese
+    /// día caían exactamente en los minutos en que el tablero estuvo delante,
+    /// con huecos justo donde se miraba otra vista. Las tendencias —«CPU
+    /// estable», «se llena en»— salían de los ratos sueltos en que alguien miró.
+    ///
+    /// CUESTA POCO Y POR ESO VA SIEMPRE: el refresco del equipo son 0,65 ms por
+    /// segundo, medidos con `cuanto_cuesta_el_tablero`; la sonda de servicios
+    /// —que el vigilante necesita para saber qué se cayó— corre en su hilo cada
+    /// treinta segundos. Lo caro, que es lo que solo sirve para pintar, se queda
+    /// en `refresh_tablero`.
+    fn vigilar(&mut self, force: bool) {
         if force || self.sys_last.elapsed() >= Duration::from_millis(1000) {
             self.sys.refresh(); // el % de CPU es el delta desde el último refresco
             self.net = self.sys.net_rate();
@@ -13670,6 +13998,40 @@ impl App {
             }
         }
 
+        // ── servicios: EN OTRO HILO ──────────────────────────────────────────
+        //
+        // Lanzar PowerShell tarda cientos de milisegundos y esto corría en el
+        // hilo de interfaz: cada 30 segundos la ventana se quedaba clavada. En
+        // una aplicación cuya razón de ser es que el WebView se congelaba, meter
+        // una congelación propia es el peor error posible.
+        //
+        // El hilo manda el resultado por un canal y `pump_services` lo recoge
+        // cuando llega. De paso, `svc_rx.is_some()` es "hay una sonda en curso",
+        // que es lo que anima el botón de refresco.
+        #[cfg(windows)]
+        //
+        // CADA TREINTA SEGUNDOS CON EL TABLERO DELANTE, CADA MINUTO SIN ÉL. Desde
+        // que esto corre siempre —ver `vigilar`—, fuera del tablero solo lo lee
+        // el vigilante, que pasa una vez por minuto: lanzar PowerShell el doble
+        // de veces para que nadie lo mire sería gastar por gastar.
+        let cada = if self.dash_shown.is_some() { 30 } else { VIGILANTE_CADA_SECS as u64 };
+        if self.svc_rx.is_none() && (force || self.svc_last.elapsed() >= Duration::from_secs(cada)) {
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                // Un fallo NO se propaga: lanzar PowerShell puede fallar por
+                // política del equipo, y eso no debe vaciar un dashboard cuyo
+                // resto de datos es correcto. Se manda `None` y quien recibe
+                // conserva la última lista buena.
+                let _ = tx.send(lucy_core::system::down_services(12).ok());
+            });
+            self.svc_rx = Some(rx);
+            self.svc_last = Instant::now();
+        }
+    }
+
+    /// Lo que solo sirve para pintar el tablero: el resumen del historial, la
+    /// tabla de procesos y la tira de auditoría. Ver `que_se_mide`.
+    fn refresh_tablero(&mut self, force: bool) {
         // El resumen del historial, cada cinco minutos. Lee hasta cuarenta y
         // tres mil filas y ajusta una recta por métrica: es barato, pero no
         // sesenta veces por segundo para enseñar una frase que cambia una vez
@@ -13714,30 +14076,6 @@ impl App {
         if force || self.tab_aud_last.elapsed() >= LV_POLL {
             self.tab_aud_last = Instant::now();
             self.tira_auditoria();
-        }
-
-        // ── servicios: EN OTRO HILO ──────────────────────────────────────────
-        //
-        // Lanzar PowerShell tarda cientos de milisegundos y esto corría en el
-        // hilo de interfaz: cada 30 segundos la ventana se quedaba clavada. En
-        // una aplicación cuya razón de ser es que el WebView se congelaba, meter
-        // una congelación propia es el peor error posible.
-        //
-        // El hilo manda el resultado por un canal y `pump_services` lo recoge
-        // cuando llega. De paso, `svc_rx.is_some()` es "hay una sonda en curso",
-        // que es lo que anima el botón de refresco.
-        #[cfg(windows)]
-        if self.svc_rx.is_none() && (force || self.svc_last.elapsed() >= Duration::from_secs(30)) {
-            let (tx, rx) = std::sync::mpsc::channel();
-            std::thread::spawn(move || {
-                // Un fallo NO se propaga: lanzar PowerShell puede fallar por
-                // política del equipo, y eso no debe vaciar un dashboard cuyo
-                // resto de datos es correcto. Se manda `None` y quien recibe
-                // conserva la última lista buena.
-                let _ = tx.send(lucy_core::system::down_services(12).ok());
-            });
-            self.svc_rx = Some(rx);
-            self.svc_last = Instant::now();
         }
     }
 
@@ -14069,10 +14407,14 @@ impl App {
                 // Cuenta desde cero al entrar y se desliza al nuevo valor en
                 // cada sondeo, como el `tweened` de la V2: una cifra que salta
                 // de golpe se lee como texto estático que alguien reemplazó.
-                let shown = ui.ctx().animate_value_with_time(
+                // Veinte puntos son un salto entero; dos, una décima. Ver
+                // `anima_salto`, que es donde se fue el 65 % del tiempo.
+                let shown = anima_salto(
+                    ui.ctx(),
                     egui::Id::new(("kpi", k.title)),
                     k.value,
-                    if motion() { theme::DUR_CIFRA } else { 0.0 },
+                    theme::DUR_CIFRA,
+                    20.0,
                 );
                 // ── PROPORCIONAL, QUE ERA MONOESPACIADA ─────────────────
                 //
@@ -14178,15 +14520,11 @@ impl App {
             //
             // Con `motion()` apagado va directa: quien pide menos movimiento no
             // quiere treinta y dos animaciones a la vez.
-            let pct = if motion() {
-                ui.ctx().animate_value_with_time(
-                    egui::Id::new(("hilo", i)),
-                    *pct,
-                    theme::DUR_BASE,
-                )
-            } else {
-                *pct
-            };
+            //
+            // Y PROPORCIONAL AL SALTO, desde el 8-nov-2026: treinta y dos barras
+            // de 200 ms relanzadas cada segundo eran un quinto del tiempo
+            // repintando. Ver `anima_salto`.
+            let pct = anima_salto(ui.ctx(), egui::Id::new(("hilo", i)), *pct, theme::DUR_BASE, 25.0);
             let alto = (TIRA_H * (pct / 100.0).clamp(0.02, 1.0)).max(2.0);
             let barra = egui::Rect::from_min_size(
                 egui::pos2(x, rect.bottom() - alto),
@@ -14895,20 +15233,7 @@ impl App {
                         .iter()
                         .filter(|a| a.nivel == lucy_core::thresholds::Nivel::Critico)
                         .count();
-                    let cabecera = if criticas > 0 {
-                        i18n::trf(
-                            "⚠ {criticas} críticas · {avisos} avisos",
-                            &[
-                                ("criticas", &criticas.to_string()),
-                                ("avisos", &(alerts.len() - criticas).to_string()),
-                            ],
-                        )
-                    } else {
-                        i18n::trf(
-                            "⚠ {avisos} avisos",
-                            &[("avisos", &alerts.len().to_string())],
-                        )
-                    };
+                    let cabecera = cabecera_alertas(criticas, alerts.len() - criticas);
                     let cab_w = alerta_ancho(ui, &cabecera) + 8.0;
 
                     // LA ALTURA SE MIDE, no se estima. Ver `alertas_filas`: la
@@ -15055,14 +15380,7 @@ impl App {
                                         .discos
                                         .iter()
                                         .find(|(m, _)| *m == d.mount)
-                                        .and_then(|(_, t)| {
-                                            t.dias_hasta(pct, 100.0).map(|dias| {
-                                                i18n::trf(
-                                                    "se llena en ~{dias} días",
-                                                    &[("dias", &format!("{dias:.0}"))],
-                                                )
-                                            })
-                                        })
+                                        .and_then(|(_, t)| cuando_se_llena(t, pct))
                                         .unwrap_or_default(),
                                     ..Default::default()
                                 },
@@ -17075,6 +17393,169 @@ mod layout {
         })
     }
 
+    #[test]
+    fn el_adelanto_mide_lo_mismo_con_una_linea_que_con_un_pdf_entero() {
+        // La memoria que lo enseñó: la cabecera de un PDF ingerido, con sus
+        // saltos de línea dentro de los 220 caracteres que se recortaban.
+        let pdf = "«ga7_10_1_user_guide.pdf» está ingerido.\n\nGoAnywhere MFT User\nGuide\n\n\
+                   Version 7.10.1\n\nCopyright Terms and Conditions\n\n\
+                   Copyright © Fortra, LLC and its group of companies.\n\nTodos los derechos.";
+        let corta = "El servidor de impresión es SRV-04.";
+        // Se lee del GALLEY, no del texto: `Galley::text()` devuelve el original
+        // aunque se pinte recortado —lo comprobé buscando ahí los puntos
+        // suspensivos y encontrando el PDF entero—, y la marca de que algo se
+        // quedó fuera es `elided`.
+        let medir = |t: &str| {
+            let _g = turno_del_acento();
+            let ctx = egui::Context::default();
+            theme::apply(&ctx);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 400.0))),
+                ..Default::default()
+            };
+            let (mut alto, mut recortado, mut saltos) = (0.0_f32, false, false);
+            for _ in 0..2 {
+                let salida = ctx.run(input.clone(), |ctx| {
+                    egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| {
+                        adelanto(ui, t, 2);
+                    });
+                });
+                alto = 0.0;
+                fn recorre(s: &egui::Shape, alto: &mut f32, rec: &mut bool, salt: &mut bool) {
+                    match s {
+                        egui::Shape::Text(t) => {
+                            *alto = alto.max(t.galley.rect.height());
+                            *rec |= t.galley.elided;
+                            *salt |= t.galley.rows.len() > 1
+                                && t.galley.text().contains('\n');
+                        }
+                        egui::Shape::Vec(v) => v.iter().for_each(|s| recorre(s, alto, rec, salt)),
+                        _ => {}
+                    }
+                }
+                recortado = false;
+                saltos = false;
+                for cs in &salida.shapes {
+                    recorre(&cs.shape, &mut alto, &mut recortado, &mut saltos);
+                }
+            }
+            (alto, recortado, saltos)
+        };
+        let linea = theme::linea(theme::FS_FOOTNOTE);
+        let (a, _, saltos) = medir(pdf);
+        let (b, _, _) = medir(corta);
+        assert!(a <= 2.0 * linea + 2.0, "el adelanto del PDF ocupa {a} px, más de dos renglones");
+        assert!(a - b <= linea + 1.0, "una memoria larga mide {a} y una corta {b}");
+        // Los saltos no sobreviven: lo que se adelanta es el contenido, no su
+        // maquetación. Con ellos dentro, los 220 caracteres de antes eran ocho
+        // renglones.
+        assert!(!saltos, "el adelanto trae los saltos del PDF dentro");
+        // Y con el trozo entero —el de arriba es solo su cabecera— se recorta, y
+        // egui lo dice con sus puntos suspensivos.
+        let (c, recortado, _) = medir(&pdf.repeat(4));
+        assert!(c <= 2.0 * linea + 2.0, "ni con el PDF entero se queda en dos: {c}");
+        assert!(recortado, "se queda en dos renglones sin marcar que falta texto");
+    }
+
+    #[test]
+    fn memoria_adelanta_con_tope_y_no_con_un_recorte_de_caracteres() {
+        // La prueba de arriba mira el AYUDANTE. Ésta, que la lista lo use: con
+        // `take(220)` en el sitio de la llamada, aquélla seguía en verde y la
+        // tarjeta volvía a medir ocho renglones. Guardia de fuente, con lo que
+        // eso vale — ve la llamada, no lo que se pinta.
+        let fuente = include_str!("vista_memoria.rs");
+        assert!(fuente.contains("adelanto(ui, &m.content, 2);"), "la lista no usa `adelanto`");
+        let recorte = format!("{}(220)", "chars().take");
+        assert!(
+            !fuente.contains(&recorte),
+            "la lista sigue recortando por caracteres, que es lo que medía 350 px"
+        );
+    }
+
+    #[test]
+    fn una_pantalla_vacia_trae_su_boton_pegado_a_la_frase_que_lo_pide() {
+        // LA CAPTURA: «Pulsa Escanear…» en el centro de Compliance y el botón
+        // en la esquina de arriba a la derecha, a unos 2.400 px en una ventana
+        // de 3.876. Se mira la PINTURA: que el botón exista —el relleno de
+        // acento, que es lo que `pintura` reconoce— y que caiga debajo de la
+        // pista, no en otra punta.
+        let pista = "Pulsa Escanear para pasar los controles CIS a este equipo.";
+        let (botones, textos) = pintura(700.0, |ui| {
+            estado_vacio_con(ui, icons::Icon::Shield, "Sin escanear todavía", pista, Some("Escanear"));
+        });
+        assert_eq!(botones.len(), 1, "el estado vacío no pinta su botón");
+        let p = textos
+            .iter()
+            .find(|(t, _)| t == pista)
+            .map(|(_, r)| *r)
+            .expect("no se pintó la pista");
+        let b = botones[0];
+        assert!(b.top() >= p.bottom(), "el botón se pinta encima de la pista");
+        assert!(
+            b.top() - p.bottom() < 40.0,
+            "el botón queda a {:.0} px de la frase que lo pide",
+            b.top() - p.bottom()
+        );
+        // Y sin acción no hay botón: los demás estados vacíos no cambian.
+        let (sin, _) = pintura(700.0, |ui| {
+            estado_vacio(ui, icons::Icon::Shield, "Sin memorias todavía", "aquí no hay nada que pulsar");
+        });
+        assert!(sin.is_empty(), "un estado vacío sin acción pinta un botón");
+    }
+
+    #[test]
+    fn compliance_e_inventario_ofrecen_la_accion_que_su_pista_pide() {
+        // La prueba de arriba mira el AYUDANTE; ésta, que las dos pantallas que
+        // tenían el defecto lo usen con su acción. Es una guardia de fuente —no
+        // se puede montar un `App` sin almacenamiento— y lo que ve es que la
+        // llamada lleva una etiqueta, no que el botón haga lo que dice.
+        for (fichero, fuente, pista) in [
+            ("main.rs", crate::fuente_sin_pruebas::produccion(include_str!("main.rs")),
+             "Pulsa Escanear para pasar los controles CIS a este equipo."),
+            ("vista_inventario.rs", include_str!("vista_inventario.rs").to_string(),
+             "Pulsa Escanear para hacerle una foto a este equipo."),
+        ] {
+            let tras = fuente.split(pista).nth(1).unwrap_or_else(|| panic!("{fichero}: no está la pista"));
+            let hasta = &tras[..tras.len().min(140)];
+            assert!(
+                hasta.contains("Some(i18n::tr(\"⟳  Escanear\"))"),
+                "{fichero}: la pista pide pulsar Escanear y no ofrece el botón: {hasta}"
+            );
+        }
+    }
+
+    #[test]
+    fn el_segmentado_se_pinta_pegado_al_borde_de_su_columna() {
+        // LO QUE LA PRUEBA DE ARRIBA NO VEÍA. Aquella mide el `scope` que envuelve
+        // al control, y el `scope` sí llegaba al borde; las píldoras se pintaban
+        // a cientos de píxeles —348, 470 y 534 en una fila de 700—, y empezando
+        // dentro de la columna de la etiqueta. Aquí se mira dónde cae la píldora
+        // encendida: la ÚLTIMA opción tiene que tocar el borde, y la PRIMERA no
+        // puede entrar en el texto.
+        const COL: f32 = 700.0;
+        let etiqueta = COL - FILA_CONTROL_MIN.max(COL * (1.0 - FILA_ETIQUETA)) - GAP;
+        for (ancho, ops) in [
+            (180.0, vec!["Activado", "Apagado"]),
+            (300.0, vec!["Oscuro", "Claro", "Del sistema"]),
+            (360.0, vec!["Esmeralda", "Cian", "Violeta", "Magenta", "Grafito"]),
+        ] {
+            let (ultima, _) = pintura_en_fila(COL, ancho, &ops, ops.len() - 1);
+            assert!(
+                (COL - ultima.right()).abs() <= SEG_PAD + 2.0,
+                "{} opciones: la última acaba en {} y la columna en {COL}",
+                ops.len(),
+                ultima.right()
+            );
+            let (primera, _) = pintura_en_fila(COL, ancho, &ops, 0);
+            assert!(
+                primera.left() >= etiqueta,
+                "{} opciones: la primera empieza en {}, dentro de la etiqueta (hasta {etiqueta})",
+                ops.len(),
+                primera.left()
+            );
+        }
+    }
+
     fn pintura_segmentado(
         ancho: f32,
         opciones: &[&str],
@@ -17573,6 +18054,47 @@ mod layout {
         v
     }
 
+    /// El valor que da `anima_salto` a los `t` segundos de cambiar de `de` a `a`.
+    fn salto_a_los(de: f32, a: f32, base: f32, pleno: f32, t: f64) -> f32 {
+        let ctx = egui::Context::default();
+        let id = egui::Id::new(("prueba-salto", de.to_bits(), a.to_bits()));
+        let mut o = 0.0;
+        // Un fotograma con el valor de partida, el cambio en t=1, y otro
+        // fotograma `t` segundos después.
+        for (reloj, objetivo) in [(0.0, de), (1.0, a), (1.0 + t, a)] {
+            let input = egui::RawInput { time: Some(reloj), ..Default::default() };
+            let _ = ctx.run(input, |c| o = anima_salto(c, id, objetivo, base, pleno));
+        }
+        o
+    }
+
+    #[test]
+    fn un_salto_pequeno_se_anima_poco_y_uno_grande_entero() {
+        let _g = MOV.lock().unwrap_or_else(|e| e.into_inner());
+        set_motion(true);
+        // La CPU de un segundo a otro: 19 → 21. Con la duración entera, a los
+        // 100 ms la cifra iría por la sexta parte del camino; proporcional, ya
+        // ha llegado y el tablero deja de repintar.
+        let pequeno = salto_a_los(19.0, 21.0, theme::DUR_CIFRA, 20.0, 0.1);
+        assert_eq!(pequeno, 21.0, "un salto de dos puntos sigue animando a los 100 ms");
+        // Y uno grande se sigue viendo entero: a los 100 ms va de camino.
+        let grande = salto_a_los(19.0, 60.0, theme::DUR_CIFRA, 20.0, 0.1);
+        assert!(grande > 19.0 && grande < 60.0, "el salto grande no se anima: {grande}");
+        // Al final llega, también el grande.
+        assert_eq!(salto_a_los(19.0, 60.0, theme::DUR_CIFRA, 20.0, 1.0), 60.0);
+    }
+
+    #[test]
+    fn la_duracion_del_salto_no_se_pierde_al_segundo_fotograma() {
+        // La trampa de `animate_value_with_time`: usa la duración en CADA
+        // fotograma. Recalculada contra el objetivo ya alcanzado daría cero, y
+        // con cero egui salta al final — un salto grande duraría un fotograma.
+        let _g = MOV.lock().unwrap_or_else(|e| e.into_inner());
+        set_motion(true);
+        let a_mitad = salto_a_los(0.0, 100.0, theme::DUR_CIFRA, 20.0, 0.2);
+        assert!(a_mitad < 100.0, "el salto grande terminó de golpe: {a_mitad}");
+    }
+
     #[test]
     fn una_entrada_empieza_en_cero_y_llega_a_uno() {
         // EL FALLO QUE ESTO CAZA. Las dos entradas que ya existían usaban
@@ -17597,6 +18119,20 @@ mod layout {
             c.animate_bool_with_time(egui::Id::new("prueba-vieja"), true, theme::DUR_BASE)
         });
         assert_eq!(viejo[0], 1.0, "si esto cambia, `entrada` ya no hace falta");
+    }
+
+    #[test]
+    fn la_variable_de_entorno_apaga_las_animaciones_aunque_haya_algo_guardado() {
+        // EL FALLO: con `lucy.motion` en `app.ron` —que es siempre, después del
+        // primer cierre— la variable no se miraba. Es el caso normal, no uno raro.
+        assert!(!motion_inicial(Some("true"), Some("1")), "lo guardado tapa la variable");
+        assert!(!motion_inicial(None, Some("1")));
+        // Sin la variable, manda lo guardado; sin nada, se anima.
+        assert!(!motion_inicial(Some("false"), None));
+        assert!(motion_inicial(Some("true"), None));
+        assert!(motion_inicial(None, None));
+        // Y solo «1» la enciende, como dice la fila: un `0` no apaga nada.
+        assert!(motion_inicial(Some("true"), Some("0")));
     }
 
     #[test]
@@ -17691,6 +18227,104 @@ mod layout {
         let sin = fila_medida(560.0, "Equipo", None, 100.0).height();
         let con = fila_medida(560.0, "Equipo", Some("el nombre de esta máquina"), 100.0).height();
         assert!(con > sin, "con explicación no creció: {sin} -> {con}");
+    }
+
+    #[test]
+    fn una_explicacion_de_tres_lineas_no_se_come_el_separador() {
+        // EL FALLO DE LA CAPTURA, visto de cerca: la banda medía 50 fija y la
+        // explicación envolvía a tres líneas. egui deja crecer la banda, así que
+        // la fila de debajo no se pisa —una primera versión de esta prueba miraba
+        // eso y la mutación sobrevivía—; lo que pasa es que el texto se come TODO
+        // el aire de abajo y el separador le cruza los descendentes. «ayuda; las
+        // demás van en camino» y «mucha gente los tiene cruzados», en Idioma y
+        // en Tema.
+        //
+        // Se MIRA LA PINTURA: dónde acaba el texto y por dónde pasa la línea. Los
+        // textos no están en la tabla de traducción, así que salen igual en
+        // cualquier idioma activo.
+        let sub = "una explicación larga que tiene que envolver a tres líneas o más en una \
+                   columna estrecha, como la del tema o la del idioma en Configuración, \
+                   que es donde se vio: con la tercera línea metida en la fila de debajo";
+        let (_, textos) = pintura(440.0, |ui| {
+            ui.scope(|ui| {
+                ui.set_width(440.0);
+                // Como dentro de `panel`, que es donde viven las filas: sin
+                // espacio entre elementos, el separador cae en el borde.
+                ui.spacing_mut().item_spacing.y = 0.0;
+                fila(ui, "Fila de prueba", Some(sub), false, |ui| {
+                    ui.allocate_exact_size(egui::vec2(200.0, 24.0), egui::Sense::hover());
+                });
+                fila(ui, "Fila siguiente", None, true, |ui| {
+                    ui.allocate_exact_size(egui::vec2(200.0, 24.0), egui::Sense::hover());
+                });
+            });
+        });
+        let rect = |t: &str| {
+            textos.iter().find(|(x, _)| x == t).map(|(_, r)| *r).unwrap_or_else(|| {
+                panic!("no se pintó «{t}»: {:?}", textos.iter().map(|(x, _)| x).collect::<Vec<_>>())
+            })
+        };
+        let explicacion = rect(sub);
+        // Que el caso sea el de verdad: si no envuelve a tres, no prueba nada.
+        let linea = theme::linea(theme::FS_CAPTION);
+        assert!(explicacion.height() > 2.5 * linea, "no envolvió a tres líneas: {}", explicacion.height());
+        let siguiente = rect("Fila siguiente");
+        // El separador de la primera fila: la línea horizontal que pasa entre
+        // el final de la explicación y la fila siguiente.
+        let separador = separadores(440.0, |ui| {
+            ui.scope(|ui| {
+                ui.set_width(440.0);
+                // Como dentro de `panel`, que es donde viven las filas: sin
+                // espacio entre elementos, el separador cae en el borde.
+                ui.spacing_mut().item_spacing.y = 0.0;
+                fila(ui, "Fila de prueba", Some(sub), false, |ui| {
+                    ui.allocate_exact_size(egui::vec2(200.0, 24.0), egui::Sense::hover());
+                });
+            });
+        })
+        .into_iter()
+        .find(|y| *y > explicacion.top())
+        .expect("la fila no pintó su separador");
+        assert!(
+            separador - explicacion.bottom() >= FILA_AIRE - 1.0,
+            "el separador pasa a {:.1} px del texto: se come el aire de abajo",
+            separador - explicacion.bottom()
+        );
+        assert!(separador <= siguiente.top(), "el separador cae dentro de la fila de debajo");
+    }
+
+    /// Las alturas de las líneas horizontales que pinta `add`.
+    fn separadores(ancho: f32, add: impl Fn(&mut egui::Ui)) -> Vec<f32> {
+        let _t = turno_del_acento();
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(ancho + 400.0, 600.0))),
+            ..Default::default()
+        };
+        let mut ys = Vec::new();
+        for _ in 0..2 {
+            ys.clear();
+            let salida = ctx.run(input.clone(), |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| {
+                    ui.set_max_width(ancho);
+                    add(ui);
+                });
+            });
+            fn recorre(s: &egui::Shape, ys: &mut Vec<f32>) {
+                match s {
+                    egui::Shape::LineSegment { points, .. } if (points[0].y - points[1].y).abs() < 0.5 => {
+                        ys.push(points[0].y)
+                    }
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| recorre(s, ys)),
+                    _ => {}
+                }
+            }
+            for cs in &salida.shapes {
+                recorre(&cs.shape, &mut ys);
+            }
+        }
+        ys
     }
 
     #[test]
@@ -18058,6 +18692,141 @@ mod teclado {
         let atajo = eframe::egui::KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter);
         assert_eq!(atajo.logical_key, Key::Enter);
         assert!(atajo.modifiers.shift);
+    }
+}
+
+#[cfg(test)]
+mod textos_del_tablero {
+    use super::*;
+
+    #[test]
+    fn un_aviso_se_dice_en_singular() {
+        // «⚠ 1 avisos», en la captura del tablero. La comprobación no depende
+        // del idioma activo —otras pruebas lo cambian sin cerrojo—: la cabecera de
+        // uno tiene que ser distinta de la de dos con el número cambiado, que es
+        // exactamente lo que era cuando solo había plantilla de plural.
+        let uno = cabecera_alertas(0, 1);
+        let dos = cabecera_alertas(0, 2);
+        assert_ne!(uno, dos.replace('2', "1"), "el singular es el plural con otro número");
+        let una = cabecera_alertas(1, 0);
+        assert_ne!(una, cabecera_alertas(2, 0).replace('2', "1"), "lo mismo con las críticas");
+    }
+
+    #[test]
+    fn si_todo_es_critico_no_se_anuncian_cero_avisos() {
+        // Decía «⚠ 2 críticas · 0 avisos». Una parte a cero no se dice.
+        assert!(!cabecera_alertas(2, 0).contains('·'), "{}", cabecera_alertas(2, 0));
+        assert!(cabecera_alertas(2, 3).contains('·'), "con las dos hay separador");
+    }
+
+    #[test]
+    fn la_pista_del_compositor_cabe_entera_en_su_campo() {
+        // Se mide con las fuentes de verdad, en un contexto de egui: lo que se
+        // quiere fijar es que la pista NO se corte, y eso solo lo dice el ancho
+        // del texto ya maquetado.
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let mut res: Vec<(f32, &str, f32)> = Vec::new();
+        // Dos pasadas: en la primera el atlas de fuentes se está montando.
+        for _ in 0..2 {
+            res.clear();
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    for w in [140.0_f32, 260.0, 900.0] {
+                        let p = pista_compositor(ui, w);
+                        let m = ui.fonts(|f| {
+                            f.layout_no_wrap(
+                                p.to_string(),
+                                egui::FontId::proportional(theme::FS_BODY),
+                                egui::Color32::WHITE,
+                            )
+                            .size()
+                            .x
+                        });
+                        res.push((w, p, m));
+                    }
+                });
+            });
+        }
+        for (w, p, m) in &res {
+            assert!(m <= w, "«{p}» mide {m} en un campo de {w}: se corta");
+        }
+        assert_eq!(
+            res[2].1,
+            i18n::tr("Escribe una orden…   ·   Shift+Enter = salto de línea"),
+            "con sitio de sobra, la pista entera"
+        );
+    }
+
+    fn tendencia(rumbo: lucy_core::history::Rumbo, por_dia: f32) -> lucy_core::history::Tendencia {
+        lucy_core::history::Tendencia { rumbo, por_dia, span_secs: 7 * 86_400, muestras: 10_000 }
+    }
+
+    #[test]
+    fn el_vigilante_y_el_historial_no_dependen_de_la_vista() {
+        // Antes las dos cosas iban pegadas a «el tablero está delante»: 99
+        // muestras en treinta días, y ningún aviso con Terminal IA abierta.
+        for v in View::ALL {
+            for minimizada in [false, true] {
+                assert!(que_se_mide(v, minimizada).0, "deja de vigilar en {}", v.label());
+            }
+        }
+    }
+
+    #[test]
+    fn lo_que_solo_sirve_para_pintar_no_se_mide_minimizado() {
+        // 10,7 puntos de un núcleo con la ventana minimizada: la tabla de
+        // procesos despertando treinta y dos hilos para pintar algo invisible.
+        assert!(que_se_mide(View::Dashboard, false).1);
+        assert!(!que_se_mide(View::Dashboard, true).1, "pinta minimizado");
+        assert!(!que_se_mide(View::TerminalIa, false).1, "pinta el tablero sin verlo");
+    }
+
+    #[test]
+    fn el_chip_no_manda_a_un_panel_vacio() {
+        // LA CAPTURA: «apruébalo en el panel de Plan» y, al lado, «Sin plan
+        // todavía». Se guarda la conversación y no el workspace, así que el chip
+        // sobrevive al reinicio y el paso al que apunta no.
+        let con = chip_de_comandos(1, None, true);
+        let sin = chip_de_comandos(1, None, false);
+        assert_ne!(con, sin, "dice lo mismo con plan y sin plan");
+        assert!(con.contains("panel de Plan"), "{con}");
+        assert!(!sin.contains("apruébalo"), "sigue mandando a aprobar lo que no está: {sin}");
+        // El plural, por los dos lados.
+        assert_ne!(chip_de_comandos(3, None, false), chip_de_comandos(1, None, false));
+        // Y el motivo del automático manda sobre los cuatro textos: es lo único
+        // que explica POR QUÉ no se tomó el comando.
+        assert_eq!(chip_de_comandos(1, Some("Llevas $5 y el tope está en $5"), true),
+                   "Llevas $5 y el tope está en $5");
+        assert_eq!(chip_de_comandos(2, Some("motivo"), false), "motivo");
+    }
+
+    #[test]
+    fn el_hay_plan_del_chip_sale_del_plan_de_verdad() {
+        // LO PIDIÓ UNA MUTACIÓN QUE SOBREVIVIÓ: con `let hay_plan = true;` en el
+        // sitio de la llamada, la prueba de arriba seguía en verde y el chip
+        // volvía a mandar al panel vacío. Probar la función pura no prueba lo
+        // que se le pasa.
+        //
+        // Es una guardia de FUENTE, con lo que eso vale: ve que el argumento
+        // sale del plan, no que el plan sea el de la pestaña que se está
+        // pintando. Lo que no se puede mirar desde aquí —montar un `App` pide
+        // almacenamiento— se queda sin mirar, y queda dicho.
+        let fuente = crate::fuente_sin_pruebas::produccion(include_str!("main.rs"));
+        let decl = fuente.split("let hay_plan = ").nth(1).expect("el chip ya no mira el plan");
+        let decl = &decl[..decl.find(';').unwrap_or(decl.len())];
+        assert!(decl.contains("ws.plan"), "`hay_plan` no sale del plan: {decl}");
+    }
+
+    #[test]
+    fn un_disco_estable_no_se_llena_en_treinta_anos() {
+        // La captura: «C:\ estable» en la cabecera y «se llena en ~11304 días» en
+        // la tarjeta, con la misma tendencia detrás. 0,0037 puntos al día desde
+        // el 58 % son esos 11.304 días.
+        use lucy_core::history::Rumbo;
+        assert_eq!(cuando_se_llena(&tendencia(Rumbo::Estable, 0.0037), 58.0), None);
+        // Y el que sube de verdad, sí: la pregunta que la tarjeta contesta.
+        assert!(cuando_se_llena(&tendencia(Rumbo::Sube, 0.5), 87.0).is_some());
     }
 }
 
@@ -21307,9 +22076,17 @@ mod la_pausa_del_automatico {
             fuente.contains("let pausa = if Some(i) == ultima_lucy {"),
             "la pausa se pinta sin mirar si es la ultima respuesta"
         );
+        // Y QUE ESA PAUSA LLEGUE AL CHIP. Era el literal del `match` entero, y
+        // se rompio al sacar el texto a `chip_de_comandos` sin que cambiara nada
+        // de lo que esta guardia defiende. Lo que importa es que al chip se le
+        // pase LA PAUSA, no la forma de escribirlo: que el motivo mande sobre el
+        // texto generico ya lo prueba `el_chip_no_manda_a_un_panel_vacio`,
+        // ejecutandolo.
+        let llamada = fuente.split("chip_de_comandos(").nth(1).expect("el chip no se pinta");
         assert!(
-            fuente.contains("egui::RichText::new(match (&pausa, shown.commands) {"),
-            "el chip no lee la pausa de este mensaje"
+            llamada[..llamada.len().min(120)].contains("pausa"),
+            "el chip no lee la pausa de este mensaje: {}",
+            &llamada[..llamada.len().min(120)]
         );
     }
 }
