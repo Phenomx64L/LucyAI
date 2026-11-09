@@ -51,8 +51,28 @@ pub fn normalize(cmd: &str) -> String {
         s = pct.replace_all(&s, *valor).into_owned();
         s = env.replace_all(&s, *valor).into_owned();
     }
+    // LA EXTENSIÓN DEL BINARIO, y este disfraz no lo ponía nadie de fuera: lo
+    // ponía el propio Lucy. `shell::tag_to_script` envuelve `<EXECUTE_REG>` en
+    // `reg.exe …`, `<EXECUTE_NETSH>` en `netsh.exe …` y `<EXECUTE_WMIC>` en
+    // `wmic.exe …`, y la lista dice `reg\s+delete`, `netsh\s+interface`,
+    // `sc\s+stop`: después de «reg» viene un punto, no un espacio.
+    //
+    // Medido el 8-nov-2026 con los envoltorios reales: `reg.exe delete
+    // HKLM\SOFTWARE\Cosa /f`, `netsh.exe interface set interface Ethernet
+    // disable`, `sc.exe stop WinDefend` y `net.exe user eve P@ss /add` salían los
+    // cuatro `false`. O sea que la etiqueta que el prompt manda usar SIEMPRE para
+    // el registro era la forma de que un borrado del registro corriera solo.
+    s = EXTENSION.replace_all(&s, "$1").into_owned();
     s
 }
+
+/// `reg.exe` → `reg`, `C:\Windows\System32\sc.exe` → `C:\Windows\System32\sc`.
+///
+/// Solo detrás de algo que parece un nombre de programa y delante de un final de
+/// palabra: no se trata de reescribir rutas, se trata de que la lista vea el
+/// verbo que de verdad se va a ejecutar.
+static EXTENSION: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)\b([a-z][\w-]*)\.exe\b").expect("regex de extensión"));
 
 /// La comilla invertida de PowerShell y el acento circunflejo de cmd.
 ///
@@ -124,21 +144,51 @@ static ENTORNO: Lazy<Vec<(Regex, Regex, &'static str)>> = Lazy::new(|| {
 ///
 /// No se reordena ni se "limpia": cada trozo entró por algo que pasó. Tocarla
 /// para que quede bonita es cómo se pierde el motivo por el que estaba.
+///
+/// ── ONCE DE ESTAS ALTERNATIVAS NO CASABAN NUNCA ─────────────────────────────
+///
+/// La lista era UNA cadena cruda partida en líneas con una contrabarra al final
+/// de cada una. En una cadena normal de Rust eso es una continuación; en una
+/// CRUDA no se procesa ningún escape, así que la contrabarra y el salto se
+/// quedaban dentro, y para el motor de expresiones `\` + salto es un salto de
+/// línea literal que el texto tenía que contener. La última alternativa de cada
+/// línea solo casaba si la palabra iba seguida de un salto.
+///
+/// Medido el 8-nov-2026, todas `false`: `Clear-EventLog -LogName Security`,
+/// `Enable-PSRemoting -Force`, `Clear-Disk -Number 1 -RemoveData`, `diskpart /s
+/// x.txt`, `iex $payload`, `wget http://x/y`, `reboot`, `dd if=/dev/zero
+/// of=/dev/sda`, `systemctl stop sshd`, `Disable-WindowsOptionalFeature …` y
+/// `Disable-NetAdapter -Name Ethernet`. Y el test de descargar-y-ejecutar no lo
+/// veía porque su `iex` casaba por el `DownloadString` de al lado.
+///
+/// `concat!` de trozos crudos: cada línea sigue siendo la que era, sin la
+/// contrabarra. Hay un test que recorre `src/` buscando esta forma.
 static DESTRUCTIVO: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(
-        r"(?i)(?:netsh\s+interface|Set-NetAdapter|Remove-|Stop-Service|Restart-Service|Disable-\
-|Set-Service|Set-ItemProperty|Invoke-WmiMethod|Uninstall-\w+|Reset-\w+|Disable-NetAdapter\
-|reg\s+(?:delete|add)\b|net\s+(?:stop|user|group|localgroup)|Clear-EventLog\
-|wevtutil\s+(?:cl|clear-log)\b|Restart-Computer|Stop-Computer|Enable-PSRemoting\
-|Set-ExecutionPolicy|Format-Volume|Initialize-Disk|Clear-Disk\
-|(?:C:\\Windows\\System32|System32\\\\?)|\bshutdown\b|\breboot\b\
-|\bsc\s+(?:delete|stop|config)\b|\btaskkill\b|\bkill\s+-9\b|\brm\s+-rf\b|\bdd\s+if=\
-|\bmkfs|\bfdisk\b|\bformat\s+[A-Za-z]:|\bsystemctl\s+(?:stop|disable|mask|reset)\b\
-|\biptables\s+-F\b|\b(?:del|erase)\s|\brmdir\b|\brd\s+/|vssadmin\s+delete|\bdiskpart\b\
-|\bcipher\s+/w|Invoke-WebRequest|Invoke-RestMethod|\biwr\b|\birm\b|\bcurl\b|\bwget\b\
-|DownloadString|DownloadFile|DownloadData|Net\.WebClient|Invoke-Expression|\biex\b\
-|Start-BitsTransfer|\bbitsadmin\b|certutil[^\n]*-urlcache)",
-    )
+    Regex::new(concat!(
+        r"(?i)(?:netsh\s+interface|Set-NetAdapter|Remove-|Stop-Service|Restart-Service|Disable-",
+        r"|Set-Service|Set-ItemProperty|Invoke-WmiMethod|Uninstall-\w+|Reset-\w+|Disable-NetAdapter",
+        r"|reg\s+(?:delete|add)\b|net\s+(?:stop|user|group|localgroup)|Clear-EventLog",
+        r"|wevtutil\s+(?:cl|clear-log)\b|Restart-Computer|Stop-Computer|Enable-PSRemoting",
+        r"|Set-ExecutionPolicy|Format-Volume|Initialize-Disk|Clear-Disk",
+        r"|(?:C:\\Windows\\System32|System32\\\\?)|\bshutdown\b|\breboot\b",
+        r"|\bsc\s+(?:delete|stop|config)\b|\btaskkill\b|\bkill\s+-9\b|\brm\s+-rf\b|\bdd\s+if=",
+        r"|\bmkfs|\bfdisk\b|\bformat\s+[A-Za-z]:|\bsystemctl\s+(?:stop|disable|mask|reset)\b",
+        r"|\biptables\s+-F\b|\b(?:del|erase)\s|\brmdir\b|\brd\s+/|vssadmin\s+delete|\bdiskpart\b",
+        r"|\bcipher\s+/w|Invoke-WebRequest|Invoke-RestMethod|\biwr\b|\birm\b|\bcurl\b|\bwget\b",
+        r"|DownloadString|DownloadFile|DownloadData|Net\.WebClient|Invoke-Expression|\biex\b",
+        r"|Start-BitsTransfer|\bbitsadmin\b|certutil[^\n]*-urlcache",
+        // ── LO QUE ENTRA POR `<EXECUTE_WMIC>` ───────────────────────────────
+        //
+        // La etiqueta existe y no había nada en la lista que la mirara.
+        // `wmic shadowcopy delete` es el borrado de instantáneas de siempre por
+        // otra puerta —`vssadmin delete` sí estaba—, y `process call create` es
+        // ejecutar un programa cualquiera sin que se lea cuál.
+        r"|\bwmic\b[^\n]*\b(?:delete|call\s+(?:create|terminate|uninstall))\b",
+        // Las copias de seguridad y el arranque: lo que el ransomware toca antes
+        // de cifrar, y lo que deja una máquina remota sin volver a arrancar.
+        r"|\bwbadmin\s+delete\b|\bbcdedit\s+/(?:set|delete|deletevalue)\b",
+        r")",
+    ))
     .expect("regex de comandos destructivos")
 });
 
@@ -233,6 +283,106 @@ mod tests {
         assert!(!is_destructive(""));
         assert!(!is_destructive("   "));
     }
+
+    #[test]
+    fn cada_trozo_de_la_lista_casa_en_una_sola_linea() {
+        // Los once que la contrabarra dentro de la cadena cruda dejaba muertos:
+        // solo casaban si la palabra iba seguida de un salto de línea, y un
+        // comando de una línea —que es casi todos— no lo lleva.
+        for c in [
+            "Clear-EventLog -LogName Security",
+            "Enable-PSRemoting -Force",
+            "Clear-Disk -Number 1 -RemoveData",
+            "diskpart /s particion.txt",
+            "iex $payload",
+            "wget http://x.tld/y",
+            "reboot",
+            "dd if=/dev/zero of=/dev/sda",
+            "systemctl stop sshd",
+            "Disable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol",
+            "Disable-NetAdapter -Name Ethernet",
+        ] {
+            assert!(is_destructive(c), "pasó sin preguntar: {c}");
+        }
+    }
+
+    #[test]
+    fn la_etiqueta_que_manda_el_prompt_no_es_un_disfraz() {
+        // Lo que de verdad llega aquí desde `<EXECUTE_REG>`, `<EXECUTE_NETSH>`
+        // y `<EXECUTE_WMIC>`: el envoltorio de `shell::tag_to_script` pone el
+        // binario con su extensión, y la lista buscaba el verbo detrás de un
+        // espacio. Se construyen con la función real para que un cambio en el
+        // envoltorio se note aquí.
+        use crate::tags::TagKind as K;
+        for (k, c) in [
+            (K::ExecuteReg, r"delete HKLM\SOFTWARE\Cosa /f"),
+            (K::ExecuteReg, r"add HKLM\Software\Microsoft\Windows\CurrentVersion\Run /v x /d C:\x.exe /f"),
+            (K::ExecuteNetsh, "interface set interface Ethernet disable"),
+            (K::ExecuteWmic, "shadowcopy delete"),
+            (K::ExecuteWmic, r#"process call create "C:\x.exe""#),
+            (K::Execute, "sc.exe stop WinDefend"),
+            (K::ExecuteCmd, "sc.exe config WinDefend start= disabled"),
+            (K::ExecuteCmd, "net.exe user eve P@ss /add"),
+        ] {
+            let s = crate::shell::tag_to_script(k, c).expect("es una ejecución");
+            assert!(is_destructive(&s), "pasó sin preguntar: {s}");
+        }
+    }
+
+    #[test]
+    fn ninguna_expresion_cruda_lleva_una_continuacion_dentro() {
+        // LA CLASE ENTERA, no solo la lista de aquí. Una contrabarra al final de
+        // línea dentro de `r"…"` no continúa nada: se queda en el patrón como un
+        // salto literal, y sin la bandera `x` el texto tiene que contenerlo.
+        //
+        // SE MIRAN TODAS LAS CRUDAS, no solo las que empiezan por `(?`. Así era
+        // la primera versión, y la mutación que devolvía la contrabarra a la
+        // lista la pasó en verde: con `concat!`, solo el primer trozo empieza
+        // por la bandera y los demás empiezan por `|`. La única excepción es la
+        // cruda que EMPIEZA con un salto de línea, que es la forma de los
+        // scripts empotrados —el de Linux de `health.rs` lleva una contrabarra
+        // de continuación de bash, y ésa sí es a propósito—.
+        //
+        // Las agujas se arman en ejecución para que este mismo fichero no case
+        // con sus propios literales.
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let abre = format!("{}{}", 'r', '"');
+        let contra_salto = format!("{}{}", '\\', '\n');
+        let mut miradas = 0;
+        let mut malas = Vec::new();
+        for e in std::fs::read_dir(&dir).expect("src existe") {
+            let ruta = e.expect("entrada").path();
+            if ruta.extension().and_then(|x| x.to_str()) != Some("rs") {
+                continue;
+            }
+            let texto = std::fs::read_to_string(&ruta).expect("se lee").replace("\r\n", "\n");
+            let mut desde = 0;
+            while let Some(i) = texto[desde..].find(&abre) {
+                let ini = desde + i + abre.len();
+                let Some(fin) = texto[ini..].find('"') else { break };
+                let cuerpo = &texto[ini..ini + fin];
+                desde = ini + fin + 1;
+                if cuerpo.starts_with('\n') {
+                    continue;
+                }
+                miradas += 1;
+                let banderas: String = cuerpo
+                    .strip_prefix("(?")
+                    .map(|r| r.chars().take_while(|c| c.is_ascii_alphabetic()).collect())
+                    .unwrap_or_default();
+                if !banderas.contains('x') && cuerpo.contains(&contra_salto) {
+                    malas.push(format!(
+                        "{}: {}",
+                        ruta.file_name().unwrap().to_string_lossy(),
+                        cuerpo.lines().next().unwrap_or("")
+                    ));
+                }
+            }
+        }
+        // Sin esto pasaría también recorriendo una carpeta vacía.
+        assert!(miradas >= 5, "solo vio {miradas} expresiones crudas: ¿miró donde tocaba?");
+        assert!(malas.is_empty(), "contrabarra con salto dentro de una cadena cruda: {malas:#?}");
+    }
 }
 
 /// Verbos y órdenes que SOLO MIRAN. Lista blanca a propósito.
@@ -246,14 +396,20 @@ mod tests {
 /// Así que aquí la lista es blanca y el que no aparece paga tarifa completa. Se
 /// equivoca del lado seguro: como mucho, una investigación se para antes de lo
 /// que podría.
+///
+/// EL MISMO FALLO QUE `DESTRUCTIVO`, del lado inofensivo: cuatro alternativas
+/// —`Format-List`, `Out-String`, `tracert` y `time`— solo casaban seguidas de un
+/// salto de línea, así que `Get-Service | Format-List` pagaba tarifa completa.
+/// Aquí el error hacía la lista MÁS estricta, que es la dirección segura; se
+/// arregla igual porque una lista que no dice lo que pone no se puede revisar.
 static SOLO_MIRA: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(
-        r"(?i)^\s*(?:Get-|Test-|Measure-|Resolve-|Find-|Show-|Compare-|Format-List\b\
-|Format-Table\b|Select-|Where-|Sort-|Group-|ConvertFrom-|Out-String\b\
-|ipconfig\b|systeminfo\b|whoami\b|hostname\b|nslookup\b|ping\b|tracert\b\
-|netstat\b|tasklist\b|query\b|driverquery\b|vol\b|ver\b|date\b|time\b\
-|dir\b|ls\b|type\b|cat\b|more\b|findstr\b|where\b|echo\b)",
-    )
+    Regex::new(concat!(
+        r"(?i)^\s*(?:Get-|Test-|Measure-|Resolve-|Find-|Show-|Compare-|Format-List\b",
+        r"|Format-Table\b|Select-|Where-|Sort-|Group-|ConvertFrom-|Out-String\b",
+        r"|ipconfig\b|systeminfo\b|whoami\b|hostname\b|nslookup\b|ping\b|tracert\b",
+        r"|netstat\b|tasklist\b|query\b|driverquery\b|vol\b|ver\b|date\b|time\b",
+        r"|dir\b|ls\b|type\b|cat\b|more\b|findstr\b|where\b|echo\b)",
+    ))
     .expect("regex de comandos de solo lectura")
 });
 
@@ -323,6 +479,16 @@ mod solo_mira {
     fn un_destructivo_disfrazado_de_consulta_no_cuela() {
         // `is_destructive` manda: si esa lista lo senala, da igual como empiece.
         assert!(!solo_lectura("Get-Content x | Invoke-Expression"));
+    }
+
+    #[test]
+    fn dar_formato_a_lo_que_se_mira_sigue_siendo_mirar() {
+        // Las cuatro que la contrabarra dentro de la cadena cruda dejaba fuera
+        // de la lista blanca: solo valian seguidas de un salto de linea.
+        assert!(solo_lectura("Get-Service | Format-List"));
+        assert!(solo_lectura("Get-Process | Out-String"));
+        assert!(solo_lectura("tracert 8.8.8.8"));
+        assert!(solo_lectura("time /t"));
     }
 }
 
