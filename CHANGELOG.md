@@ -56,6 +56,30 @@ creía; lo que estaba roto era lo que nadie miraba porque todo estaba en verde.
 Nueve de los arreglos de abajo salen de ahí, y cada uno se encontró mirando algo
 —una captura, un contador, la base de datos—, no leyendo el código.
 
+### Feat — las ocho pantallas se pueden medir, y la ventana dejó de esperar a Ollama
+
+Lo primero es la herramienta que faltaba para todo lo demás. Las ocho
+`vista_*.rs` no tenían ni una prueba propia —10.384 líneas— y no era desidia:
+una vista es un método de `App`, y construir una `App` **lanzaba un PowerShell
+de verdad**, leía la base de datos tres veces y arrancaba un hilo. Ninguna
+prueba podía montar una, así que lo que las cubría eran 77 guardias que miran el
+texto del fichero. Ahora se puede construir una Lucy inerte —sin proceso, sin
+consulta y sin tocar estado global— y pintarla en un contexto sin ventana.
+
+Lo primero que salió al usarla: cada pantalla tardaba 2,1 s en pintarse, y la
+cifra no cambiaba con la vista ni con el tamaño, que es la forma de un coste
+fijo y no de un dibujo. Era el constructor, y dentro de él **una petición HTTP a
+Ollama hecha antes del primer fotograma**. O sea que la ventana de Lucy no se
+pintaba hasta que Ollama contestaba: 2,1 s medidos con Ollama corriendo, y los
+cuatro segundos de plazo enteros con Ollama parado o cargando un modelo. Ahora
+va por un hilo, como el resto de las sondas, y la lista de modelos aparece
+cuando llega. El botón de redetectar también: corría en el hilo que pinta.
+
+Y de paso, el arranque pagaba un barrido completo de la tabla de procesos que no
+lee nadie. En total, el constructor pasa de 2,35 s a unos 0,25 s, de los que 240
+ms son la inicialización de los contadores de CPU de Windows y no se pueden
+quitar desde aquí.
+
 ### Fix — el automático corría comandos de evasión y de persistencia sin que nadie los leyera
 
 Entre un comando que propone el modelo y la máquina hay dos puertas: el
