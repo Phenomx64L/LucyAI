@@ -48,6 +48,208 @@ a la derecha** en las siete vistas que no son la suya, así que se le puede preg
 sin irse de donde estás; y **el tablero enseña la auditoría** al lado de los procesos,
 que es la otra mitad de la pregunta que contesta un tablero.
 
+Y una **auditoría interna** del 8 de noviembre, sobre el código entero y con el
+programa delante: ocho pantallas capturadas una a una, el consumo medido por
+proceso y por hilo, y el camino del modelo leído de punta a punta. Lo que salió
+no fue lo que esperaba. Los guardarraíles de inyección están mejor de lo que
+creía; lo que estaba roto era lo que nadie miraba porque todo estaba en verde.
+Nueve de los arreglos de abajo salen de ahí, y cada uno se encontró mirando algo
+—una captura, un contador, la base de datos—, no leyendo el código.
+
+### Fix — el automático corría comandos de evasión y de persistencia sin que nadie los leyera
+
+Entre un comando que propone el modelo y la máquina hay dos puertas: el
+guardarraíl, que pregunta «¿esto es un ataque?», y la lista de lo que no se
+deshace, que pregunta «¿hace falta que alguien lo lea?». Con el automático
+encendido, lo que las dos dejan pasar corre solo. Un instrumento que pasa
+comandos por esas dos puertas exactas dijo que el guardarraíl contestaba
+**«adelante» a los veintidós** que se le pusieron, incluidos los tres de
+ofuscación que su propia cabecera dice marcar.
+
+Y la lista estaba peor: **once de sus entradas no casaban nunca**. Era una cadena
+de texto partida en líneas con una barra al final, y en una cadena cruda de Rust
+eso no une las líneas — la barra y el salto se quedan dentro, así que cada una de
+esas once sólo valía si la palabra iba seguida de un salto de línea. Un comando
+de una línea, que son casi todos, no lo lleva. Entre las once: vaciar un registro
+de eventos, `iex`, `diskpart`, `reboot` y toda la familia `Disable-`. Hay una
+prueba nueva que recorre el núcleo buscando esa forma de escribir.
+
+Y el propio envoltorio de Lucy esquivaba la lista: la etiqueta que el prompt
+manda usar **siempre** para el registro acaba como `reg.exe delete …`, y la lista
+buscaba `reg delete`. Lo mismo con `sc.exe`, `net.exe` y `netsh.exe`.
+
+Ahora el guardarraíl bloquea las órdenes codificadas y los ataques contra el
+escaneo de scripts de Windows, y **pregunta** antes de apagar una defensa, dejar
+algo que arranque solo o tocar cuentas y permisos. NexShell no hacía caso de ese
+«pregunta» —miraba sólo el bloqueo— y ahora lo confirma por las dos puertas, la
+local y la remota, con el motivo de verdad en la franja en vez de «esto no se
+deshace», que era mentira para la mitad de los casos.
+
+### Fix — el guardarraíl bloqueaba sin botón la administración de cada día
+
+La otra mitad del mismo trabajo, y la que decide si un guardarraíl se queda
+encendido. Dos revisiones adversariales pasaron **191 órdenes de administración
+corriente** por las puertas reales y encontraron **45 que se bloqueaban o
+preguntaban de más**; 38 de ellas en bloqueo, que no ofrece botón: el operador no
+podía aprobarlas aunque quisiera.
+
+Eran siempre la forma buena de escribir algo. `cd /d C:\build && rmdir /s /q obj`
+—encadenar con `&&` después de un `cd` es justo lo que evita borrar en el
+directorio equivocado— se leía como evasión. Los bucles de `cmd` de toda la vida,
+`for /l %i in (1,1,254) do @ping …`, también; y mientras tanto la evasión de
+verdad, `for %i in (rd) do %i /s /q`, corría sola, porque el patrón pedía un
+modificador. Sacar el hash de `cmd.exe` tras un incidente se bloqueaba por
+nombrar la ruta. Pedir `http://127.0.0.1/health` se bloqueaba, y con `localhost`
+pasaba. Buscar `FromBase64String` en un log —caza de amenazas de manual— se
+bloqueaba porque la firma casaba dentro del propio patrón de búsqueda. Y
+**encender** la protección en tiempo real preguntaba igual que apagarla, porque
+el patrón miraba el nombre del parámetro y no el valor.
+
+Medido con el mismo instrumento, antes y después: de 45 órdenes normales, **38
+bloqueadas → 0**; de 36 ataques, **1 que corría solo → 0**.
+
+### Fix — con Claude, GPT o Grok, Lucy no podía leer un fichero
+
+El commit que encendió el canal de herramientas decía «el canal declarado en las
+cuatro casas de nube». Estaban la forma de cada casa, el lector de sus llamadas y
+el eco de las respuestas — y faltaba el cable: **sólo la rama de Gemini metía las
+herramientas en la petición**. Con los otros tres, la función que decide se lo
+decía al prompt, así que Lucy leía «tienes herramientas de verdad, LLÁMALAS; no
+las escribas en el texto» y se quedaba sin la lista de etiquetas que sí sabía
+usar. No había forma de que leyera un fichero.
+
+La prueba que debía verlo miraba el TEXTO de la función que manda, no la petición
+que sale. Ahora el cuerpo se arma en una función aparte y la prueba mira el
+cuerpo: que lleve las herramientas en toda casa que sabe declararlas, y que lo
+contestado dentro del turno viaje al final de la conversación.
+
+### Fix — a Anthropic se le pedía un techo de 4.096 fichas, y era el único techo del programa
+
+A Gemini y a los compatibles con OpenAI no se les manda ninguno. O sea que el
+modelo más capaz del catálogo era el único con tope, y bajo. Peor en la
+generación 5: el pensamiento va encendido de serie y **cuenta contra ese mismo
+tope**, así que un Opus 5 en esfuerzo alto podía gastárselo pensando y devolver un
+corte sin una línea de respuesta. Ahora el techo sale de la ficha de cada modelo
+—hasta 128.000— y hay una prueba que exige que todo Claude del catálogo tenga la
+suya.
+
+### Feat — la generación 5.5 de Anthropic, y tres precios que estaban mal
+
+Entran Opus 5.5, Sonnet 5.5, Haiku 5.5 y Fable 5.1, cada uno con sus niveles de
+esfuerzo y con el nivel por defecto que de verdad usa — que cambió: Opus 5.5 y
+Haiku 5.5 van a `medium` sin decir nada, donde Opus 5 iba a `high`. Sonnet 4.5
+queda con su fecha de retirada en el nombre.
+
+Y revisando la tabla de precios contra la del proveedor: **Sonnet 5 se cobraba un
+50 % de más** —3 $/15 $ por millón, la subida anunciada para septiembre y
+cancelada después— y de esa cifra cuelga el tope que apaga el automático, así que
+se apagaba antes de tiempo. Opus 4.5 estaba al triple. Y la caché de la
+generación 5.5 es más barata que la regla de la casa: 0,05× en Opus 5.5 y Sonnet
+5.5, 0,025× en Fable 5.1, donde se cobraba 0,1×.
+
+### Fix — el vigilante y el historial sólo funcionaban con el tablero delante
+
+«Sólo se mide lo que se está mirando» es la regla buena para pintar, y la misma
+condición tapaba lo que **vigila**. El historial del equipo, el vigilante que
+avisa de un servicio caído y la ronda de los equipos remotos —cuyo comentario
+dice que corre «mire el operador donde mire»— se paraban al cambiar de pestaña.
+Comprobado en la base de datos: **99 muestras locales en treinta días**, y las de
+ese día caían exactamente en los minutos en que el tablero estuvo en pantalla.
+Las tendencias que Lucy enseña —«CPU estable», «se llena en»— salían de los ratos
+sueltos en que alguien miró.
+
+Ahora se vigila siempre y se pinta sólo cuando se ve. Medido después: 37 muestras
+en 150 segundos con otra vista delante.
+
+### Fix — el tablero se comía medio núcleo, y seguía comiéndoselo minimizado
+
+Con el tablero en pantalla el proceso gastaba **48–50 % de un núcleo**, de forma
+sostenida; con cualquier otra vista, 0,0 %. Y **27 % con la ventana minimizada**,
+porque la condición miraba la vista y no si se veía: la tabla de procesos
+despertaba cada tres segundos el pool de treinta y dos hilos que trae `sysinfo`
+para pintar algo invisible.
+
+No era la medición: un instrumento que cronometra el tic de un segundo pieza por
+pieza dice que medir el equipo entero cuesta **0,65 ms**. Era el pintado. Las
+cifras grandes se deslizaban 0,65 s hacia cada valor nuevo y el equipo se mide
+cada segundo, así que el tablero repintaba a la velocidad del monitor dos tercios
+de cada segundo, para siempre — más las treinta y dos barras de hilos y los tres
+medidores. Ahora la animación dura **en proporción al salto**: «19 → 21 %» dura
+una décima de lo que dura «19 → 60 %», y se sigue viendo que la cifra se movió,
+que es para lo que está.
+
+Medido con el programa de antes y el de ahora en la misma sesión y el mismo
+panel: tablero de **~50 % a ~23 %**, minimizado de **27,2 % a 4,8 %**.
+
+### Fix — Configuración: las explicaciones se comían el separador y los controles no compartían borde
+
+Dos cosas que se ven en la misma captura. La banda de una fila medía 50 px fijos
+y la explicación **envuelve**: con tres líneas —«Tema» e «Idioma» las tienen— el
+texto se comía todo el aire de abajo y el separador le cruzaba por encima. Ahora
+el alto se mide con la misma fuente y el mismo ancho con que se va a pintar.
+
+Y los controles acababan en cuatro sitios distintos. Medido sobre la captura, en
+una ventana de 3.876: los contadores, las insignias y los botones a 10–13 px del
+borde de la columna, y los segmentados a **154, 210, 257 y 300**. Dos causas: la
+columna de la etiqueta sólo ocupaba lo que midiera su texto, así que cada fila
+arrancaba su control donde acabara su nombre; y el segmentado se quedaba con todo
+el ancho que quedara y pintaba desde su borde izquierdo. La prueba que lleva el
+nombre de esa propiedad medía el hueco reservado, que sí llegaba al borde, y no
+dónde se pintaba. Ahora mide la pintura: después, los trece controles entre 13 y
+17 px.
+
+### Fix — cuatro textos que decían algo que no era
+
+**«1 avisos»**, en la tira de alertas del tablero, que es la primera línea que se
+lee cuando algo va mal; y «2 críticas · 0 avisos» cuando todas eran críticas.
+**«se llena en ~11304 días»** en la tarjeta de disco —treinta y un años, con la
+cabecera de la misma pantalla diciendo «C:\ estable»—, porque la tarjeta
+proyectaba con una pendiente que la tendencia ya había dado por ruido.
+**«Escribe una»**, el marcador del compositor del carril de Lucy, cortado a media
+palabra en las ocho pantallas: era una sola frase para los dos compositores y el
+del carril mide 384 px. Y **`LUCY_NO_MOTION=1` no apagaba nada** desde el primer
+cierre, porque sólo se miraba si el ajuste no estaba en disco y el guardado lo
+escribe siempre — es la única puerta que hay para quien necesita menos
+movimiento, y la fila de Configuración la promete por escrito.
+
+### Fix — el chip mandaba a un panel vacío, y las pantallas vacías no dejaban pulsar lo que pedían
+
+«1 comando propuesto — apruébalo en el panel de Plan» con el panel diciendo «Sin
+plan todavía», los dos en la misma captura. Se guardan cosas distintas: la
+conversación se persiste y el plan vive en memoria. **El plan sigue sin
+persistirse**, y a propósito: un paso lleva su visto bueno dentro, y devolver una
+aprobación dada antes de un cierre —que a lo mejor fue un cuelgue— es justo lo que
+el guardado ya se niega a hacer con el modo automático. Lo que se arregla es la
+promesa: si el paso ya no está, el chip lo dice.
+
+Y en Compliance y en Inventario el texto del centro decía «Pulsa Escanear…»
+mientras el botón estaba en la esquina de arriba a la derecha, a unos 2.400 px en
+una ventana maximizada. Son las dos pantallas que se ven vacías la primera vez
+que se entra. Ahora el estado vacío trae su propio botón debajo de la frase que
+lo pide; el de la esquina se queda, que es donde se busca cuando ya se conoce la
+pantalla.
+
+### Fix — la lista de memorias cabía a dos por pantalla
+
+Con 105 memorias, una tarjeta medía **350 px**: cincuenta y tres pantallas para
+recorrer la lista. El adelanto eran 220 caracteres del contenido, y 220
+caracteres de un PDF ingerido traen dentro sus saltos de línea — ocho renglones,
+con el pie de copyright del fabricante y cortado a media frase sin puntos
+suspensivos. Es el mismo fallo que ya tuvo la tira de auditoría del tablero y se
+arregla igual: los blancos se juntan y el recorte lo hace egui al maquetar, con
+un tope de dos renglones. Ahora caben **cinco** y todas miden lo mismo.
+
+### Fix — tres comentarios del camino del modelo decían cosas que ya no eran ciertas
+
+En un código cuya regla es que el comentario lleva la medida que lo motivó, un
+comentario caducado es un fallo. Uno decía que el canal nativo era «sólo Gemini,
+por ahora» cuando ya eran cuatro casas; otro, que a Ollama «de momento no se le
+declara nada», cuando se le declara y se le leen las llamadas desde el mismo
+commit que lo encendió. Y un tercero agrupaba a Ollama con Gemini bajo «las dos
+que mandan la llamada entera» en un lector que devuelve vacío para todo lo que no
+sea Gemini: hoy no se alcanza, y el día que alguien enrutara a Ollama por ahí se
+le declararían cinco herramientas y no se leería ni una llamada, en silencio.
+
 ### Fix — el carril de Lucy nacía estrangulado y lo guardaba en disco
 
 Medido, no supuesto: el ajuste en disco decía **320** habiendo pedido **384**, y 320
