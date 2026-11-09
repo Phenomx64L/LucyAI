@@ -730,21 +730,18 @@ impl App {
         cmd: String,
         origen: &'static str,
     ) {
-        let g = lucy_core::guard::scan(&cmd, lucy_core::guard::Role::Assistant);
-        if g.decision == lucy_core::guard::Decision::Block {
-            self.nx_aviso(
-                Some(h),
-                &i18n::trf(
-                    "Bloqueado por el guardrail: {motivo}",
-                    &[("motivo", &g.reason)],
-                ),
-            );
-            return;
-        }
-        if lucy_core::destructive::is_destructive(&cmd) {
-            self.nx_confirm = Some(Pendiente { host: Some(h.id.clone()), cmd, origen });
-        } else {
-            self.nx_run_remote(h, &cmd, origen);
+        match puerta_de(&cmd) {
+            Puerta::Bloquear(motivo) => {
+                self.nx_aviso(
+                    Some(h),
+                    &i18n::trf("Bloqueado por el guardrail: {motivo}", &[("motivo", &motivo)]),
+                );
+            }
+            Puerta::Confirmar(motivo) => {
+                self.nx_confirm =
+                    Some(Pendiente { host: Some(h.id.clone()), cmd, origen, motivo });
+            }
+            Puerta::Correr => self.nx_run_remote(h, &cmd, origen),
         }
     }
 
@@ -1606,14 +1603,16 @@ impl App {
     /// Bloqueado NO ofrece botón, igual que en el bucle: ofrecer uno para
     /// ejecutar una firma de ataque convierte el guardrail en un trámite.
     pub(crate) fn nx_maybe_run(&mut self, cmd: String, origen: &'static str) {
-        let g = lucy_core::guard::scan(&cmd, lucy_core::guard::Role::Assistant);
-        if g.decision == lucy_core::guard::Decision::Block {
+        // La decisión vive en `puerta_de`, compartida con la remota. Ver allí
+        // por qué: las dos se saltaban el `Ask` del guardrail.
+        let puerta = puerta_de(&cmd);
+        if let Puerta::Bloquear(motivo) = puerta {
             self.nx_aviso(None, &i18n::trf("Bloqueado por el guardrail: {motivo}",
-                &[("motivo", &g.reason)]));
+                &[("motivo", &motivo)]));
             return;
         }
-        if lucy_core::destructive::is_destructive(&cmd) {
-            self.nx_confirm = Some(Pendiente { host: None, cmd, origen });
+        if let Puerta::Confirmar(motivo) = puerta {
+            self.nx_confirm = Some(Pendiente { host: None, cmd, origen, motivo });
         } else {
             // SE REGISTRA QUE SE MANDÓ, SIN CÓMO ACABÓ. La terminal local es un
             // PTY de verdad: no hay un evento de «este comando terminó y devolvió

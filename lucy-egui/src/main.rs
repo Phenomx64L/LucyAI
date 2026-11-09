@@ -849,12 +849,56 @@ struct Pendiente {
     /// siempre «manual»— y los dos caminos se alcanzan desde los dos orígenes.
     /// Lo único que sabe la verdad es quien lo mete, así que lo mete con él.
     origen: &'static str,
+    /// Por qué hay que confirmarlo, en la frase que se le enseña al operador.
+    ///
+    /// LA FRANJA DECÍA SIEMPRE «no se deshace». Era verdad mientras la única
+    /// razón para pararse fuera `destructive`; desde que el guardrail pregunta
+    /// por apagar una defensa o crear una tarea programada —cosas que SÍ se
+    /// deshacen— la frase fija mentiría sobre por qué se paró.
+    motivo: String,
 }
 
 impl Pendiente {
     /// Si esta confirmación es de la vista que está mirando `host`.
     fn es_de(&self, host: Option<&str>) -> bool {
         self.host.as_deref() == host
+    }
+}
+
+/// Qué hace NexShell con un comando que redactó el modelo, antes de correrlo.
+#[derive(Debug, Clone, PartialEq)]
+enum Puerta {
+    /// Firma de ataque: no corre, ni preguntando.
+    Bloquear(String),
+    /// Lo lee una persona antes: el motivo es lo que se le enseña.
+    Confirmar(String),
+    Correr,
+}
+
+/// La decisión de las dos puertas de NexShell, la local y la remota.
+///
+/// ── LAS DOS SE SALTABAN EL «PREGUNTA» ───────────────────────────────────────
+///
+/// Cada una hacía su propio `guard::scan` y miraba SOLO `Block`; después,
+/// `is_destructive`. El estado del medio del guardrail —`Ask`, «plausible pero
+/// delicado»— caía por el hueco y el comando corría: `Start-Process … -Verb
+/// RunAs` traducido por el modelo se ejecutaba sin una franja, y desde el 8-nov
+/// lo mismo habría pasado con Defender apagado o una tarea programada como
+/// SYSTEM, que el guardrail ahora pregunta. En el bucle del agente `Ask` sí
+/// paraba (`needs_human`); en NexShell, que llega MÁS lejos —a un servidor, con
+/// una credencial guardada—, no.
+///
+/// Una función y no dos bloques: así la decisión no puede volver a divergir
+/// entre las dos puertas, y se puede probar sin montar la aplicación.
+fn puerta_de(cmd: &str) -> Puerta {
+    let g = lucy_core::guard::scan(cmd, lucy_core::guard::Role::Assistant);
+    match g.decision {
+        lucy_core::guard::Decision::Block => Puerta::Bloquear(g.reason),
+        lucy_core::guard::Decision::Ask => Puerta::Confirmar(g.reason),
+        lucy_core::guard::Decision::Allow if lucy_core::destructive::is_destructive(cmd) => {
+            Puerta::Confirmar(lucy_core::destructive::reason().to_string())
+        }
+        lucy_core::guard::Decision::Allow => Puerta::Correr,
     }
 }
 
@@ -1024,7 +1068,10 @@ fn confirm_strip(
     //
     // Devuelve el `Pendiente` ENTERO y no solo el comando, porque quien lo
     // ejecute necesita también su origen para poder auditarlo bien.
-    let cmd = pendiente.as_ref().filter(|p| p.es_de(vista))?.cmd.clone();
+    let (cmd, motivo) = pendiente
+        .as_ref()
+        .filter(|p| p.es_de(vista))
+        .map(|p| (p.cmd.clone(), p.motivo.clone()))?;
     let cmd = cmd.as_str();
     let mut decidido: Option<bool> = None;
     egui::Frame::none()
@@ -1034,7 +1081,7 @@ fn confirm_strip(
         .inner_margin(egui::Margin::symmetric(10.0, 8.0))
         .show(ui, |ui| {
             ui.label(
-                egui::RichText::new(lucy_core::destructive::reason())
+                egui::RichText::new(motivo)
                     .size(theme::FS_CAPTION)
                     .color(theme::amber()),
             );
@@ -17294,7 +17341,7 @@ mod layout {
         theme::turno_del_tema()
     }
 
-    fn pintura(
+    pub(super) fn pintura(
         ancho: f32,
         add: impl Fn(&mut egui::Ui),
     ) -> (Vec<egui::Rect>, Vec<(String, egui::Rect)>) {
@@ -18844,13 +18891,19 @@ mod confirmacion {
             host: Some("h_1".into()),
             cmd: "Remove-Item C:\\".into(),
             origen: "ai",
+            motivo: String::new(),
         };
         assert!(al_servidor.es_de(Some("h_1")), "su propia vista no la reconoce");
         assert!(!al_servidor.es_de(None), "la vista local se la quedaría");
         assert!(!al_servidor.es_de(Some("h_2")), "otro servidor se la quedaría");
 
         let al_local =
-            Pendiente { host: None, cmd: "del /s C:\\temp".into(), origen: "manual" };
+            Pendiente {
+                host: None,
+                cmd: "del /s C:\\temp".into(),
+                origen: "manual",
+                motivo: String::new(),
+            };
         assert!(al_local.es_de(None));
         assert!(!al_local.es_de(Some("h_1")), "un remoto se quedaría la del local");
     }
@@ -18878,6 +18931,7 @@ mod confirmacion {
             host: None,
             cmd: "Remove-Item C:\\datos -Recurse".into(),
             origen: "ai",
+            motivo: lucy_core::destructive::reason().to_string(),
         });
         let mut lanzado: Option<Pendiente> = None;
 
@@ -18961,6 +19015,71 @@ mod confirmacion {
                 );
             }
         }
+    }
+
+    #[test]
+    fn lo_que_el_guardrail_pregunta_nexshell_tambien_lo_confirma() {
+        // EL HUECO QUE ESTO CIERRA. Las dos puertas de NexShell miraban `Block`
+        // y después `is_destructive`; el `Ask` caía en medio y el comando
+        // corría. Con la elevación ya pasaba; con Defender, el cortafuegos o una
+        // tarea programada como SYSTEM habría pasado igual.
+        let defensa = puerta_de("Set-MpPreference -DisableRealtimeMonitoring $true");
+        let Puerta::Confirmar(m) = &defensa else { panic!("corrió sin franja: {defensa:?}") };
+        // Y LA FRANJA DICE POR QUÉ, no la frase de «no se deshace»: apagar
+        // Defender se deshace, y decir lo contrario es mentir en el sitio donde
+        // el operador decide.
+        assert_ne!(m, lucy_core::destructive::reason(), "el motivo es el de otra puerta");
+
+        let elevar = puerta_de("Start-Process powershell -Verb RunAs -ArgumentList '-c whoami'");
+        assert!(matches!(elevar, Puerta::Confirmar(_)), "elevar por dentro corrió: {elevar:?}");
+
+        // Las otras tres salidas siguen siendo las de antes.
+        assert_eq!(
+            puerta_de("Remove-Item C:\\datos -Recurse"),
+            Puerta::Confirmar(lucy_core::destructive::reason().to_string())
+        );
+        let b64 = "SQBFAFgAIAAoAE4AZQB3AC0ATwBiAGoAZQBjAHQAKQA=";
+        assert!(matches!(puerta_de(&format!("powershell -enc {b64}")), Puerta::Bloquear(_)));
+        assert_eq!(puerta_de("Get-Service | Where-Object Status -eq Running"), Puerta::Correr);
+    }
+
+    #[test]
+    fn la_franja_pinta_el_motivo_de_esta_parada_y_no_uno_fijo() {
+        // Lo que se MIRA es la pintura: que `puerta_de` devuelva el motivo bueno
+        // no sirve de nada si la franja sigue escribiendo la frase de siempre.
+        let p = std::cell::RefCell::new(Some(Pendiente {
+            host: None,
+            cmd: "Set-MpPreference -DisableRealtimeMonitoring $true".into(),
+            origen: "ai",
+            motivo: "motivo de esta parada".into(),
+        }));
+        let (_, textos) = super::layout::pintura(600.0, |ui| {
+            let _ = confirm_strip(ui, &mut p.borrow_mut(), None);
+        });
+        assert!(
+            textos.iter().any(|(t, _)| t == "motivo de esta parada"),
+            "la franja no pinta el motivo: {textos:?}"
+        );
+        assert!(
+            !textos.iter().any(|(t, _)| t == lucy_core::destructive::reason()),
+            "la franja sigue diciendo que no se deshace"
+        );
+    }
+
+    #[test]
+    fn nexshell_no_vuelve_a_decidir_por_su_cuenta() {
+        // La decisión vive en `puerta_de` porque las dos puertas la tenían
+        // duplicada y las dos se dejaban lo mismo. Si una vuelve a llamar al
+        // guardrail con rol de asistente directamente, ha vuelto a decidir a su
+        // manera — y es como se divergió la primera vez. El escaneo de la SALIDA
+        // (`Role::Tool`) sí es suyo y no cuenta.
+        let aguja = format!("Role::{}", "Assistant");
+        let prod = crate::fuente_sin_pruebas::produccion(include_str!("vista_nexshell.rs"));
+        let veces = prod
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//") && l.contains(&aguja))
+            .count();
+        assert_eq!(veces, 0, "vista_nexshell.rs escanea comandos por su cuenta {veces} veces");
     }
 }
 
