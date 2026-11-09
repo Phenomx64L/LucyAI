@@ -4581,6 +4581,17 @@ fn meter(ui: &mut egui::Ui, w: f32, h: f32, frac: f32, color: egui::Color32, key
     }
 }
 
+/// Pregunta a Ollama qué modelos tiene, en otro hilo.
+///
+/// `list_models` es HTTP con cuatro segundos de plazo. Ver `App::models_rx`.
+fn pide_modelos() -> std::sync::mpsc::Receiver<Vec<String>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(lucy_core::chat::list_models());
+    });
+    rx
+}
+
 /// Un adelanto del contenido, en un número fijo de renglones como mucho.
 ///
 /// ── UNA TARJETA DE MEMORIA MEDÍA 350 PX ─────────────────────────────────────
@@ -6469,7 +6480,28 @@ struct App {
     /// Qué carril del workspace se está mirando. Global a propósito: es una
     /// preferencia de quien mira, no un dato de la conversación.
     ws_tab: WsTab,
+    /// Los modelos que Ollama tiene instalados. Vacío = todavía no ha
+    /// contestado, o no está. Ver `models_rx`.
     models: Vec<String>,
+    /// La consulta a Ollama en curso. `Some` mientras se espera.
+    ///
+    /// ── LA VENTANA NO SALÍA HASTA QUE OLLAMA CONTESTABA ────────────────────
+    ///
+    /// `chat::list_models()` es una petición HTTP con plazo de cuatro segundos,
+    /// y se hacía DENTRO de `App::new`, antes del primer fotograma. Medido el
+    /// 8-nov-2026 con Ollama corriendo en esta máquina: **2,1 s**, repetible, y
+    /// es lo único que tarda en todo el constructor —lo demás junto no llega a
+    /// 20 ms—. Con Ollama parado o atascado cargando un modelo, el arranque se
+    /// va al plazo entero.
+    ///
+    /// Y no hace falta para pintar nada: `models` sirve para el desplegable de
+    /// modelos, la tarjeta de Ollama en Configuración y para elegir una fuente
+    /// local de títulos y sugerencias. Nada de eso es el primer fotograma.
+    ///
+    /// Se descubrió al hacer `App` construible en pruebas: cada render tardaba
+    /// 2,1 s y la cifra no cambiaba con la vista ni con el tamaño, que es la
+    /// forma de un coste fijo y no de un pintado.
+    models_rx: Option<std::sync::mpsc::Receiver<Vec<String>>>,
     // terminal — VT real: el PTY emite bytes crudos, el parser los interpreta en
     // una pantalla de terminal (sin escapes visibles).
     pty: Option<Pty>,
@@ -7427,17 +7459,56 @@ fn idioma_del_instalador() -> Option<i18n::Lang> {
 
 impl App {
     fn new(storage: Option<&dyn eframe::Storage>) -> Self {
+        Self::new_con(storage, true)
+    }
+
+    /// Igual, pero sin tocar nada de fuera cuando `vivo` es `false`.
+    ///
+    /// ── LAS OCHO VISTAS NO TENÍAN NI UNA PRUEBA, Y ÉSTA ES LA RAZÓN ─────────
+    ///
+    /// 10.384 líneas de `vista_*.rs`, `bombas.rs` y `carril_lucy.rs` sin una
+    /// sola prueba propia, y la suite entera llama a UNA función de ellas. No es
+    /// desidia: una vista es un método de `App`, y `App::new` **lanza un
+    /// PowerShell de verdad** —el PTY—, lee la base de datos del operador tres
+    /// veces y arranca un hilo. Ninguna prueba podía construir una, así que lo
+    /// que las cubría eran 77 guardias de `include_str!`, que ven que una línea
+    /// de código existe y no lo que se pinta. Todos los defectos de la auditoría
+    /// del 8-nov-2026 se encontraron mirando la pantalla.
+    ///
+    /// Con `vivo: false` no hay proceso, ni hilo, ni consulta: una `App` inerte
+    /// que se puede pintar en un contexto de egui sin ventana y sobre la que se
+    /// puede medir lo que sale. Las listas quedan vacías, que es además el
+    /// estado que más veces se pinta mal.
+    ///
+    /// NO ES UN CONSTRUCTOR APARTE, y eso es lo que lo mantiene honesto: un
+    /// `App::para_pruebas()` sería una segunda copia de cuatrocientas líneas de
+    /// inicialización que se separaría de la de verdad en el primer campo nuevo.
+    /// Aquí la prueba monta EXACTAMENTE la misma `App` que el operador, sin lo
+    /// que sale de la máquina.
+    fn new_con(storage: Option<&dyn eframe::Storage>, vivo: bool) -> Self {
         // LA REDACCIÓN DE AVISOS SE RESTAURA CON UN EFECTO Y NO CON UN CAMPO,
         // porque su estado vive en `lucy_core::redacta` y no aquí: lo consulta
         // el hilo del vigilante, que no tiene acceso a esta estructura. Sin esta
         // línea el interruptor de Configuración volvería a apagarse en cada
         // arranque — un botón que engaña.
-        lucy_core::redacta::pon_activa(
-            storage
-                .and_then(|s| s.get_string(K_REDACTA))
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(false),
-        );
+        // ── LOS AJUSTES GLOBALES, SOLO EN VIVO ──────────────────────────
+        //
+        // Estas cuatro líneas escriben estado de TODO EL PROCESO: la redacción
+        // de avisos, el idioma, el nombre del operador y el movimiento. Una
+        // `App` inerte no puede tocarlo — las pruebas de Rust corren en
+        // paralelo, y una que construya una `App` le pisaría el idioma o el
+        // movimiento a la que los está fijando. Pasó en cuanto hubo pruebas que
+        // construyen `App`: `sin_movimiento_todo_aparece_entero_y_de_una_vez`
+        // empezó a caer de vez en cuando, que es el mismo intermitente que ya
+        // documenta `turno_del_acento`.
+        if vivo {
+            lucy_core::redacta::pon_activa(
+                storage
+                    .and_then(|s| s.get_string(K_REDACTA))
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(false),
+            );
+        }
         // EL IDIOMA, LO PRIMERO DE TODO. Va antes que cualquier otra cosa porque
         // el resto del constructor y el primer frame ya piden textos: puesto más
         // abajo, la primera pantalla saldría en español y cambiaría sola al
@@ -7456,17 +7527,19 @@ impl App {
             .and_then(|s| s.get_string(K_LANG))
             .and_then(|v| i18n::Lang::de_clave(&v))
             .or_else(idioma_del_instalador);
-        if let Some(l) = elegido {
+        if let (Some(l), true) = (elegido, vivo) {
             i18n::set(l);
         }
-        let models = lucy_core::chat::list_models();
+        // EN OTRO HILO, que es lo que hacen las demás sondas de este
+        // constructor. Ver el campo `models_rx`.
+        let models_rx = vivo.then(pide_modelos);
         // Lo que el operador eligió la última vez manda sobre el valor por
         // defecto: cambiar de modelo en cada arranque es la clase de fricción
         // que hace que se deje de cambiar.
         // El arranque sin movimiento puede venir del entorno o de lo que el
         // operador dejó marcado en Configuración. Manda lo guardado; el entorno
         // es el respaldo para arrancar así sin haber entrado nunca.
-        if let Some(n) = storage.and_then(|s| s.get_string(K_NAME)) {
+        if let (Some(n), true) = (storage.and_then(|s| s.get_string(K_NAME)), vivo) {
             set_user_name(&n);
         }
         // LA PALETA YA SE PUSO EN `main`, antes de `theme::apply`. Aquí llegaba
@@ -7475,10 +7548,12 @@ impl App {
         // fábrica. Se deja dicho en vez de borrar la línea a secas, porque el
         // sitio natural para leer un ajuste guardado ES éste y quien venga a
         // añadir el siguiente va a mirar aquí.
-        set_motion(motion_inicial(
-            storage.and_then(|s| s.get_string(K_MOTION)).as_deref(),
-            std::env::var("LUCY_NO_MOTION").ok().as_deref(),
-        ));
+        if vivo {
+            set_motion(motion_inicial(
+                storage.and_then(|s| s.get_string(K_MOTION)).as_deref(),
+                std::env::var("LUCY_NO_MOTION").ok().as_deref(),
+            ));
+        }
         let privacy = storage
             .and_then(|s| s.get_string(K_PRIVACY))
             .map(|v| v == "true")
@@ -7582,11 +7657,17 @@ impl App {
             workdir_msg: String::new(),
             face: None,
             ws_tab: WsTab::Plan,
-            models,
+            models: Vec::new(),
+            models_rx,
             // EN EL DIRECTORIO DE TRABAJO. Sin esto NexShell abre en la carpeta
             // de instalación: un `dir` enseña los ficheros de Lucy y un
             // `> notas.txt` los deja ahí.
-            pty: Pty::spawn_in(140, 44, Some(&lucy_core::workdir::actual())).ok(),
+            // El PTY es un PowerShell de verdad: con `vivo` apagado no se
+            // lanza, y la terminal sale vacía — que es un estado legítimo, el
+            // mismo que cuando el proceso no arranca.
+            pty: vivo
+                .then(|| Pty::spawn_in(140, 44, Some(&lucy_core::workdir::actual())).ok())
+                .flatten(),
             vt: vt100::Parser::new(44, 140, 4000),
             term_input: String::new(),
             nx_history: Vec::new(),
@@ -7613,7 +7694,7 @@ impl App {
             nx_test: None,
             nx_testing: false,
             nx_test_rx: None,
-            mems: load_memories(),
+            mems: if vivo { load_memories() } else { Ok(Vec::new()) },
             mem_search: String::new(),
             mem_tab: MemTab::Memorias,
             cristales: None,
@@ -7688,13 +7769,13 @@ impl App {
             // la vida del proceso; ponerlo en el bucle obligaria a llevar un
             // «ya se pidio» que es exactamente el estado que sobra cuando la
             // respuesta ya es ese estado.
-            hw_rx: {
+            hw_rx: vivo.then(|| {
                 let (tx, rx) = std::sync::mpsc::channel();
                 std::thread::spawn(move || {
                     let _ = tx.send(lucy_core::hardware::sonda());
                 });
-                Some(rx)
-            },
+                rx
+            }),
             tono: storage
                 .and_then(|s| s.get_string(K_TONO))
                 .map(|v| lucy_core::prompt::Tono::from_key(&v))
@@ -7741,7 +7822,7 @@ impl App {
             // dio anoche y nadie leyó saldrían como cero hasta la primera pasada
             // del vigilante — o sea que lo primero que hace la barra al abrir la
             // aplicación sería mentir.
-            avisos_sin_ver: lucy_core::notify::cuantos_sin_ver(),
+            avisos_sin_ver: if vivo { lucy_core::notify::cuantos_sin_ver() } else { 0 },
             avisos_l: None,
             avisos_abiertos: false,
             ws_plegado: storage
@@ -7820,7 +7901,7 @@ impl App {
             vigilante_remoto_ultima: 0,
             cpu_hist: Vec::new(),
             ram_hist: Vec::new(),
-            remote_hosts: lucy_core::hosts::load(),
+            remote_hosts: if vivo { lucy_core::hosts::load() } else { Vec::new() },
             selected_host: "local".to_string(),
             dash_shown: None,
             sys_stamp: String::from("—"),
@@ -8798,6 +8879,7 @@ impl eframe::App for App {
         self.pump_nx_plazo();
         self.pump_restaurar(ctx);
         self.pump_minis(ctx);
+        self.pump_modelos();
         // Y LA TRADUCCIÓN, AQUÍ TAMBIÉN. Vivía al final de la vista de la
         // máquina local: mirando un equipo remoto no se ejecutaba, y una frase
         // en lenguaje natural dejaba la sesión colgada hasta reiniciar.
@@ -10183,7 +10265,12 @@ impl App {
                             )
                             .clicked()
                         {
-                            self.models = lucy_core::chat::list_models();
+                            // Por el mismo canal que el arranque: el botón
+                            // corría en el hilo que pinta, y con Ollama atascado
+                            // la ventana se quedaba clavada cuatro segundos.
+                            if self.models_rx.is_none() {
+                                self.models_rx = Some(pide_modelos());
+                            }
                         }
                     });
                 });
@@ -17337,7 +17424,7 @@ mod layout {
     /// `measure` sí y `pintura` no, que es justo la que compara rellenos con
     /// `theme::acc()`. El síntoma volvió a verse dos veces en una tarde, las dos en
     /// pruebas de `pintura`.
-    fn turno_del_acento() -> std::sync::MutexGuard<'static, ()> {
+    pub(super) fn turno_del_acento() -> std::sync::MutexGuard<'static, ()> {
         theme::turno_del_tema()
     }
 
@@ -18085,6 +18172,13 @@ mod layout {
     /// enciende y falla el que pierda la carrera — con un resultado que no es
     /// suyo. Mismo problema que tuvo el medidor de bordes, misma cura.
     static MOV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// El turno del interruptor de movimiento, que es un atómico de todo el
+    /// proceso. Lo pide quien lo escriba, venga de donde venga: `set_motion`
+    /// directo en estas pruebas, o `App::new_con(_, true)` desde `arranque`.
+    pub(super) fn turno_del_movimiento() -> std::sync::MutexGuard<'static, ()> {
+        MOV.lock().unwrap_or_else(|e| e.into_inner())
+    }
 
     /// Corre `n` frames separados `dt` y devuelve la opacidad de cada uno.
     fn frames(n: usize, dt: f32, f: impl Fn(&egui::Context) -> f32) -> Vec<f32> {
@@ -23225,6 +23319,187 @@ mod de_donde_salio_una_memoria {
         assert!(
             v.contains("i18n::tr(decaimiento("),
             "el rotulo del decaimiento vuelve a pintarse sin pasar por la tabla"
+        );
+    }
+}
+
+#[cfg(test)]
+mod las_ocho_vistas {
+    use super::*;
+
+    /// Pinta una vista entera sobre una `App` inerte y devuelve lo que salió:
+    /// los textos con su rectángulo y el recorte que tenían encima.
+    ///
+    /// ES LO QUE NO SE PODÍA HACER. Una vista es un método de `App`, y hasta
+    /// `new_con(_, false)` construir una `App` lanzaba un PowerShell y leía la
+    /// base de datos del operador. Por eso las ocho vistas no tenían pruebas y
+    /// lo que las cubría eran guardias que miran el texto del fichero.
+    fn pinta(v: View, ancho: f32, alto: f32) -> Vec<(String, egui::Rect, egui::Rect)> {
+        let _t = crate::layout::turno_del_acento();
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let mut app = App::new_con(None, false);
+        app.view = v;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(ancho, alto),
+            )),
+            ..Default::default()
+        };
+        let mut fuera = Vec::new();
+        // Dos pasadas, como el resto de los arneses: en la primera el atlas de
+        // fuentes todavía se está montando.
+        for _ in 0..2 {
+            fuera.clear();
+            let salida = ctx.run(input.clone(), |ctx| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::none())
+                    .show(ctx, |ui| match v {
+                        View::TerminalIa => app.terminal_ia(ui),
+                        View::NexShell => app.nexshell(ui),
+                        View::Memoria => app.memoria(ui),
+                        View::Dashboard => app.sistema(ui),
+                        View::LogViewer => app.log_viewer(ui),
+                        View::Inventario => app.inventario(ui),
+                        View::Compliance => app.compliance(ui),
+                        View::Configuracion => app.configuracion(ui),
+                    });
+            });
+            fn recorre(
+                s: &egui::Shape,
+                clip: egui::Rect,
+                fuera: &mut Vec<(String, egui::Rect, egui::Rect)>,
+            ) {
+                match s {
+                    egui::Shape::Text(t) => fuera.push((
+                        t.galley.text().to_string(),
+                        t.galley.rect.translate(t.pos.to_vec2()),
+                        clip,
+                    )),
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| recorre(s, clip, fuera)),
+                    _ => {}
+                }
+            }
+            for cs in &salida.shapes {
+                recorre(&cs.shape, cs.clip_rect, &mut fuera);
+            }
+        }
+        fuera
+    }
+
+    #[test]
+    fn las_ocho_se_pintan_sin_reventar_y_a_cualquier_tamano() {
+        // LO QUE NADIE COMPROBABA. Ocho vistas, y la suite no construía una
+        // `App`: un `unwrap` en una lista vacía, un índice fuera de rango con la
+        // ventana estrecha o una división por cero con cero núcleos se veían
+        // abriendo la pestaña, y no antes.
+        //
+        // Los tres tamaños no son decorativos: el tocón de ~230x90 con el que a
+        // veces nace la ventana en esta máquina es el que ya se cargó el ancho
+        // del carril de Lucy, y el mínimo declarado es el que el operador puede
+        // poner a mano.
+        for (ancho, alto) in [(1600.0, 900.0), (820.0, 560.0), (230.0, 90.0)] {
+            for v in View::ALL {
+                let textos = pinta(v, ancho, alto);
+                assert!(
+                    !textos.is_empty() || ancho < 300.0,
+                    "«{}» no pinta ni una palabra a {ancho}x{alto}",
+                    v.label()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ningun_texto_se_sale_de_lo_que_lo_recorta() {
+        // El defecto que la auditoría encontró MIRANDO: un texto que se sale de
+        // su tarjeta porque alguien estimó cuántos caracteres caben en vez de
+        // preguntárselo a las fuentes. Pasó en la tira de auditoría del tablero
+        // y solo se vio en una captura.
+        //
+        // Se mide contra el RECORTE de cada forma, que es lo que de verdad
+        // decide lo que se ve: un texto más ancho que su recorte sale cortado en
+        // pantalla, con o sin puntos suspensivos.
+        let mut malos: Vec<String> = Vec::new();
+        for v in View::ALL {
+            for (t, r, clip) in pinta(v, 1600.0, 900.0) {
+                // Medio píxel de margen: el recorte y el texto se redondean
+                // distinto y un empate no es un desbordamiento.
+                if r.right() > clip.right() + 0.5 || r.left() < clip.left() - 0.5 {
+                    malos.push(format!(
+                        "{}: «{}» de {:.0} a {:.0}, recortado en {:.0}..{:.0}",
+                        v.label(),
+                        una_linea(&t).chars().take(40).collect::<String>(),
+                        r.left(),
+                        r.right(),
+                        clip.left(),
+                        clip.right()
+                    ));
+                }
+            }
+        }
+        assert!(malos.is_empty(), "{} textos fuera de su recorte:\n{}", malos.len(), malos.join("\n"));
+    }
+}
+
+#[cfg(test)]
+mod arranque {
+    use super::*;
+
+    #[test]
+    fn una_app_inerte_no_lanza_procesos_ni_hilos() {
+        // Es lo que hace posible el arnés de las ocho vistas, y lo que hay que
+        // defender: si alguien quita la puerta, `cargo test` empieza a abrir una
+        // consola de PowerShell por cada vista y por cada tamaño —veinticuatro
+        // en esa prueba— y a leer la base de datos del operador.
+        let app = App::new_con(None, false);
+        assert!(app.pty.is_none(), "la App inerte lanzó un PowerShell");
+        assert!(app.hw_rx.is_none(), "la App inerte arrancó el hilo del hardware");
+        assert!(app.models_rx.is_none(), "la App inerte llamó a Ollama");
+        assert!(app.remote_hosts.is_empty(), "la App inerte leyó los equipos del disco");
+    }
+
+    #[test]
+    fn la_lista_de_modelos_se_guarda_cuando_llega() {
+        // LO PIDIÓ UNA MUTACIÓN QUE SOBREVIVIÓ: vaciando el cuerpo de
+        // `pump_modelos` nada fallaba, y el resultado habría sido una tarjeta de
+        // Ollama diciendo «no responde» para siempre — que es exactamente lo que
+        // se ve mientras la respuesta no ha llegado, así que no se distingue.
+        let mut app = App::new_con(None, false);
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.models_rx = Some(rx);
+        app.pump_modelos();
+        assert!(app.models.is_empty(), "se inventó una lista antes de que llegara");
+        assert!(app.models_rx.is_some(), "soltó el canal sin respuesta");
+        tx.send(vec!["mistral:latest".to_string(), "qwen3:4b".to_string()]).unwrap();
+        app.pump_modelos();
+        assert_eq!(app.models.len(), 2, "llegó la lista y no se guardó");
+        assert!(app.models_rx.is_none(), "se queda esperando una segunda respuesta");
+    }
+
+    #[test]
+    fn el_constructor_no_espera_a_que_ollama_conteste() {
+        // `chat::list_models()` es HTTP con cuatro segundos de plazo y se hacía
+        // DENTRO de `App::new`: la ventana no salía hasta que Ollama contestaba
+        // —2,1 s medidos en esta máquina con Ollama corriendo, el plazo entero
+        // con Ollama parado—. Y no hace falta para pintar el primer fotograma.
+        //
+        // La propiedad no es «tarda poco», que depende de la máquina: es que al
+        // volver de `new` la respuesta TODAVÍA NO ESTÁ y hay un canal
+        // esperándola. Con la llamada síncrona de antes no habría canal.
+        // `vivo: true` escribe el interruptor de movimiento, que es global.
+        let _g = crate::layout::turno_del_movimiento();
+        let t = std::time::Instant::now();
+        let app = App::new_con(None, true);
+        assert!(app.models_rx.is_some(), "nadie preguntó por los modelos");
+        assert!(app.models.is_empty(), "el constructor se quedó esperando la respuesta");
+        // Y un techo flojo por si alguien mete otra espera: el plazo de esa
+        // consulta son cuatro segundos, asi que un segundo distingue de sobra.
+        assert!(
+            t.elapsed() < std::time::Duration::from_secs(1),
+            "el constructor tardó {} ms",
+            t.elapsed().as_millis()
         );
     }
 }

@@ -49,6 +49,25 @@ impl App {
         }
     }
 
+    /// Recoge la lista de modelos de Ollama cuando llega.
+    ///
+    /// Mientras no llega, `models` está vacío — y eso ya tenía un significado
+    /// dibujado: «Ollama no responde» en Configuración y el desplegable sin su
+    /// grupo local. Durante los dos segundos que tarda, la pantalla dice algo
+    /// que todavía no se sabe; es el precio de que la ventana salga ya, y es el
+    /// mismo trato que tienen el hardware y los servicios.
+    pub(crate) fn pump_modelos(&mut self) {
+        let Some(rx) = &self.models_rx else { return };
+        match rx.try_recv() {
+            Ok(v) => {
+                self.models = v;
+                self.models_rx = None;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.models_rx = None,
+        }
+    }
+
     /// Comprueba que el «restaurar» hizo algo, y si no, le da un tamaño.
     pub(crate) fn pump_restaurar(&mut self, ctx: &egui::Context) {
         let Some(desde) = self.restaurando else { return };
