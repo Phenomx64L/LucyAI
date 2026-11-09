@@ -2411,6 +2411,143 @@ mod tests {
         set_paleta(0);
     }
 
+    /// Los tintes de la tira de auditoria, en las cinco paletas y los dos modos.
+    ///
+    /// ── LOS ELEGI MIRANDO UNA CAPTURA, Y ESO NO ES UNA MEDIDA ──────────────
+    ///
+    /// Los alfas de las filas de la tira del tablero —5 en reposo, 10 en hover,
+    /// 10 en el error, 38 en la capsula de nivel— salieron de mirar UNA pantalla:
+    /// tema claro, paleta Grafito. Hay diez combinaciones y ninguna prueba las
+    /// miraba. Llegue a reimplementar el tema en Python para medirlas y lo hice
+    /// mal —mi copia de `superficie_de` solo sabia escalar hacia el negro, que en
+    /// claro no llega—, asi que lo que medi fue mi propia copia. Esto llama a las
+    /// funciones DE VERDAD.
+    ///
+    /// `cargo test -- --ignored cuanto_tiñe_la_tira --nocapture`
+    #[test]
+    #[ignore = "instrumento: cargo test -- --ignored cuanto_tine_la_tira --nocapture"]
+    fn cuanto_tine_la_tira() {
+        let _t = serie();
+        println!(
+            "{:<10} {:<6} {:>8} {:>8} {:>8} {:>8} {:>8} {:>9} {:>9}",
+            "paleta", "modo", "reposo", "hover", "error", "capsula", "texto", "hov/rep", "err/rep"
+        );
+        for (i, p) in PALETAS.iter().enumerate() {
+            set_paleta(i);
+            for m in [Mode::Dark, Mode::Light] {
+                set_mode(m);
+                set_cristal(true);
+                let t = tintes_de_la_tira();
+                println!(
+                    "{:<10} {:<6} {:>8.4} {:>8.4} {:>8.4} {:>8.4} {:>8.4} {:>9.4} {:>9.4}",
+                    p.nombre, format!("{m:?}"),
+                    t.reposo, t.hover, t.error, t.capsula, t.texto, t.hover_vs_reposo, t.error_vs_reposo
+                );
+            }
+        }
+        set_cristal(false);
+        set_mode(Mode::Dark);
+        set_paleta(0);
+    }
+
+    /// Lo que de verdad se apila en una fila de la tira, con el tema puesto.
+    ///
+    /// Devuelve las cinco separaciones que importan: cada fondo de fila contra la
+    /// tarjeta que tiene debajo, y el texto contra el fondo mas claro de los tres
+    /// —el del hover, que es el que menos contraste le deja—.
+    /// Las separaciones de una fila de la tira. Ver `cuanto_tine_la_tira`.
+    struct Tira {
+        /// Cada fondo de fila contra la tarjeta que tiene debajo.
+        reposo: f32,
+        hover: f32,
+        error: f32,
+        capsula: f32,
+        /// El texto contra el fondo que menos contraste le deja.
+        texto: f32,
+        /// Y LO QUE DE VERDAD SE PREGUNTA al pasar el ratón: si esta fila se
+        /// distingue de las de al lado. Contra la tarjeta no basta — las dos la
+        /// tienen debajo.
+        hover_vs_reposo: f32,
+        error_vs_reposo: f32,
+    }
+
+    fn tintes_de_la_tira() -> Tira {
+        // LA TARJETA NO ES OPACA: `relleno_tarjeta` es `bg3` con alfa 232, así
+        // que primero se compone sobre el lienzo y ESO es lo que la fila tiene
+        // debajo. Y el orden importa — `compuesto(frente, fondo)`. La primera
+        // versión de esto pasaba la tarjeta como FRENTE y daba 1.0000 exacto en
+        // las diez combinaciones, que es lo que sale de componer algo opaco
+        // sobre cualquier cosa: no era un hallazgo, era el argumento al revés.
+        let tarjeta = compuesto(relleno_tarjeta(), lienzo());
+        let sobre = |c: Color32| compuesto(c, tarjeta);
+        let reposo = sobre(tinte_de(txt(), 5));
+        let hover = sobre(tinte_de(txt(), 10));
+        let error = sobre(tinte_de(red(), 10));
+        let capsula = sobre(tinte_de(red(), 38));
+        Tira {
+            reposo: contraste(reposo, tarjeta),
+            hover: contraste(hover, tarjeta),
+            error: contraste(error, tarjeta),
+            capsula: contraste(capsula, tarjeta),
+            texto: contraste(txt2(), hover),
+            hover_vs_reposo: contraste(hover, reposo),
+            error_vs_reposo: contraste(error, reposo),
+        }
+    }
+
+    #[test]
+    fn la_tira_de_auditoria_se_lee_en_las_diez_combinaciones() {
+        // LOS SUELOS SALEN DEL INSTRUMENTO DE ARRIBA, no de una norma: la norma
+        // habla de texto y de controles, no de una banda teñida sobre una
+        // tarjeta. Medidos el 8-nov-2026 en las cinco paletas por los dos modos,
+        // y puestos un pelo por debajo del peor para que esto sea un trinquete
+        // —que no empeore— y no una copia de la medida.
+        //
+        // ── Y UN NÚMERO QUE NO ES UNA BENDICIÓN ────────────────────────────
+        //
+        // `error_vs_reposo` baja a **1.0068** en Esmeralda y Cian oscuro: una
+        // fila de error se distingue de una normal menos de lo que se distingue
+        // una con el ratón encima (1.05). O sea que el tinte rojo de la fila no
+        // está diciendo casi nada ahí, y lo que distingue un error es la palabra
+        // «ERROR» de su cápsula —que sí se lee, 8,6:1 el texto y 1,26 la
+        // cápsula— y no el fondo. Eso está bien: la información no es solo
+        // color. Pero el fondo es decoración que no decora, y cuando se rehaga
+        // la tira es lo primero que hay que mirar.
+        //
+        // El suelo de 1.006 está puesto en lo medido A PROPÓSITO: no dice que
+        // 1.0068 esté bien, dice que no puede ir a peor sin que alguien lo vea.
+        let _t = serie();
+        let mut peor = (f32::MAX, String::new());
+        for (i, p) in PALETAS.iter().enumerate() {
+            set_paleta(i);
+            for m in [Mode::Dark, Mode::Light] {
+                set_mode(m);
+                set_cristal(true);
+                let t = tintes_de_la_tira();
+                let donde = format!("{} {m:?}", p.nombre);
+                for (que, v, suelo) in [
+                    ("la fila en reposo no se ve sobre la tarjeta", t.reposo, 1.03),
+                    ("el hover no se ve sobre la tarjeta", t.hover, 1.08),
+                    ("el hover no se distingue del reposo", t.hover_vs_reposo, 1.04),
+                    ("la cápsula de nivel no se ve", t.capsula, 1.25),
+                    ("la fila de error no se distingue de una normal", t.error_vs_reposo, 1.006),
+                    ("el texto de la fila no se lee", t.texto, AA),
+                ] {
+                    assert!(v >= suelo, "{donde}: {que} — {v:.4} < {suelo}");
+                }
+                if t.hover_vs_reposo < peor.0 {
+                    peor = (t.hover_vs_reposo, donde);
+                }
+            }
+        }
+        set_cristal(false);
+        set_mode(Mode::Dark);
+        set_paleta(0);
+        // SUELO DEL SUELO: si alguien deja el instrumento midiendo una lista
+        // vacía, todo lo de arriba pasa recorriendo cero combinaciones.
+        assert!(peor.0 < f32::MAX, "no se midió ninguna paleta");
+    }
+
     /// Lo minimo que tienen que diferenciarse dos superficies apiladas para que la
     /// de arriba se LEA como una lamina y no como una mancha.
     ///
