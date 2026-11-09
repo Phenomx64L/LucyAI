@@ -185,8 +185,15 @@ pub fn densidad(modelo: &str) -> usize {
     visto.map_or(CPT_PRUDENTE, |v| (v * 9 / 10).clamp(CPT_MINIMO, CPT_PRUDENTE))
 }
 
-/// Lo que se le deja al modelo para contestar: 4.096 tokens, que es lo que pide
-/// Lucy a Anthropic, o una cuarta parte de la ventana si es más pequeña.
+/// Lo que se le deja al modelo para contestar: 4.096 tokens, o una cuarta parte
+/// de la ventana si es más pequeña.
+///
+/// DECÍA «que es lo que pide Lucy a Anthropic», y desde el 8-nov-2026 ya no lo
+/// es: a Anthropic se le pide el techo de su ficha —`models::techo_de_salida`,
+/// hasta 128.000— porque el pensamiento cuenta contra él. No hace falta que esto
+/// lo siga: la cifra solo pesa en ventanas pequeñas, que son de otras casas, y en
+/// las de Anthropic —200.000 o un millón— manda el tope de bolsillo, muy por
+/// debajo de ventana menos techo.
 fn reserva_de_salida(ventana: usize) -> usize {
     (ventana / 4).min(4_096)
 }

@@ -12,13 +12,32 @@
 //! haya que confiar en una conversión al leerla.
 
 /// `(id, entrada por 1K, salida por 1K)`.
+///
+/// ── ANTHROPIC, REVISADO CONTRA SU TABLA EL 8 DE NOVIEMBRE DE 2026 ───────────
+///
+/// SONNET 5 COBRABA UN 50 % DE MÁS. Estaba a 3 $/15 $ por millón, la subida que
+/// Anthropic anunció para el 1 de septiembre al acabar el precio de lanzamiento;
+/// la tabla lleva ahora una nota que dice que esa subida «will not occur» y que
+/// los 2 $/10 $ son el precio normal. Con el tope de gasto colgando de esta cifra,
+/// el automático se apagaba antes de tiempo con ese modelo.
+///
+/// Y OPUS 4.5 ESTABA AL TRIPLE: 15 $/75 $, el precio de Opus 4 y 4.1; la tabla lo
+/// da a 5 $/25 $. No está en el catálogo, así que hoy no se cobraba con él.
+///
+/// Haiku 5.5 tiene DOS precios según el largo del prompt —0,10 $/0,50 $ hasta
+/// 100.000 tokens, cinco veces más por encima—. Va el bajo: lo que Lucy manda lo
+/// limita el tope de bolsillo de `turns`, que se queda en unos 45.000.
 pub const PRICES: &[(&str, f64, f64)] = &[
+    ("claude-fable-5-1", 0.010, 0.050),
+    ("claude-opus-5-5", 0.004, 0.020),
+    ("claude-sonnet-5-5", 0.002, 0.010),
+    ("claude-haiku-5-5", 0.0001, 0.0005),
     ("claude-opus-5", 0.005, 0.025),
     ("claude-opus-4-8", 0.005, 0.025),
     ("claude-opus-4-7", 0.005, 0.025),
     ("claude-opus-4-6", 0.005, 0.025),
-    ("claude-opus-4-5", 0.015, 0.075),
-    ("claude-sonnet-5", 0.003, 0.015),
+    ("claude-opus-4-5", 0.005, 0.025),
+    ("claude-sonnet-5", 0.002, 0.010),
     ("claude-sonnet-4-6", 0.003, 0.015),
     ("claude-sonnet-4-5", 0.003, 0.015),
     ("claude-fable-5", 0.010, 0.050),
@@ -96,6 +115,13 @@ const CACHE: &[(&str, f64, f64)] = &[
     ("gpt-5.6-sol", 0.1, 1.25),
     ("gpt-5.6-terra", 0.1, 1.25),
     ("gpt-5.6-luna", 0.1, 1.25),
+    // Anthropic: las tres excepciones al 0,1× de la casa, con la escritura de
+    // cinco minutos al 1,25× de siempre. Notas 1 y 2 de su tabla, el 8-nov-2026:
+    // «0.025x the base input price» en Fable 5.1 —0,25 $ sobre 10 $— y «0.05x» en
+    // Opus 5.5 y Sonnet 5.5 —0,20 $ sobre 4 $ y 0,10 $ sobre 2 $—.
+    ("claude-fable-5-1", 0.025, 1.25),
+    ("claude-opus-5-5", 0.05, 1.25),
+    ("claude-sonnet-5-5", 0.05, 1.25),
 ];
 
 /// Los multiplicadores de `modelo`: los suyos si los tiene, y si no los de su
@@ -106,9 +132,9 @@ const CACHE: &[(&str, f64, f64)] = &[
 /// - **Anthropic**: «Cache read tokens are 0.1 times the base input tokens
 ///   price» y «5-minute cache write tokens are 1.25 times the base input tokens
 ///   price». Lucy escribe caché de cinco minutos (`ephemeral`), no de una hora,
-///   que serían 2×. Hay dos excepciones publicadas —0,025× en Fable 5.1 y Mythos
-///   5.1, 0,05× en Opus 5.5— y ninguna está en el catálogo: los ocho modelos de
-///   Anthropic que se ofrecen aquí van al 0,1×.
+///   que serían 2×. Las excepciones publicadas —0,025× en Fable 5.1, 0,05× en
+///   Opus 5.5 y Sonnet 5.5— entraron en el catálogo el 8-nov-2026 y tienen su
+///   fila en `CACHE`; el resto de Anthropic va al 0,1×.
 /// - **OpenAI**: 0,1×, que en GPT-5.6 y posteriores es una regla escrita
 ///   —«0.1x the uncached input-token rate»— y en los anteriores sale de dividir
 ///   su fila. La escritura, arriba.
@@ -284,6 +310,32 @@ mod tests {
             cost_uso("claude-opus-5::high", escribiendo).expect("precio") > sin,
             "escribir en la caché sale igual o más barato que no usarla"
         );
+    }
+
+    #[test]
+    fn sonnet_5_se_cobra_a_su_precio_y_no_a_la_subida_que_no_llego() {
+        // 1.000 de entrada y 1.000 de salida a 2 $/10 $ por millón son 0,012 $.
+        // Con la fila vieja —3 $/15 $, la subida anunciada para septiembre y
+        // cancelada— salían 0,018 $: un 50 % de más en cada turno, y el tope de
+        // gasto apagando el automático antes de tiempo.
+        let c = cost("claude-sonnet-5::high", 1_000, 1_000).expect("precio");
+        assert!((c - 0.012).abs() < 1e-12, "{c}");
+    }
+
+    #[test]
+    fn la_cache_de_la_generacion_55_es_mas_barata_que_la_de_la_casa() {
+        use crate::cloud::Uso;
+        // Notas 1 y 2 de la tabla de Anthropic: 0,05× en Opus 5.5 y Sonnet 5.5,
+        // 0,025× en Fable 5.1. Con el 0,1× de la casa, la lectura de caché —que
+        // es la mayor parte de la entrada desde el segundo turno— se cobraba al
+        // doble o al cuádruple.
+        let lee = Uso { cache_lectura: 1_000_000, ..Uso::default() };
+        let por_millon = |m: &str| cost_uso(m, lee).expect("precio");
+        assert!((por_millon("claude-opus-5-5::medium") - 0.20).abs() < 1e-9);
+        assert!((por_millon("claude-sonnet-5-5::high") - 0.10).abs() < 1e-9);
+        assert!((por_millon("claude-fable-5-1::high") - 0.25).abs() < 1e-9);
+        // Y Haiku 5.5 se queda en la regla de la casa: 0,01 $ sobre 0,10 $.
+        assert!((por_millon("claude-haiku-5-5::medium") - 0.01).abs() < 1e-9);
     }
 
     #[test]

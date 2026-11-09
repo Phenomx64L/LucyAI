@@ -44,7 +44,32 @@ const fn m(id: &'static str, icon: &'static str, name: &'static str) -> ModelOpt
 /// modelo con más o menos presupuesto de razonamiento. Aparecen como entradas
 /// separadas porque la decisión de cuánto gastar se toma ANTES de escribir la
 /// orden, no después de ver la factura.
+///
+/// ── LA GENERACIÓN 5.5, AÑADIDA EL 8 DE NOVIEMBRE DE 2026 ────────────────────
+///
+/// De la referencia de modelos de Anthropic consultada ese día: Fable 5.1, Opus
+/// 5.5, Sonnet 5.5 y Haiku 5.5 son la generación actual, y Opus 5, Sonnet 5 y
+/// Fable 5 pasaron a «legacy». Los niveles por defecto CAMBIARON: Opus 5.5 y
+/// Haiku 5.5 van a `medium` sin decir nada, Sonnet 5.5 y Fable 5.1 a `high`. Por
+/// eso «(predeterminado)» cae en un nivel distinto en cada uno.
+///
+/// Sonnet 4.5 está DEPRECADO desde el 30-sep-2026 y se retira el 30-nov-2026
+/// (página de deprecaciones, mismo día). Se queda en el catálogo hasta entonces
+/// porque funciona, con la fecha en el nombre: quitarlo ya haría que una
+/// selección guardada cayera en Ollama —`cloud::provider_of` manda ahí todo id
+/// desconocido— y contestara «model not found» sobre un modelo que existe.
 const ANTHROPIC: &[ModelOption] = &[
+    m("claude-opus-5-5::medium", "◆", "Claude Opus 5.5 — Medio (predeterminado)"),
+    m("claude-opus-5-5::high", "◆", "Claude Opus 5.5 — Alto"),
+    m("claude-opus-5-5::xhigh", "◆", "Claude Opus 5.5 — Extra Alto (coding/agéntico)"),
+    m("claude-opus-5-5::max", "◆", "Claude Opus 5.5 — Max (problemas frontera)"),
+    m("claude-sonnet-5-5::high", "◇", "Claude Sonnet 5.5 — Alto (predeterminado)"),
+    m("claude-sonnet-5-5::medium", "◇", "Claude Sonnet 5.5 — Medio (agéntico y ahorro)"),
+    m("claude-sonnet-5-5::low", "◇", "Claude Sonnet 5.5 — Bajo (sensible a latencia)"),
+    m("claude-haiku-5-5::medium", "▸", "Claude Haiku 5.5 — Medio (predeterminado)"),
+    m("claude-haiku-5-5::low", "▸", "Claude Haiku 5.5 — Bajo (el más rápido)"),
+    m("claude-fable-5-1::high", "◆", "Claude Fable 5.1 — Alto (2,5× el costo de Opus 5.5)"),
+    m("claude-fable-5-1::xhigh", "◆", "Claude Fable 5.1 — Extra Alto (2,5× el costo de Opus 5.5)"),
     m("claude-opus-5::xhigh", "◆", "Claude Opus 5 — Extra Alto (coding/agéntico)"),
     m("claude-opus-5::high", "◆", "Claude Opus 5 — Alto (predeterminado)"),
     m("claude-opus-5::medium", "◆", "Claude Opus 5 — Medio (sensible al costo)"),
@@ -61,7 +86,7 @@ const ANTHROPIC: &[ModelOption] = &[
     m("claude-sonnet-4-6::high", "◇", "Claude Sonnet 4.6 — Alto (generación anterior)"),
     m("claude-haiku-4-5", "▸", "Claude Haiku 4.5 — Rápido y Eficiente"),
     m("claude-opus-4-7::high", "▫", "Claude Opus 4.7 — Legado"),
-    m("claude-sonnet-4-5", "▫", "Claude Sonnet 4.5 — Legado"),
+    m("claude-sonnet-4-5", "▫", "Claude Sonnet 4.5 — Se retira el 30-nov-2026 (pasa a Sonnet 5.5)"),
 ];
 
 const GEMINI: &[ModelOption] = &[
@@ -171,6 +196,11 @@ pub const GROUPS: &[ModelGroup] = &[
 const VENTANAS: &[(&str, u32)] = &[
     // Anthropic — la referencia de modelos de la API. Sonnet 4.5 son 200K de
     // fábrica; el millón solo se abre con una cabecera beta que Lucy no manda.
+    // La generación 5.5, de la misma referencia el 8 de noviembre de 2026.
+    ("claude-fable-5-1", 1_000_000),
+    ("claude-opus-5-5", 1_000_000),
+    ("claude-sonnet-5-5", 1_000_000),
+    ("claude-haiku-5-5", 1_000_000),
     ("claude-opus-5", 1_000_000),
     ("claude-sonnet-5", 1_000_000),
     ("claude-fable-5", 1_000_000),
@@ -226,6 +256,58 @@ const VENTANAS: &[(&str, u32)] = &[
     ("openai/gpt-oss-20b", 131_072),
     ("google/gemma-4-31b-it", 262_144),
 ];
+
+/// Lo más que puede escribir cada modelo de Anthropic en una respuesta, en tokens.
+///
+/// ── POR QUÉ HACE FALTA, Y POR QUÉ NO VALÍAN LOS 4.096 DE ANTES ──────────────
+///
+/// La petición pedía `max_tokens: 4096` fijo, y era el ÚNICO tope de salida de
+/// todo el código: a Gemini y a los compatibles con OpenAI no se les manda
+/// ninguno. O sea que el modelo más capaz del catálogo era el único con techo.
+///
+/// Y en la generación 5 el techo era todavía más bajo de lo que parecía. El
+/// pensamiento adaptativo va ENCENDIDO DE SERIE en Opus 5, Sonnet 5 y Fable 5
+/// —y no se puede apagar en Opus 5.5 ni en Fable 5.1—, y la referencia lo dice
+/// con estas palabras: «thinking tokens count toward max_tokens, so a long
+/// thinking pass can consume the budget before the text response completes».
+/// Con 4.096, un Opus 5 en `high` podía gastárselo pensando y devolver un
+/// `max_tokens` sin una línea de respuesta.
+///
+/// ── DE DÓNDE SALE CADA CIFRA ────────────────────────────────────────────────
+///
+/// De la ficha de cada modelo en la referencia de Anthropic, consultada el 8 de
+/// noviembre de 2026: «Max output» del Messages API síncrono. Sonnet 4.5 no está:
+/// su ficha ya no se publica —está deprecado— y sin cifra se usa
+/// [`SALIDA_DESCONOCIDA`], que es pequeña a propósito: quedarse corto recorta una
+/// respuesta, pasarse es un 400 en cada petición.
+///
+/// NO ENTRA EN LA VENTANA. La API rechaza `prompt + max_tokens` por encima de la
+/// ventana, y aquí no hay riesgo: lo que Lucy manda lo limita el tope de
+/// bolsillo de `turns` —unos 45.000 tokens—, y la ventana más pequeña de esta
+/// tabla son 200.000 con 64.000 de salida.
+const SALIDAS: &[(&str, u32)] = &[
+    ("claude-fable-5-1", 128_000),
+    ("claude-opus-5-5", 128_000),
+    ("claude-sonnet-5-5", 128_000),
+    ("claude-haiku-5-5", 128_000),
+    ("claude-opus-5", 128_000),
+    ("claude-sonnet-5", 128_000),
+    ("claude-fable-5", 128_000),
+    ("claude-opus-4-8", 128_000),
+    ("claude-opus-4-7", 128_000),
+    ("claude-sonnet-4-6", 128_000),
+    ("claude-haiku-4-5", 64_000),
+];
+
+/// El techo de salida de un modelo de Anthropic sin cifra publicada.
+pub const SALIDA_DESCONOCIDA: u32 = 16_384;
+
+/// Lo que se pide como `max_tokens` a Anthropic para `id`. El sufijo `::nivel`
+/// no cambia nada: es el mismo modelo pensando más o menos.
+pub fn techo_de_salida(id: &str) -> u32 {
+    let base = id.split_once("::").map_or(id, |(b, _)| b);
+    SALIDAS.iter().find(|(m, _)| *m == base).map_or(SALIDA_DESCONOCIDA, |(_, s)| *s)
+}
 
 /// La ventana de un modelo del catálogo, en tokens. `None` = no se sabe.
 ///
@@ -286,6 +368,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn todo_claude_del_catalogo_tiene_su_techo_de_salida() {
+        // Sin fila, `techo_de_salida` cae a SALIDA_DESCONOCIDA: no rompe nada,
+        // pero un modelo nuevo de 128.000 se quedaría escribiendo a 16.000 sin
+        // que nadie lo viera. Sonnet 4.5 es la excepción dicha en `SALIDAS`: su
+        // ficha ya no se publica.
+        let sin: Vec<&str> = ANTHROPIC
+            .iter()
+            .map(|o| o.id.split_once("::").map_or(o.id, |(b, _)| b))
+            .filter(|b| *b != "claude-sonnet-4-5")
+            .filter(|b| !SALIDAS.iter().any(|(m, _)| m == b))
+            .collect();
+        assert!(sin.is_empty(), "sin techo de salida: {sin:?}");
+    }
+
+    #[test]
     fn el_buscador_mira_nombre_id_y_proveedor() {
         // Por nombre.
         let r = filter("opus 5");
@@ -297,10 +394,18 @@ mod tests {
                 "falta el nivel {lvl}"
             );
         }
-        // Y salen SEIS, no cuatro: las dos entradas de Fable 5 dicen "2× el
-        // costo de Opus 5" y la búsqueda es por subcadena. No es un fallo — es
-        // justo lo que quiere quien busca "opus 5" para decidir cuánto gastar.
-        assert_eq!(ids.len(), 6);
+        // Y salen DOCE, no cuatro: la búsqueda es por subcadena, así que «opus
+        // 5» casa también con Opus 5.5 (cuatro niveles), con las dos de Fable 5
+        // —«2× el costo de Opus 5»— y con las dos de Fable 5.1 —«2,5× el costo
+        // de Opus 5.5»—. No es un fallo: es justo lo que quiere quien busca
+        // «opus 5» para decidir cuánto gastar, y la generación nueva sale con él.
+        for lvl in ["medium", "high", "xhigh", "max"] {
+            assert!(
+                ids.contains(&&*format!("claude-opus-5-5::{lvl}")),
+                "falta Opus 5.5 en {lvl}"
+            );
+        }
+        assert_eq!(ids.len(), 12);
 
         // Por id, que es lo que se escribe cuando uno sabe lo que busca.
         assert!(filter("gpt-5.6-sol")
