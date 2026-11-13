@@ -319,6 +319,27 @@ pub fn ventana(id: &str) -> Option<u32> {
 }
 
 /// Busca un modelo por su id.
+/// De qué proveedor es este modelo, con el mismo nombre que usan `keys::has`
+/// y el caché de claves del shell: `"anthropic"`, `"gemini"`, `"ollama"`…
+///
+/// `None` cuando el id no está en el catálogo, que es el caso de los modelos
+/// de Ollama: se DESCUBREN preguntando a la máquina, así que no hay lista que
+/// consultar. Quien pregunte por una clave tiene que leer ese `None` como «no
+/// hace falta ninguna», no como «falta».
+pub fn proveedor_de(id: &str) -> Option<&'static str> {
+    // SE COMPARA LA BASE, SIN EL ::ESFUERZO. Los ids del catalogo lo llevan
+    // —`claude-opus-5-5::medium`— y `chat_model` guarda el id entero, asi que
+    // una comparacion exacta funcionaria hoy. Pero el modo de fallar seria
+    // MUDO: un id sin sufijo devolveria `None`, que quien pregunta por la
+    // clave lee como «es local, no hace falta», y el aviso no saldria nunca.
+    let base = |s: &str| s.split_once("::").map_or(s, |(b, _)| b).to_string();
+    let b = base(id);
+    GROUPS
+        .iter()
+        .find(|g| g.options.iter().any(|o| base(o.id) == b))
+        .map(|g| g.provider)
+}
+
 pub fn find(id: &str) -> Option<&'static ModelOption> {
     GROUPS
         .iter()
@@ -366,6 +387,31 @@ pub fn filter(query: &str) -> Vec<(&'static ModelGroup, Vec<&'static ModelOption
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn un_modelo_de_ollama_no_tiene_proveedor_en_el_catalogo() {
+        // LA DIFERENCIA ENTRE «NO HACE FALTA CLAVE» Y «FALTA LA CLAVE», que es
+        // de lo que vive el aviso de la píldora del shell. Los modelos de Ollama
+        // se descubren preguntando a la máquina, así que no hay ninguno en
+        // `GROUPS` con ese id: `None` tiene que leerse como local.
+        assert_eq!(proveedor_de("claude-opus-5-5"), Some("anthropic"));
+        assert_eq!(proveedor_de("gemini-3.5-flash"), Some("gemini"));
+        // Un nombre de los que devuelve `ollama list`, con su etiqueta.
+        assert_eq!(proveedor_de("llama3.1:8b-instruct-q5_K_M"), None);
+        assert_eq!(proveedor_de(""), None);
+        // Y todo lo que SÍ está en el catálogo tiene el suyo: sin esto, un
+        // grupo nuevo entraría sin proveedor y sus modelos no avisarían nunca.
+        for (g, opts) in filter("") {
+            for o in opts {
+                assert_eq!(
+                    proveedor_de(o.id),
+                    Some(g.provider),
+                    "{} no encuentra su proveedor",
+                    o.id
+                );
+            }
+        }
+    }
 
     #[test]
     fn todo_claude_del_catalogo_tiene_su_techo_de_salida() {
