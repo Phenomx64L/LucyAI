@@ -56,6 +56,49 @@ creía; lo que estaba roto era lo que nadie miraba porque todo estaba en verde.
 Nueve de los arreglos de abajo salen de ahí, y cada uno se encontró mirando algo
 —una captura, un contador, la base de datos—, no leyendo el código.
 
+### Fix — Lucy abría con una alerta crítica roja que no era verdad
+
+El porcentaje de CPU es un **delta entre dos lecturas** de los contadores de
+Windows, y la primera no tiene contra qué restar. Medido en esta máquina: la
+foto recién construida dice **100,0 %** y un segundo después, 2,3 %. No es un
+caso raro — es todos los arranques.
+
+El shell pinta esa foto hasta que el vigilante corre al segundo, así que el
+Dashboard abría con «100.0%» en la tarjeta de CPU, las treinta y dos barras de
+la tira a tope y **«⚠ 1 crítica · CPU al 100%»** en la franja de alertas. Desde
+que la ventana se pinta a los 250 ms, ese fotograma dura casi un segundo y es el
+primero que alguien mira: lo primero que Lucy decía de sí misma era que el
+equipo estaba saturado.
+
+Y no era sólo la cara. Esa misma foto **se le cuenta al modelo** en la sección
+EQUIPO del prompt, y va al motor que propone los atajos. Los cuatro botones de
+la pantalla de arranque son un clic, no hay que escribir nada: «Salud del
+sistema» pulsado en el primer segundo se contestaba sobre un equipo saturado que
+no existía. De todo esto, ésa es la parte que no se habría notado nunca.
+
+Ahora la foto dice si su número sale de una medida o de nada, y hasta que hay
+medida se pinta **la raya** — la misma que llevan los recuentos del Inventario
+antes de escanear. Va al tamaño de la cifra, así que cuando llega la lectura de
+verdad el número aparece donde estaba la raya y la tarjeta no salta. La tira de
+hilos deja los canales encendidos y no pinta barra, que es lo que distingue
+«todavía no se ha medido» de «treinta y dos núcleos parados».
+
+### Fix — la píldora del modelo no decía que faltaba la clave hasta que perdías el turno
+
+Lucy abre con un modelo de nube elegido y, sin clave guardada, la primera orden
+falla con un mensaje correcto que llega tarde. El aviso **existía** —dentro del
+desplegable de modelos, por proveedor— pero hay que abrirlo para verlo, y lo que
+la pantalla de arranque invita a hacer es pulsar uno de los cuatro atajos.
+
+Ahora el «sin clave» va en la píldora, al lado del nombre del modelo, en ámbar.
+Y cuando la ventana es estrecha **el que cede es el nombre**: de las dos cosas,
+la que hay que poder leer cuando no cabe todo es la que dice que esto no va a
+funcionar.
+
+Un modelo local no avisa de una clave que no necesita. Los de Ollama no están en
+el catálogo —se descubren preguntando a la máquina—, así que el caso había que
+distinguirlo a propósito: si no, un modelo local saldría avisando para siempre.
+
 ### Feat — las ocho pantallas se pueden medir, y la ventana dejó de esperar a Ollama
 
 Lo primero es la herramienta que faltaba para todo lo demás. Las ocho
