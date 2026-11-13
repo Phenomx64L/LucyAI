@@ -56,6 +56,59 @@ creía; lo que estaba roto era lo que nadie miraba porque todo estaba en verde.
 Nueve de los arreglos de abajo salen de ahí, y cada uno se encontró mirando algo
 —una captura, un contador, la base de datos—, no leyendo el código.
 
+### Fix — Configuración era seis de cada diez textos de la aplicación, y el instrumento decía menos
+
+**La cifra con la que se midió el laberinto se quedaba corta, y por un defecto
+del instrumento.** El arnés pintaba cada vista a 820 de alto, y a ese alto egui
+descarta las etiquetas que caen bajo el pliegue antes de emitir su forma: de
+Configuración no llegaban ni «INTERFAZ», ni «Idioma», ni «Tema», ni una sola
+fila de «La memoria en disco». De ahí salió «109 formas de texto, el 46 %».
+Pintada entera son **198 de las 323** que la aplicación tiene en sus ocho
+pantallas: seis de cada diez, en una sola, cinco veces más que la siguiente.
+
+Un número que baja con solo empujar texto hacia abajo no sirve para saber si una
+pantalla pesa menos, así que hay un instrumento nuevo que la pinta entera y la
+desglosa:
+
+| panel | formas de texto |
+|---|---|
+| Modelo y comportamiento | 38 |
+| La memoria en disco | 36 |
+| Claves API | 33 |
+| Umbrales de este equipo | 26 |
+| Interfaz | 24 |
+| Skills | 13 |
+| Este equipo | 11 |
+| Ollama · modelos locales | 10 |
+| Operador | 5 |
+
+Son un suelo: está medido con la base de datos sin abrir, y con ella abierta la
+pantalla gana filas («Gastado de verdad», los «sin vector»). El instrumento
+imprime con cuál de las dos ha medido.
+
+Y cuatro arreglos que no dependían de decidir nada:
+
+- **«Profundidad del fondo» estaba archivada en «Modelo y comportamiento».** Es
+  un interruptor de degradado, láminas y sombras: no toca el modelo ni lo que
+  Lucy ejecuta. Ahora vive en «Interfaz», con Tema, Color de acento y
+  Animaciones.
+- **«Skills» y «La memoria en disco» estaban a la distancia de dos celdas.** De
+  los siete huecos entre paneles, seis llevaban el escalón de sección y éste
+  no: catorce píxeles, y los dos paneles se leían como uno partido.
+- **Una fila se pintaba sin nombre.** La del botón «Recontar» pasaba la etiqueta
+  vacía: una banda de cincuenta píxeles con media fila en blanco. Se llama
+  «Recuento», en los cinco idiomas.
+- **Tres comentarios justificaban la maqueta con hechos viejos.** Uno decía que
+  las dos columnas «quedan a la misma altura» —medido: la izquierda acaba 289
+  px más abajo—, otro contaba «cinco paneles contra tres» donde hay cinco y
+  cuatro, y la cabecera de la vista afirmaba que las claves de API «no se
+  editan aquí» encima de la pantalla que las guarda.
+
+Lo que NO está hecho, porque es decidir qué es la pantalla y no ordenarla:
+plegar paneles, sacar de aquí los que no ajustan nada («Este equipo» son cinco
+filas de solo lectura; «La memoria en disco», recuentos y purgas) o partirla en
+dos pestañas.
+
 ### Fix — Lucy abría con una alerta crítica roja que no era verdad
 
 El porcentaje de CPU es un **delta entre dos lecturas** de los contadores de
