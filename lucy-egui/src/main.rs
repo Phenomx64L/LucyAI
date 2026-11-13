@@ -6113,6 +6113,18 @@ struct Kpi<'a> {
     title: &'a str,
     /// Cifra: se anima desde el valor anterior. Ignorada si `text` no está vacío.
     value: f32,
+    /// `true` = TODAVÍA NO HAY LECTURA, y entonces se pinta la raya en vez de
+    /// la cifra.
+    ///
+    /// Lo pidió el primer fotograma del Dashboard: el % de CPU es un delta
+    /// entre dos lecturas y la primera no tiene contra qué restar, así que
+    /// Lucy abría diciendo «100,0 %» —medido: 100,0 al construir, 2,3 un
+    /// segundo después— con su alerta crítica roja al lado. Un cero habría
+    /// sido igual de falso en la otra dirección.
+    ///
+    /// LA RAYA ES EL IDIOMA DE LA CASA para lo que no se ha mirado todavía:
+    /// es la misma que llevan los recuentos del Inventario antes de escanear.
+    sin_medir: bool,
     unit: &'a str,
     /// Texto en lugar de cifra — el hostname. No se anima ni va a 28 pt: un
     /// nombre de equipo no es una lectura, es una etiqueta.
@@ -6151,6 +6163,7 @@ impl Default for Kpi<'_> {
             icon: icons::Icon::Desktop,
             title: "",
             value: 0.0,
+            sin_medir: false,
             unit: "",
             text: String::new(),
             spark: &[],
@@ -14543,6 +14556,15 @@ impl App {
                 // de golpe se lee como texto estático que alguien reemplazó.
                 // Veinte puntos son un salto entero; dos, una décima. Ver
                 // `anima_salto`, que es donde se fue el 65 % del tiempo.
+                // Sin lectura, la raya y se sale: ni cifra, ni unidad, ni
+                // animación desde cero —que sería una cuenta atrás hacia un
+                // número inventado—. Ver `Kpi::sin_medir`.
+                if k.sin_medir {
+                    ui.label(
+                        egui::RichText::new("—").size(vsize).color(theme::faint()),
+                    );
+                    return;
+                }
                 let shown = anima_salto(
                     ui.ctx(),
                     egui::Id::new(("kpi", k.title)),
@@ -14633,7 +14655,18 @@ impl App {
     /// su propia clave; treinta y dos interpolaciones por frame para un valor que
     /// se remuestrea cada segundo es gasto sin lectura, y en una tira estrecha el
     /// movimiento se ve como ruido en vez de como cambio.
-    fn nucleos_tira(ui: &mut egui::Ui, ancho: f32, cores: &[f32], host_cpu: f32) {
+    ///
+    /// `medido` a `false` deja los canales apagados y no pinta barra: el
+    /// primer `per_core` del proceso es el mismo delta sin restar que hacía
+    /// que la tarjeta dijera 100 % (ver `Kpi::sin_medir`), y aquí habría
+    /// encendido las treinta y dos barras a tope en el primer fotograma.
+    fn nucleos_tira(
+        ui: &mut egui::Ui,
+        ancho: f32,
+        cores: &[f32],
+        host_cpu: f32,
+        medido: bool,
+    ) {
         let n = cores.len().max(1);
         let (rect, _) = ui.allocate_exact_size(egui::vec2(ancho, TIRA_H), egui::Sense::hover());
         // El hueco sale del ancho disponible y no al revés: con ciento veintiocho
@@ -14644,6 +14677,19 @@ impl App {
         let w = (paso - hueco).max(1.0);
         for (i, pct) in cores.iter().enumerate() {
             let x = rect.left() + paso * i as f32;
+            // El canal apagado detrás: sin él, un núcleo a cero desaparece y la
+            // tira parece tener menos núcleos de los que hay.
+            ui.painter().rect_filled(
+                egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(w, TIRA_H)),
+                egui::Rounding::same(1.0),
+                theme::bg3(),
+            );
+            // SIN LECTURA, SOLO EL CANAL: ni barra, ni cresta, ni el número al
+            // señalar — que sería decir en voz alta un dato que no existe. Los
+            // canales siguen ahí, así que se ven los treinta y dos hilos.
+            if !medido {
+                continue;
+            }
             // ── SE INTERPOLA, QUE ANTES SALTABA ────────────────────────────
             //
             // El valor se pintaba tal y como llegaba de la sonda, asi que las
@@ -14658,18 +14704,12 @@ impl App {
             // Y PROPORCIONAL AL SALTO, desde el 8-nov-2026: treinta y dos barras
             // de 200 ms relanzadas cada segundo eran un quinto del tiempo
             // repintando. Ver `anima_salto`.
-            let pct = anima_salto(ui.ctx(), egui::Id::new(("hilo", i)), *pct, theme::DUR_BASE, 25.0);
+            let pct =
+                anima_salto(ui.ctx(), egui::Id::new(("hilo", i)), *pct, theme::DUR_BASE, 25.0);
             let alto = (TIRA_H * (pct / 100.0).clamp(0.02, 1.0)).max(2.0);
             let barra = egui::Rect::from_min_size(
                 egui::pos2(x, rect.bottom() - alto),
                 egui::vec2(w, alto),
-            );
-            // El canal apagado detrás: sin él, un núcleo a cero desaparece y la
-            // tira parece tener menos núcleos de los que hay.
-            ui.painter().rect_filled(
-                egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(w, TIRA_H)),
-                egui::Rounding::same(1.0),
-                theme::bg3(),
             );
             // ── DEGRADADO VERTICAL: LA CRESTA ES LO QUE SE MIRA ────────────
             //
@@ -14681,6 +14721,11 @@ impl App {
             // cresta por encima del color del nivel la sacaria de la escala que
             // `core_color` ya decide a partir de los umbrales del equipo, y
             // entonces el color diria una cosa y el brillo otra.
+            if !medido {
+                // El canal ya está pintado arriba; sin lectura no hay cresta.
+                // El `hover` tampoco dice un número que no existe.
+                continue;
+            }
             let c = theme::core_color(pct, host_cpu);
             ui.painter().add(theme::lamina(
                 &[
@@ -15139,8 +15184,12 @@ impl App {
         // frases —«CPU al 94%» y «CPU alta (94%)»— que decían lo mismo con
         // distinta cara, y eso son dos entradas de traducción y dos formas de
         // leer el mismo hecho. El color ya dice cuánto de grave es.
+        // SIN MEDIDA NO HAY ALERTA. Esto es lo que ponía «⚠ 1 crítica · CPU al
+        // 100%» en la tira del Dashboard durante el primer segundo de CADA
+        // arranque: la primera foto del proceso trae un delta sin restar. Ver
+        // `lucy_core::system::SysSnapshot::cpu_medida`.
         let cpu = s.cpu_pct;
-        if u.cpu(cpu) != Nivel::Ok {
+        if s.cpu_medida && u.cpu(cpu) != Nivel::Ok {
             a.push(Alerta {
                 nivel: u.cpu(cpu),
                 texto: i18n::trf("CPU al {pct}%", &[("pct", &format!("{cpu:.0}"))]),
@@ -15461,6 +15510,7 @@ impl App {
                                 icon: icons::Icon::Cpu,
                                 title: "CPU",
                                 value: s.cpu_pct,
+                                sin_medir: !s.cpu_medida,
                                 unit: "%",
                                 spark: cpu_hist,
                                 chip: i18n::trf("{n} hilos", &[("n", &s.cores.to_string())]),
@@ -15612,6 +15662,7 @@ impl App {
                                     hilosw - PAD_BLOQUE * 2.0,
                                     &s.per_core,
                                     s.cpu_pct,
+                                    s.cpu_medida,
                                 );
                             });
                         });
@@ -17004,7 +17055,7 @@ mod layout {
         for n in [1_usize, 4, 32, 128, 256] {
             let cores: Vec<f32> = (0..n).map(|i| (i % 100) as f32).collect();
             let r = measure(w, |ui| {
-                row(ui, TIRA_H, |ui| App::nucleos_tira(ui, w, &cores, 20.0));
+                row(ui, TIRA_H, |ui| App::nucleos_tira(ui, w, &cores, 20.0, true));
             });
             assert!(
                 r.height() <= TIRA_H + 0.5,
@@ -17202,7 +17253,7 @@ mod layout {
         // peor que «cuatro están a cero».
         let cores = vec![0.0_f32; 32];
         let (_, textos) = pintura(900.0, |ui| {
-            row(ui, TIRA_H, |ui| App::nucleos_tira(ui, 880.0, &cores, 0.0));
+            row(ui, TIRA_H, |ui| App::nucleos_tira(ui, 880.0, &cores, 0.0, true));
         });
         // No pinta texto: los números salen al señalar, no en la tira.
         assert!(textos.is_empty(), "la tira no debería escribir cifras: {textos:?}");
@@ -20884,6 +20935,7 @@ mod presupuesto {
             kernel: "26200".into(),
             cpu_brand: marca.into(),
             cpu_pct: 3.0,
+            cpu_medida: true,
             per_core: vec![0.0; cores],
             mem_used: 1,
             mem_total: 2,
@@ -23388,6 +23440,53 @@ mod las_ocho_vistas {
         fuera
     }
 
+    /// INSTRUMENTO. Cuánto le pone cada vista delante al operador al abrirla.
+    ///
+    /// No es una guardia: imprime. Lo que mide es la densidad de la PRIMERA
+    /// pantalla —el ancho de contenido real con los dos carriles puestos, 1136
+    /// de 1600— porque «Lucy es un laberinto» no se discute con opiniones.
+    #[test]
+    #[ignore]
+    fn cuanto_hay_que_leer_al_abrir_cada_vista() {
+        println!();
+        println!("  {:<16} {:>7} {:>8} {:>8} {:>7}", "vista", "formas", "distint", "chars", "lineas");
+        let mut tot = 0usize;
+        for v in View::ALL {
+            let textos = pinta(v, 1136.0, 820.0);
+            let formas = textos.len();
+            let mut d: Vec<&str> = textos.iter().map(|(t, _, _)| t.as_str()).collect();
+            d.sort_unstable();
+            d.dedup();
+            let chars: usize = textos.iter().map(|(t, _, _)| t.chars().count()).sum();
+            let lineas: usize = textos.iter().map(|(t, _, _)| t.lines().count()).sum();
+            tot += formas;
+            println!(
+                "  {:<16} {:>7} {:>8} {:>8} {:>7}",
+                v.label(),
+                formas,
+                d.len(),
+                chars,
+                lineas
+            );
+        }
+        println!("  {:<16} {:>7}", "TOTAL", tot);
+        println!();
+    }
+
+    /// INSTRUMENTO. QUÉ dice cada vista al abrirla, palabra por palabra.
+    #[test]
+    #[ignore]
+    fn que_dice_cada_vista_al_abrirla() {
+        for v in View::ALL {
+            println!();
+            println!("== {} ==", v.label());
+            for (t, r, _) in pinta(v, 1136.0, 820.0) {
+                println!("  [{:>4.0},{:>4.0}] {}", r.left(), r.top(), una_linea(&t));
+            }
+        }
+        println!();
+    }
+
     #[test]
     fn las_ocho_se_pintan_sin_reventar_y_a_cualquier_tamano() {
         // LO QUE NADIE COMPROBABA. Ocho vistas, y la suite no construía una
@@ -23409,6 +23508,48 @@ mod las_ocho_vistas {
                 );
             }
         }
+    }
+
+    #[test]
+    fn el_tablero_no_abre_diciendo_que_la_cpu_esta_al_cien() {
+        // LO QUE SE VEÍA EN CADA ARRANQUE. El % de CPU es el delta entre dos
+        // lecturas y la primera no tiene contra qué restar, así que la foto
+        // recién construida dice 100,0 —medido el 12-nov-2026; un segundo
+        // después, 2,3— y el Dashboard abría con «100.0%» en la tarjeta, las
+        // treinta y dos barras de la tira a tope y «⚠ 1 crítica · CPU al 100%»
+        // en la franja. Durante un segundo, que es justo el primero que alguien
+        // mira.
+        //
+        // Y no era solo la cara: la misma foto va al prompt del modelo y al
+        // motor de atajos, así que el botón «Salud del sistema» de la pantalla
+        // vacía se contestaba sobre un equipo saturado que no existía. Eso lo
+        // defiende `cpu_medida` en el núcleo.
+        //
+        // Se mira el TEXTO PINTADO y no el campo, que es lo que el operador ve.
+        let textos = pinta(View::Dashboard, 1136.0, 820.0);
+        let todo: Vec<&str> = textos.iter().map(|(t, _, _)| t.as_str()).collect();
+        assert!(
+            !todo.iter().any(|t| t.contains("100.0") || t.contains("CPU al 100")),
+            "el tablero abre con la CPU al cien por cien:\n{todo:#?}"
+        );
+        // Y LA RAYA ESTÁ, EN LA TARJETA DE CPU Y NO EN CUALQUIERA. La primera
+        // versión de esto era `todo.contains("—")`, y era una guardia que no
+        // guarda: el tablero ya pinta una raya en la tarjeta de servicios
+        // detenidos —medido, en [1107, 358]— así que pasaba con el arreglo
+        // deshecho. Se busca dentro del recuadro de la tarjeta, que se localiza
+        // por su propio rótulo.
+        let cpu = textos
+            .iter()
+            .find(|(t, _, _)| t == "CPU")
+            .map(|(_, r, _)| *r)
+            .expect("la tarjeta de CPU no lleva su rótulo");
+        let raya = textos.iter().any(|(t, r, _)| {
+            t == "—" && (r.left() - cpu.left()).abs() < 120.0 && r.top() > cpu.top()
+        });
+        assert!(
+            raya,
+            "sin lectura de CPU la tarjeta se queda muda: ni cifra ni raya\n{todo:#?}"
+        );
     }
 
     #[test]
