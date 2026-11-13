@@ -17,8 +17,19 @@ use super::*;
 
 impl App {
     /// Modelo, privacidad, Ollama e interfaz: lo que gobierna cómo se comporta.
-    /// `s` es la foto del equipo: la usa el panel «Este equipo», que vive al
-    /// final de esta columna para que las dos queden a la misma altura.
+    ///
+    /// CINCO PANELES. `s` es la foto del equipo y la usa «Este equipo».
+    ///
+    /// LO QUE DECÍA AQUÍ ERA FALSO POR CONTEO, dos veces: que ese panel vive
+    /// «al final de esta columna» —detrás de su `panel(` todavía va
+    /// `cfg_umbrales` con el suyo— y que así «las dos quedan a la misma
+    /// altura» —no quedan—.
+    ///
+    /// MEDIDO EL 13-NOV-2026 con `cuanto_hay_de_verdad_en_configuracion`, a
+    /// 1136 de ancho y con la base sin abrir: el último texto de esta columna
+    /// queda en y=1910 y el de la derecha en y=1621. Son 289 px de columna
+    /// izquierda sin nada al lado. No se podía saber antes: el instrumento que
+    /// había pinta a 820 de alto y no ve lo que cae bajo el pliegue.
     pub(crate) fn cfg_columna_izquierda(
         &mut self,
         ui: &mut egui::Ui,
@@ -519,51 +530,6 @@ impl App {
                         }
                     },
                 );
-                // ── LA PROFUNDIDAD DEL FONDO ────────────────────────────
-                //
-                // ESTE COMENTARIO DECÍA LO CONTRARIO QUE SU PROPIA PISTA, y lo cazó
-                // una revisión: afirmaba que «a este alfa cuatro tintas del tema
-                // oscuro y casi toda la escalera del claro bajan del mínimo de
-                // contraste sobre un escritorio cualquiera», y la pista que se pinta
-                // doce líneas más abajo dice «el contraste sigue demostrado».
-                //
-                // La que tiene razón es la pista. Aquello valía cuando esto iba a
-                // ser una ventana translúcida de verdad y la superficie bajo el
-                // texto era el escritorio del operador; esa ventana no se pudo
-                // hacer. Lo que hay es un degradado que pone Lucy, con sus dos
-                // extremos dentro de la demostración —ver
-                // `el_cristal_de_dentro_sigue_siendo_demostrable`—, y por eso nace
-                // encendido en vez de estar «para mirarlo y decidir».
-                //
-                // Y no se esconde detrás de una comprobación de versión de
-                // Windows: en una que no tenga el material, el atributo se pide,
-                // falla en silencio y el lienzo se queda translúcido sobre el
-                // escritorio pelado — que es más honesto que una fila que
-                // aparece y desaparece.
-                fila(
-                    ui,
-                    "Profundidad del fondo",
-                    Some(
-                        "degradado, láminas y sombras \u{b7} el contraste sigue \
-                         demostrado",
-                    ),
-                    false,
-                    |ui| {
-                        if let Some(i) = segmentado(
-                            ui,
-                            "cristal",
-                            180.0,
-                            &["Activado", "Apagado"],
-                            usize::from(!theme::cristal()),
-                        ) {
-                            // AL GLOBAL DEL TEMA, que es de donde lo leen el lienzo
-                            // y el color de limpieza. Quien le pide el material a
-                            // Windows es el fotograma siguiente: aquí no hay
-                            // identificador de ventana. Ver `App::pide_el_material`.
-                            theme::set_cristal(i == 0);
-                        }
-                    },
-                );
                 // EL TONO NO TOCA LO QUE SE EJECUTA, solo cómo se redacta. En
                 // mitad de un incidente, tres párrafos antes del comando son
                 // tres párrafos que saltarse con el servicio caído; aprendiendo
@@ -839,6 +805,65 @@ impl App {
                         }
                     },
                 );
+                // ── LA PROFUNDIDAD DEL FONDO ────────────────────────────
+                //
+                // ESTABA ARCHIVADA EN «MODELO Y COMPORTAMIENTO», y no toca ni el
+                // modelo ni lo que Lucy hace: llama a `theme::set_cristal` y a
+                // nada más. Se pintaba 165 líneas por encima de este panel, que
+                // es donde ya vivían Tema, Color de acento y Animaciones —las
+                // otras tres cosas que solo cambian cómo se ve—.
+                //
+                // Y VA DELANTE DE «ANIMACIONES», NO DETRÁS. Pegarla al final
+                // obliga a intercambiar el `ultima` de las dos filas, y sin eso
+                // el panel queda con una raya debajo de su última fila —un
+                // separador que no separa nada, que es lo que la cabecera de
+                // `fila` prohíbe—. Delante, las dos banderas ya son correctas y
+                // el bloque se pega sin tocar una línea: la sangría es la misma
+                // en los dos paneles, y `cargo fmt` está prohibido aquí.
+                //
+                // ESTE COMENTARIO DECÍA LO CONTRARIO QUE SU PROPIA PISTA, y lo cazó
+                // una revisión: afirmaba que «a este alfa cuatro tintas del tema
+                // oscuro y casi toda la escalera del claro bajan del mínimo de
+                // contraste sobre un escritorio cualquiera», y la pista que se pinta
+                // doce líneas más abajo dice «el contraste sigue demostrado».
+                //
+                // La que tiene razón es la pista. Aquello valía cuando esto iba a
+                // ser una ventana translúcida de verdad y la superficie bajo el
+                // texto era el escritorio del operador; esa ventana no se pudo
+                // hacer. Lo que hay es un degradado que pone Lucy, con sus dos
+                // extremos dentro de la demostración —ver
+                // `el_cristal_de_dentro_sigue_siendo_demostrable`—, y por eso nace
+                // encendido en vez de estar «para mirarlo y decidir».
+                //
+                // Y no se esconde detrás de una comprobación de versión de
+                // Windows: en una que no tenga el material, el atributo se pide,
+                // falla en silencio y el lienzo se queda translúcido sobre el
+                // escritorio pelado — que es más honesto que una fila que
+                // aparece y desaparece.
+                fila(
+                    ui,
+                    "Profundidad del fondo",
+                    Some(
+                        "degradado, láminas y sombras \u{b7} el contraste sigue \
+                         demostrado",
+                    ),
+                    false,
+                    |ui| {
+                        if let Some(i) = segmentado(
+                            ui,
+                            "cristal",
+                            180.0,
+                            &["Activado", "Apagado"],
+                            usize::from(!theme::cristal()),
+                        ) {
+                            // AL GLOBAL DEL TEMA, que es de donde lo leen el lienzo
+                            // y el color de limpieza. Quien le pide el material a
+                            // Windows es el fotograma siguiente: aquí no hay
+                            // identificador de ventana. Ver `App::pide_el_material`.
+                            theme::set_cristal(i == 0);
+                        }
+                    },
+                );
                 let mov = motion();
                 fila(
                     ui,
@@ -1018,11 +1043,16 @@ impl App {
 
     /// Claves, operador, skills y la memoria: lo que se da de alta una vez.
     ///
-    /// YA NO LLEVA LA FOTO DEL EQUIPO. «Este equipo» se fue a la columna
-    /// izquierda: aquí había cinco paneles contra tres y quedaba medio panel
-    /// negro debajo de «Animaciones». Y de paso encaja mejor allí, porque este
-    /// lado es lo que se DA DE ALTA —claves, nombre, skills— y aquello era
-    /// información de solo lectura sobre la máquina.
+    /// CUATRO PANELES. YA NO LLEVA LA FOTO DEL EQUIPO: «Este equipo» se fue a
+    /// la columna izquierda porque este lado es lo que se DA DE ALTA —claves,
+    /// nombre, skills— y aquello era información de solo lectura sobre la
+    /// máquina.
+    ///
+    /// EL RECUENTO QUE HABÍA ESCRITO AQUÍ SE QUEDÓ VIEJO. Decía «cinco paneles
+    /// contra tres» y hoy son CINCO a la izquierda y CUATRO en este lado, así
+    /// que la mudanza no igualó las columnas: solo acercó el reparto. El
+    /// «medio panel negro debajo de Animaciones» que la justificaba sigue sin
+    /// estar, que es lo único de la frase que se puede comprobar hoy.
     pub(crate) fn cfg_columna_derecha(&mut self, ui: &mut egui::Ui, col: f32) {
         // ── claves de API ────────────────────────────────────────────────────
         //
@@ -1419,7 +1449,15 @@ impl App {
         // TODA LA MEMORIA DE LUCY VIVE EN UN FICHERO, y hasta ahora esta vista
         // enseñaba su ruta y nada más. Enseñar dónde está algo irreemplazable
         // sin ofrecer copiarlo es dar media instrucción.
-        ui.add_space(GAP);
+        //
+        // EL ESCALÓN DE SECCIÓN, QUE AQUÍ ERA EL DE CELDA. Contado el
+        // 13-nov-2026: nueve `panel(` en este fichero, siete huecos entre
+        // ellos —los otros dos abren columna— y solo SEIS llevaban
+        // `GAP_SECCION`. El que faltaba era justo este, así que «Skills» y «La
+        // memoria en disco» quedaban a 14 px, la misma distancia que dos
+        // celdas de una tabla, y se leían como un panel partido en dos. Ver
+        // la cabecera de `GAP_SECCION`.
+        ui.add_space(GAP_SECCION);
         if self.recuento.is_none() {
             if let Some(p) = db_path() {
                 self.recuento = Some(lucy_core::upkeep::recuento(&p));
@@ -1516,7 +1554,13 @@ impl App {
                 fila(ui, "Copia de seguridad", Some("consistente, aunque Lucy esté escribiendo"), false, |ui| {
                     copiar = ui.small_button(i18n::tr("Guardar copia…")).clicked();
                 });
-                fila(ui, "", Some("vuelve a contar lo de arriba"), true, |ui| {
+                // LA ETIQUETA ESTABA VACÍA, y la banda se pintaba igual: `fila`
+                // mide 50 px cuando hay subtítulo (ver su `base` en `main.rs`),
+                // así que eran cincuenta píxeles de alto sin una sola palabra en
+                // la mitad izquierda. El nombre va en singular y en sustantivo
+                // como el de la fila de encima —«Copia de seguridad»—, que es la
+                // otra acción de este panel.
+                fila(ui, "Recuento", Some("vuelve a contar lo de arriba"), true, |ui| {
                     recargar = ui.small_button(i18n::tr("↻ Recontar")).clicked();
                 });
                 // ── purgas ───────────────────────────────────────────────────

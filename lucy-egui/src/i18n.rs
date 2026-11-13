@@ -2985,6 +2985,7 @@ pub const FRASES: &[Frase] = &[
         "Aktualisierung fortsetzen",
     ),
     f!("Rechazar", "Reject", "Rejeitar", "Refuser", "Ablehnen"),
+    f!("Recuento", "Count", "Contagem", "Comptage", "Zählung"),
     f!(
         "Recuerdo por significado",
         "Recall by meaning",
@@ -4878,14 +4879,33 @@ pub const FRASES: &[Frase] = &[
     ),
 ];
 
+/// EL TURNO DEL IDIOMA, para las pruebas de TODO el crate.
+///
+/// Vivía dentro de `mod tests`, privado, y solo lo cogían las cuatro pruebas de
+/// este fichero que cambian el idioma. Pero el idioma es un global del
+/// proceso, y fuera de aquí hay quien lo CAMBIA sin cerrojo —la prueba de los
+/// ocho módulos en `main.rs` recorre los cinco— y quien lo LEE durante
+/// décimas de segundo: el arnés que pinta una vista entera. Una guardia que
+/// busca «INTERFAZ» en lo pintado se cae si a mitad del fotograma otro hilo
+/// puso el alemán, y se cae una vez de cada muchas, que es la peor forma.
+///
+/// Fuera del módulo para que lo cojan los dos lados. Sigue siendo UN cerrojo:
+/// dos distintos no excluirían nada.
+#[cfg(test)]
+pub(crate) fn turno_del_idioma() -> std::sync::MutexGuard<'static, ()> {
+    static M: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    M.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     /// Los tests tocan un global. En paralelo se pisan, igual que `motion()`.
+    /// Es el mismo cerrojo que coge el arnés de las vistas: ver
+    /// [`turno_del_idioma`].
     fn cerrojo() -> std::sync::MutexGuard<'static, ()> {
-        static M: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        M.lock().unwrap_or_else(|e| e.into_inner())
+        turno_del_idioma()
     }
 
     #[test]

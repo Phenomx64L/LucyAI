@@ -14794,11 +14794,17 @@ impl App {
 
     /// Configuración — lo que Lucy sabe de sí misma en este equipo.
     ///
-    /// SOLO LECTURA en lo que toca a secretos. Las claves de API se ven como
-    /// "guardada" o "sin guardar" y nunca se muestran ni se editan aquí: esta
-    /// vista dice QUÉ hay configurado, y quien las escribe es la Configuración
-    /// de la app real, que además valida lo que guarda. Un segundo sitio donde
-    /// meter una clave es un segundo sitio donde equivocarse.
+    /// LAS CLAVES SE ESCRIBEN AQUÍ, y este comentario decía lo contrario: que
+    /// esta vista no las tocaba y que quien las guardaba era la app de
+    /// escritorio. Dejó de ser verdad cuando «Claves API» ganó su campo —un
+    /// `TextEdit` con `password(true)` y un «Guardar» que llama a
+    /// `keys::set`—. El cambio quedó contado en `cfg_columna_derecha`, en otro
+    /// fichero, y este párrafo siguió afirmando lo de antes.
+    ///
+    /// LO QUE SÍ SIGUE SIENDO VERDAD es la mitad que importa: una clave
+    /// guardada NO VUELVE a la pantalla. El campo se vacía al guardar y de ella
+    /// solo se enseña la pista de cuatro caracteres de `keys::hint` y una
+    /// insignia con su estado.
     fn configuracion(&mut self, ui: &mut egui::Ui) {
         let s = self.sys.snapshot();
         // Cabecera: título y la versión, como la píldora de la V2. La versión no
@@ -17882,6 +17888,11 @@ mod layout {
         // que esas claves existan en la tabla: un dedazo —«titulo.logwiewer»—
         // compila igual y sale «‹falta›» en pantalla, y solo se ve entrando en
         // esa pestaña con ese idioma puesto.
+        //
+        // CON EL CERROJO DEL IDIOMA, que no lo cogía: esta prueba pone los
+        // cinco idiomas uno detrás de otro en un global, y el arnés de las
+        // vistas lee ese global mientras pinta.
+        let _g = i18n::turno_del_idioma();
         let previo = i18n::lang();
         for l in i18n::Lang::ALL {
             i18n::set(l);
@@ -23544,6 +23555,16 @@ mod las_ocho_vistas {
     /// lo que las cubría eran guardias que miran el texto del fichero.
     fn pinta(v: View, ancho: f32, alto: f32) -> Vec<(String, egui::Rect, egui::Rect)> {
         let _t = crate::layout::turno_del_acento();
+        // EN ESPAÑOL Y CON EL CERROJO PUESTO. El idioma es un global del
+        // proceso y hay pruebas que lo cambian; pintar una vista lleva décimas
+        // de segundo, así que sin esto una guardia que busque un rótulo —las
+        // de Configuración buscan «INTERFAZ»— dependería de qué otra prueba
+        // corra a la vez. Se pone el español y no «el que haya» porque el
+        // español es la CLAVE de la tabla: es el único texto que una guardia
+        // puede escribir sin copiar una traducción. Ver `turno_del_idioma`.
+        let _i = i18n::turno_del_idioma();
+        let idioma_previo = i18n::lang();
+        i18n::set(i18n::Lang::Es);
         let ctx = egui::Context::default();
         theme::apply(&ctx);
         let mut app = App::new_con(None, false);
@@ -23593,8 +23614,19 @@ mod las_ocho_vistas {
                 recorre(&cs.shape, cs.clip_rect, &mut fuera);
             }
         }
+        i18n::set(idioma_previo);
         fuera
     }
+
+    /// Alto con el que cualquier vista cabe ENTERA dentro de su recorte.
+    ///
+    /// NO ES UN TAMAÑO DE VENTANA, es la forma de que el arnés vea lo que hay
+    /// debajo del pliegue. egui descarta una etiqueta que cae fuera del recorte
+    /// ANTES de emitir su forma, así que a 820 de alto las filas de la mitad
+    /// inferior de Configuración no existen para `pinta`: ni se cuentan ni se
+    /// pueden buscar. Cuatro mil sobran —la columna más larga acaba mucho
+    /// antes— y que sobre es lo que se quiere.
+    const ALTO_ENTERO: f32 = 4000.0;
 
     /// INSTRUMENTO. Cuánto le pone cada vista delante al operador al abrirla.
     ///
@@ -23737,6 +23769,432 @@ mod las_ocho_vistas {
             }
         }
         assert!(malos.is_empty(), "{} textos fuera de su recorte:\n{}", malos.len(), malos.join("\n"));
+    }
+
+    /// El rectángulo de un texto EXACTO entre lo que se pintó, o un fallo que
+    /// dice cuál falta.
+    fn donde(t: &[(String, egui::Rect, egui::Rect)], aguja: &str) -> egui::Rect {
+        t.iter()
+            .find(|(s, _, _)| s == aguja)
+            .unwrap_or_else(|| panic!("la vista ya no pinta «{aguja}»"))
+            .1
+    }
+
+    /// Los rótulos de panel de la columna a la que pertenece `titulo`, de
+    /// arriba abajo.
+    ///
+    /// SIN NOMBRARLOS, que es lo que permite que un panel se vaya de la
+    /// pantalla sin tirar las guardias de los demás. Un rótulo de panel se
+    /// reconoce por dos cosas que se pueden medir: está a la misma x que los
+    /// otros de su columna —el icono de delante lo sangra, y las etiquetas de
+    /// las filas van más a la izquierda— y va entero en versalitas, que es lo
+    /// que hace `theme::instrument_label`.
+    fn rotulos_de_su_columna(
+        t: &[(String, egui::Rect, egui::Rect)],
+        titulo: egui::Rect,
+    ) -> Vec<(String, egui::Rect)> {
+        let mut r: Vec<(String, egui::Rect)> = t
+            .iter()
+            .filter(|(s, r, _)| {
+                (r.left() - titulo.left()).abs() < 1.0
+                    && s.chars().any(|c| c.is_alphabetic())
+                    && *s == s.to_uppercase()
+            })
+            .map(|(s, r, _)| (s.clone(), *r))
+            .collect();
+        r.sort_by(|a, b| a.1.top().total_cmp(&b.1.top()));
+        r
+    }
+
+    /// INSTRUMENTO. Lo que cada vista tiene ENTERA, y Configuración panel a
+    /// panel.
+    ///
+    /// EXISTE PORQUE EL OTRO INSTRUMENTO RECORTA LO QUE MIDE. El de arriba pinta
+    /// a 820 de alto, y a ese alto egui descarta las etiquetas que caen bajo el
+    /// pliegue antes de emitir su forma. El 13-nov-2026 su volcado de
+    /// Configuración no traía «INTERFAZ», ni «Idioma», ni «Tema», ni ninguna de
+    /// las filas de «La memoria en disco», y sí las insignias de esos mismos
+    /// paneles, que pinta el `painter` con su propio recorte. De ahí salió «109
+    /// formas», que es lo que se VE al abrir, no lo que HAY; y es un número que
+    /// baja solo con empujar texto hacia abajo.
+    ///
+    /// Y DICE CON QUÉ BASE SE HA MEDIDO, porque hay dos pantallas distintas.
+    /// `App::new_con(None, false)` no abre la base en el CONSTRUCTOR, pero
+    /// Configuración llama a sus lectores AL PINTARSE: los avisos sin ver, el
+    /// gasto de treinta días y el recuento de la memoria. Ninguna otra vista
+    /// lo hace.
+    ///
+    /// Corrida SOLA, esta prueba los encuentra cerrados: `with_db` contesta
+    /// «DB no inicializada», la fila «Gastado de verdad» no llega a existir y
+    /// el recuento sale a cero. Lo que imprime entonces es un SUELO. Pero en
+    /// la batería entera hay una prueba que construye una `App` viva y abre
+    /// la base del operador, y desde ese momento las mismas llamadas
+    /// devuelven datos y la pantalla tiene más filas. Las tres cifras se
+    /// imprimen al lado para saber cuál de las dos se ha medido.
+    #[test]
+    #[ignore]
+    fn cuanto_hay_de_verdad_en_configuracion() {
+        println!();
+        println!("  {:<16} {:>8} {:>8} {:>8}", "vista", "a 820", "entera", "chars");
+        for v in View::ALL {
+            let corta = pinta(v, 1136.0, 820.0).len();
+            let entera = pinta(v, 1136.0, ALTO_ENTERO);
+            let chars: usize = entera.iter().map(|(t, _, _)| t.chars().count()).sum();
+            println!("  {:<16} {:>8} {:>8} {:>8}", v.label(), corta, entera.len(), chars);
+        }
+
+        let t = pinta(View::Configuracion, 1136.0, ALTO_ENTERO);
+        println!();
+        println!("  {:<28} {:>7} {:>7} {:>7}", "panel", "formas", "desde", "hasta");
+        for cabeza in ["MODELO Y COMPORTAMIENTO", "CLAVES API"] {
+            let rotulos = rotulos_de_su_columna(&t, donde(&t, cabeza));
+            // El borde entre las dos columnas: lo que empieza a la izquierda
+            // del primer rótulo de la derecha, menos su sangría, es de la otra.
+            let corte = donde(&t, "CLAVES API").left() - 40.0;
+            let izquierda = cabeza != "CLAVES API";
+            for (i, (nombre, r)) in rotulos.iter().enumerate() {
+                let hasta = rotulos.get(i + 1).map(|(_, s)| s.top()).unwrap_or(f32::INFINITY);
+                // Seis píxeles de margen hacia arriba: lo que el panel lleva en
+                // su cabecera, a la derecha del rótulo, no empieza a su misma y.
+                let suyas: Vec<&egui::Rect> = t
+                    .iter()
+                    .filter(|(_, q, _)| {
+                        (q.left() < corte) == izquierda
+                            && q.top() >= r.top() - 6.0
+                            && q.top() < hasta - 6.0
+                    })
+                    .map(|(_, q, _)| q)
+                    .collect();
+                let fondo = suyas.iter().map(|q| q.bottom()).fold(0.0f32, f32::max);
+                println!("  {:<28} {:>7} {:>7.0} {:>7.0}", nombre, suyas.len(), r.top(), fondo);
+            }
+        }
+
+        let sin_ver = lucy_core::notify::cuantos_sin_ver();
+        let gasto = lucy_core::usage::resumen(30).is_ok();
+        let recuento = db_path().map(|p| lucy_core::upkeep::recuento(&p));
+        println!();
+        println!("  de la base de ESTA maquina, leido al pintar:");
+        println!("    avisos sin ver: {sin_ver}");
+        println!("    gasto de 30 dias: {}", if gasto { "legible" } else { "no legible" });
+        println!("    recuento: {recuento:?}");
+        println!();
+    }
+
+    #[test]
+    fn medir_configuracion_a_820_se_deja_fuera_lo_de_debajo_del_pliegue() {
+        // LA RAZÓN DE QUE HAYA DOS INSTRUMENTOS. «Configuración pinta 109
+        // formas» salió de pintarla a 1136x820, y ese número no es lo que la
+        // pantalla TIENE: egui descarta cada etiqueta que cae fuera del recorte
+        // antes de emitir su forma, así que todo lo que hay debajo del pliegue
+        // no llega al arnés.
+        //
+        // Lo que esto defiende no es una cifra —depende de la base de datos de
+        // la máquina, ver el instrumento— sino el HECHO que obliga a pintar
+        // alto: si un día las dos pasadas empatan, o egui ha dejado de
+        // descartar, o Configuración cabe por fin en una pantalla. En los dos
+        // casos el comentario de `ALTO_ENTERO` habrá dejado de ser verdad y
+        // esto lo dice.
+        //
+        // Veinte de holgura y no «mayor que»: debajo del pliegue hay hoy
+        // paneles enteros, no una fila suelta.
+        let corta = pinta(View::Configuracion, 1136.0, 820.0).len();
+        let entera = pinta(View::Configuracion, 1136.0, ALTO_ENTERO).len();
+        assert!(
+            entera >= corta + 20,
+            "a 820 de alto se pintan {corta} formas y con la pantalla entera {entera}: \
+             la pasada corta ya no se deja nada fuera"
+        );
+    }
+
+    #[test]
+    fn lo_que_solo_cambia_el_aspecto_vive_en_interfaz() {
+        // DÓNDE ESTABA. «Profundidad del fondo» es un interruptor sobre
+        // `theme::set_cristal`: degradado, láminas y sombras. No toca el modelo
+        // ni lo que Lucy ejecuta, y se pintaba dentro de «MODELO Y
+        // COMPORTAMIENTO», entre el canal de lecturas del proveedor y la
+        // personalidad. El panel «INTERFAZ», con Tema, Color de acento y
+        // Animaciones, quedaba dos paneles más abajo.
+        //
+        // SE MIDE DÓNDE SE PINTA, no dónde está escrita: el rótulo de la fila
+        // tiene que caer entre el rótulo de INTERFAZ y el del panel siguiente
+        // de su misma columna. El siguiente no se nombra —hoy es «ESTE EQUIPO»,
+        // que es candidato a irse de esta pantalla—: se busca.
+        //
+        // Y se pinta ALTO: a 820 esta fila cae bajo el pliegue y no existe.
+        let t = pinta(View::Configuracion, 1136.0, ALTO_ENTERO);
+        let interfaz = donde(&t, "INTERFAZ");
+        let cristal = donde(&t, "Profundidad del fondo");
+        let rotulos = rotulos_de_su_columna(&t, interfaz);
+        let siguiente = rotulos
+            .iter()
+            .map(|(_, r)| r.top())
+            .find(|y| *y > interfaz.bottom())
+            .expect("debajo de INTERFAZ no hay otro panel: el arnes no ve la columna entera");
+        assert!(
+            cristal.top() > interfaz.bottom() && cristal.top() < siguiente,
+            "«Profundidad del fondo» se pinta en y={:.0}, y el panel INTERFAZ va de y={:.0} \
+             a y={:.0}. Los rótulos de su columna: {:?}",
+            cristal.top(),
+            interfaz.top(),
+            siguiente,
+            rotulos.iter().map(|(s, r)| format!("{s}@{:.0}", r.top())).collect::<Vec<_>>()
+        );
+    }
+}
+
+/// La maqueta de Configuración, mirada en su fuente.
+///
+/// LO QUE EL ARNÉS DE `las_ocho_vistas` NO PUEDE VER. Ese arnés recoge formas
+/// de TEXTO, así que no sabe cuánto aire hay entre dos paneles, ni si una fila
+/// lleva raya debajo, ni si se pintó una banda sin una sola palabra dentro. Y
+/// un comentario no se pinta. Estas guardias leen el fichero, con lo que eso
+/// tiene de frágil: cada una dice qué aguja usa y por qué casa con una sola
+/// cosa.
+#[cfg(test)]
+mod la_maqueta_de_configuracion {
+    fn produccion() -> String {
+        crate::fuente_sin_pruebas::produccion(include_str!("vista_config.rs"))
+    }
+
+    /// El comentario de documentación pegado encima de una firma.
+    ///
+    /// Del fichero CRUDO: `produccion` quita toda línea que empiece por `//`, y
+    /// las de documentación empiezan así.
+    fn doc_de(crudo: &str, firma: &str) -> String {
+        let i = crudo.find(firma).unwrap_or_else(|| panic!("no encuentro `{firma}`"));
+        let mut doc: Vec<&str> = crudo[..i]
+            .lines()
+            .rev()
+            // La sangría de la propia firma queda como una última línea en
+            // blanco: se salta antes de empezar a recoger.
+            .skip_while(|l| l.trim().is_empty())
+            .take_while(|l| l.trim_start().starts_with("///"))
+            .collect();
+        doc.reverse();
+        doc.join("\n")
+    }
+
+    #[test]
+    fn cada_panel_de_configuracion_empieza_con_el_escalon_de_seccion() {
+        // LO QUE HABÍA, contado el 13-nov-2026: nueve paneles, siete huecos
+        // entre ellos —los otros dos abren columna y no llevan nada delante— y
+        // SEIS con `GAP_SECCION`. El séptimo, entre «Skills» y «La memoria en
+        // disco», llevaba `GAP`: catorce píxeles, lo mismo que separa dos
+        // celdas de una rejilla. Dos paneles a esa distancia se leen como uno
+        // partido, que es lo contrario de para lo que existe el escalón —ver
+        // la cabecera de `GAP_SECCION`: «que se vea de un vistazo cuántos
+        // asuntos hay en la pantalla»—.
+        //
+        // SE MIRA HUECO A HUECO, no se cuentan apariciones. Entre un `panel(`
+        // y el siguiente tiene que haber un escalón, salvo que por medio
+        // empiece una columna. Contar —«paneles menos dos igual a escalones»—
+        // daría el mismo verde con un escalón de más en un sitio y uno de
+        // menos en otro, y no diría cuál falta.
+        let p = produccion();
+        let donde: Vec<usize> = p.match_indices("panel(").map(|(i, _)| i).collect();
+        assert!(donde.len() >= 4, "solo veo {} paneles: la aguja ya no casa", donde.len());
+        let mut sin_escalon: Vec<String> = Vec::new();
+        let mut mirados = 0;
+        for par in donde.windows(2) {
+            let tramo = &p[par[0]..par[1]];
+            if tramo.contains("fn cfg_columna_") {
+                continue;
+            }
+            mirados += 1;
+            if !tramo.contains("add_space(GAP_SECCION)") {
+                // El panel que se queda sin escalón, por su rótulo: el primer
+                // literal después de su `panel(`.
+                sin_escalon.push(p[par[1]..].split('"').nth(1).unwrap_or("?").to_string());
+            }
+        }
+        // Y que el bucle haya mirado algo: si la aguja de la columna casara con
+        // todos los tramos, esto pasaría en verde sin medir nada.
+        assert!(mirados >= 3, "solo se han mirado {mirados} huecos entre paneles");
+        assert!(
+            sin_escalon.is_empty(),
+            "paneles pegados al de encima con la separación de celda: {}",
+            sin_escalon.join(", ")
+        );
+    }
+
+    #[test]
+    fn ninguna_fila_se_pinta_sin_nombre() {
+        // LA QUE HABÍA: la del botón «Recontar» pasaba la cadena vacía como
+        // etiqueta. `fila` da 50 px de alto a toda fila con subtítulo, así que
+        // se pintaba una banda entera con la mitad izquierda en blanco y una
+        // explicación —«vuelve a contar lo de arriba»— colgando de nada.
+        //
+        // La aguja es el primer literal detrás de cada `fila(`, en los sesenta
+        // bytes siguientes: lo mismo que mira el rascador de `i18n` para saber
+        // qué etiquetas hay que traducir. Sesenta alcanzan a la forma partida
+        // en líneas (`fila(` + `ui,` + la etiqueta) y no llegan al subtítulo de
+        // una fila cuya etiqueta sea una variable.
+        let p = produccion();
+        let mut vacias: Vec<String> = Vec::new();
+        let mut miradas = 0;
+        for (i, _) in p.match_indices("fila(") {
+            let tras = &p[i + "fila(".len()..];
+            let Some(q) = tras.find('"') else { continue };
+            if q >= 60 {
+                continue;
+            }
+            miradas += 1;
+            if tras.as_bytes().get(q + 1) == Some(&b'"') {
+                vacias.push(tras.chars().take(70).collect::<String>().replace('\n', " "));
+            }
+        }
+        assert!(miradas >= 15, "solo he podido leer la etiqueta de {miradas} filas");
+        assert!(vacias.is_empty(), "filas con la etiqueta vacía:\n{}", vacias.join("\n"));
+    }
+
+    #[test]
+    fn en_interfaz_solo_la_ultima_fila_va_sin_raya() {
+        // POR QUÉ EXISTE, y es por un arreglo que estuvo a punto de entrar mal.
+        // Al mudar «Profundidad del fondo» a este panel, lo natural era pegarla
+        // al final, detrás de «Animaciones». Pero «Animaciones» pasa
+        // `ultima: true` y la fila mudada pasa `false`: pegada detrás sin
+        // intercambiar las dos banderas, el panel acaba con una raya bajo su
+        // última fila —la cabecera de `fila` lo llama «un subrayado del
+        // panel»— y la que ya no es la última se queda sin la suya.
+        //
+        // Tres propuestas de la mudanza la mandaban ahí, y ninguna de sus
+        // guardias miraba la bandera: las tres miraban DÓNDE estaba el
+        // literal. La guardia pintada de `las_ocho_vistas` tampoco lo ve,
+        // porque una raya no es texto.
+        //
+        // La bandera es lo último que hay antes del cierre `|ui|` de cada
+        // fila, en las dos formas en que están escritas (en una línea y
+        // partida).
+        let p = produccion();
+        let ini = p.find("\"Interfaz\",").expect("ya no hay panel «Interfaz»");
+        let fin = p[ini..].find("panel(").map(|j| ini + j).unwrap_or(p.len());
+        let cuerpo = &p[ini..fin];
+        let mut banderas: Vec<(String, bool)> = Vec::new();
+        for (i, _) in cuerpo.match_indices("fila(") {
+            let resto = &cuerpo[i..];
+            let cabeza = &resto[..resto.find("|ui|").expect("una fila sin su cierre")];
+            let cabeza = cabeza.trim_end();
+            let ultima = if cabeza.ends_with("true,") {
+                true
+            } else if cabeza.ends_with("false,") {
+                false
+            } else {
+                panic!("no sé leer la bandera de esta fila:\n{cabeza}");
+            };
+            banderas.push((cabeza.split('"').nth(1).unwrap_or("?").to_string(), ultima));
+        }
+        assert!(banderas.len() >= 4, "solo veo {} filas en «Interfaz»", banderas.len());
+        let (resto, final_) = banderas.split_at(banderas.len() - 1);
+        assert!(
+            final_[0].1,
+            "la última fila de «Interfaz», «{}», lleva raya debajo",
+            final_[0].0
+        );
+        let sin_raya: Vec<&str> = resto.iter().filter(|(_, u)| *u).map(|(n, _)| n.as_str()).collect();
+        assert!(sin_raya.is_empty(), "filas de en medio sin su raya: {sin_raya:?}");
+    }
+
+    #[test]
+    fn el_comentario_de_cada_columna_dice_cuantos_paneles_tiene() {
+        // LOS DOS RECUENTOS ESTABAN VIEJOS. El de la derecha decía «aquí había
+        // cinco paneles contra tres» y hoy son cinco a la izquierda y cuatro a
+        // la derecha; el de la izquierda decía que «Este equipo» vive «al final
+        // de esta columna», y detrás de él todavía va el panel de umbrales. No
+        // son erratas: son la justificación escrita de por qué la maqueta está
+        // como está, y quien venga a tocarla va a decidir leyéndolas.
+        //
+        // Los paneles se cuentan en la PRODUCCIÓN —sin comentarios, porque los
+        // dos comentarios nuevos nombran `panel(`— y el número se busca en el
+        // comentario CRUDO.
+        //
+        // SE CUENTA POR QUIÉN PINTA, no por dónde está escrito. El panel de
+        // umbrales vive en su propia función y la columna izquierda lo LLAMA:
+        // contar los `panel(` que hay entre las dos firmas daría cinco y cuatro
+        // igual, pero seguiría dando cinco y cuatro el día que esa llamada se
+        // mude a la otra columna. Los de una columna son los suyos más los de
+        // las funciones `cfg_` a las que llama.
+        //
+        // El cuerpo de un método va de su firma a la del siguiente del `impl`.
+        fn cuerpo<'a>(p: &'a str, nombre: &str) -> &'a str {
+            let i = p
+                .find(&format!("fn {nombre}("))
+                .unwrap_or_else(|| panic!("no existe `{nombre}`"));
+            let resto = &p[i..];
+            let fin = [resto[1..].find("\n    pub(crate) fn "), resto[1..].find("\n    fn ")]
+                .into_iter()
+                .flatten()
+                .min()
+                .map(|j| j + 1)
+                .unwrap_or(resto.len());
+            &resto[..fin]
+        }
+        fn paneles(p: &str, nombre: &str) -> usize {
+            let c = cuerpo(p, nombre);
+            let llamados: usize = c
+                .match_indices("self.cfg_")
+                .map(|(i, _)| {
+                    let hija: String = c[i + "self.".len()..]
+                        .chars()
+                        .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+                        .collect();
+                    cuerpo(p, &hija).matches("panel(").count()
+                })
+                .sum();
+            c.matches("panel(").count() + llamados
+        }
+        let crudo = include_str!("vista_config.rs");
+        let p = produccion();
+        for (nombre, n) in [
+            ("cfg_columna_izquierda", paneles(&p, "cfg_columna_izquierda")),
+            ("cfg_columna_derecha", paneles(&p, "cfg_columna_derecha")),
+        ] {
+            let letra = match n {
+                2 => "DOS",
+                3 => "TRES",
+                4 => "CUATRO",
+                5 => "CINCO",
+                6 => "SEIS",
+                7 => "SIETE",
+                _ => panic!("`{nombre}` tiene {n} paneles y no sé escribirlo"),
+            };
+            let doc = doc_de(crudo, &format!("pub(crate) fn {nombre}("));
+            assert!(
+                doc.contains(&format!("{letra} PANELES")),
+                "`{nombre}` pinta {n} paneles y su comentario no dice «{letra} PANELES»:\n{doc}"
+            );
+        }
+    }
+
+    #[test]
+    fn el_comentario_de_configuracion_no_niega_lo_que_la_pantalla_hace() {
+        // LO QUE DECÍA: que esta vista era de solo lectura para los secretos,
+        // que las claves no se editaban aquí y que las escribía la app de
+        // escritorio. La pantalla tiene un campo de contraseña y un botón que
+        // llama a `keys::set`. Un comentario de cabecera que niega lo que hace
+        // la función es peor que no tenerlo: es lo primero que lee quien llega.
+        //
+        // LAS DOS MITADES SE EXIGEN. Si un día la pantalla deja de escribir
+        // claves, esto tiene que caerse también, para que alguien reescriba el
+        // comentario en vez de dejar una guardia que ya no pregunta nada.
+        assert!(
+            produccion().contains("keys::set("),
+            "Configuración ya no guarda claves: el comentario de su cabecera y esta guardia \
+             cuentan una pantalla que no existe"
+        );
+        // LA AGUJA SE ARMA EN EJECUCIÓN: este fichero se lee a sí mismo. Hoy
+        // daría igual —`find` devuelve la primera aparición y la de producción
+        // va antes—, pero una guardia no debe depender del orden de las cosas
+        // en un fichero de veinticuatro mil líneas.
+        let firma = format!("fn {}(&mut self", "configuracion");
+        let doc = doc_de(include_str!("main.rs"), &firma);
+        assert!(doc.lines().count() >= 3, "no encuentro el comentario de la vista:\n{doc}");
+        for niega in ["SOLO LECTURA", "ni se editan", "de la app real"] {
+            assert!(
+                !doc.contains(niega),
+                "el comentario de la vista vuelve a decir «{niega}» y la pantalla escribe claves"
+            );
+        }
     }
 }
 
