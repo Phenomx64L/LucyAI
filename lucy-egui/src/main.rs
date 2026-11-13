@@ -5117,16 +5117,28 @@ fn host_option(
 /// La píldora del selector de modelo. Como la del host, pero el nombre se
 /// recorta: "Gemini 3.5 Flash — Rendimiento de frontera sostenido" no cabe, y
 /// truncarlo es mejor que dejar que empuje la cabecera entera.
-fn model_pill(ui: &mut egui::Ui, icon: &str, name: &str, max_w: f32) -> egui::Response {
+/// `aviso` es lo que va DETRÁS del nombre y no se recorta: «sin clave».
+///
+/// AL REVÉS QUE EL NOMBRE, Y A PROPÓSITO. El ancho que sobra se le quita
+/// primero al nombre del modelo, porque de las dos cosas la que hay que poder
+/// leer en una ventana estrecha es la que dice que esto no va a funcionar.
+fn model_pill(
+    ui: &mut egui::Ui,
+    icon: &str,
+    name: &str,
+    aviso: &str,
+    max_w: f32,
+) -> egui::Response {
     let font = egui::FontId::proportional(theme::FS_FOOTNOTE);
     let tw = |ui: &egui::Ui, s: &str| {
         ui.fonts(|f| f.layout_no_wrap(s.to_string(), font.clone(), theme::txt3()).size().x)
     };
     let (iw, chev) = (tw(ui, icon), 12.0);
+    let av = if aviso.is_empty() { 0.0 } else { 6.0 + tw(ui, aviso) };
     let fixed = 10.0 + iw + 6.0 + 6.0 + chev + 10.0;
-    let name_w = tw(ui, name).min((max_w - fixed).max(60.0));
+    let name_w = tw(ui, name).min((max_w - fixed - av).max(60.0));
     let (rect, resp) =
-        ui.allocate_exact_size(egui::vec2(fixed + name_w, 26.0), egui::Sense::click());
+        ui.allocate_exact_size(egui::vec2(fixed + name_w + av, 26.0), egui::Sense::click());
     ui.painter().rect(
         rect,
         egui::Rounding::same(theme::R_SM),
@@ -5154,6 +5166,15 @@ fn model_pill(ui: &mut egui::Ui, icon: &str, name: &str, max_w: f32) -> egui::Re
             font.clone(),
             theme::txt3(),
         );
+    if !aviso.is_empty() {
+        ui.painter().text(
+            egui::pos2(nx + name_w + 6.0, cy),
+            egui::Align2::LEFT_CENTER,
+            aviso,
+            font.clone(),
+            theme::amber(),
+        );
+    }
     icons::draw(
         ui.painter(),
         icons::Icon::ChevronDown,
@@ -5478,6 +5499,24 @@ fn fmt_chars(n: usize) -> String {
         format!("{:.0}k", n as f64 / 1000.0)
     } else {
         format!("{n}")
+    }
+}
+
+/// Lo que va detrás del nombre en la píldora del modelo: «sin clave», o nada.
+///
+/// FUERA DEL MÉTODO PARA QUE SE PUEDA PROBAR. El almacén de claves entra por
+/// `hay`, así que una prueba le pasa el suyo; mirando `with_key` directamente,
+/// esto solo se podría comprobar escribiendo en el caché global de claves, que
+/// es de proceso y lo leen las tres pruebas que pintan las ocho vistas.
+///
+/// EL CASO QUE IMPORTA ES OLLAMA. Sus modelos no están en el catálogo —se
+/// descubren preguntando a la máquina—, así que `proveedor_de` devuelve `None`,
+/// y eso significa «no hace falta clave», no «falta la clave». Al revés, un
+/// modelo local saldría avisando para siempre de algo que no existe.
+fn aviso_de_clave(modelo: &str, hay: impl Fn(&str) -> bool) -> &'static str {
+    match lucy_core::models::proveedor_de(modelo) {
+        Some(p) if !hay(p) => i18n::tr("sin clave"),
+        _ => "",
     }
 }
 
@@ -10042,7 +10081,7 @@ impl App {
             .map(|s| s.to_string())
             .unwrap_or_else(|| completo.clone());
 
-        let pill = model_pill(ui, "▤", &corto, max_w);
+        let pill = model_pill(ui, "▤", &corto, "", max_w);
         let pill = pill.on_hover_text(i18n::trf(
             "Directorio de trabajo: {ruta}",
             &[("ruta", &completo)],
@@ -10166,7 +10205,14 @@ impl App {
         let icon = lucy_core::models::icon(&self.chat_model);
         // La descripcion traducida, la marca intacta. Ver i18n::modelo.
         let label = i18n::modelo(lucy_core::models::describe(&self.chat_model));
-        let pill = model_pill(ui, icon, &label, max_w);
+        // SE DICE EN LA PÍLDORA Y NO SOLO AL ABRIR EL DESPLEGABLE. El aviso ya
+        // estaba dentro de la lista, por grupo, pero hay que abrirla para verlo:
+        // la pantalla de arranque enseña el modelo elegido y cuatro atajos de un
+        // clic, así que lo normal es pulsar uno y descubrir ahí que no hay clave
+        // — habiendo perdido el turno para averiguar algo que se sabía antes.
+        //
+        let aviso = aviso_de_clave(&self.chat_model, with_key);
+        let pill = model_pill(ui, icon, &label, aviso, max_w);
         let popup_id = ui.make_persistent_id("model-menu");
         if pill.clicked() {
             self.model_query.clear();
@@ -23371,6 +23417,116 @@ mod de_donde_salio_una_memoria {
         assert!(
             v.contains("i18n::tr(decaimiento("),
             "el rotulo del decaimiento vuelve a pintarse sin pasar por la tabla"
+        );
+    }
+}
+
+#[cfg(test)]
+mod el_aviso_de_la_clave {
+    use super::*;
+
+    #[test]
+    fn un_modelo_local_no_avisa_de_una_clave_que_no_necesita() {
+        // El almacén entra por parámetro: ver `aviso_de_clave`. Con el caché
+        // global esto no se podría probar sin correr contra el Credential
+        // Manager del operador —que en esta máquina SÍ tiene claves, así que la
+        // prueba pasaría o fallaría según quién la corra.
+        let nunca = |_: &str| false;
+        let siempre = |_: &str| true;
+        assert_eq!(aviso_de_clave("claude-opus-5-5", nunca), "sin clave");
+        assert_eq!(aviso_de_clave("claude-opus-5-5", siempre), "");
+        // Lo que pedía la guardia: un modelo de Ollama no está en el catálogo y
+        // no lleva clave. Si esto avisara, avisaría PARA SIEMPRE.
+        assert_eq!(aviso_de_clave("llama3.1:8b", nunca), "");
+    }
+
+    #[test]
+    fn el_aviso_sobrevive_a_una_ventana_estrecha_y_el_nombre_no() {
+        // LO QUE SE PROMETE EN EL COMENTARIO DE `model_pill`: de las dos cosas,
+        // la que hay que poder leer cuando no cabe todo es la que dice que esto
+        // no va a funcionar. Antes de esto el nombre se comía el ancho y el
+        // aviso ni se pintaba.
+        let _t = crate::layout::turno_del_acento();
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let mut visto: Vec<(String, egui::Rect, egui::Rect)> = Vec::new();
+        let mut pildora = egui::Rect::NOTHING;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(260.0, 80.0),
+            )),
+            ..Default::default()
+        };
+        // Dos pasadas: en la primera el atlas de fuentes se está montando.
+        for _ in 0..2 {
+            visto.clear();
+            let salida = ctx.run(input.clone(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    pildora = model_pill(
+                        ui,
+                        "◉",
+                        "Un modelo con un nombre larguisimo que no cabe",
+                        "sin clave",
+                        200.0,
+                    )
+                    .rect;
+                });
+            });
+            fn recorre(
+                s: &egui::Shape,
+                clip: egui::Rect,
+                fuera: &mut Vec<(String, egui::Rect, egui::Rect)>,
+            ) {
+                match s {
+                    egui::Shape::Text(t) => fuera.push((
+                        t.galley.text().to_string(),
+                        t.galley.rect.translate(t.pos.to_vec2()),
+                        clip,
+                    )),
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| recorre(s, clip, fuera)),
+                    _ => {}
+                }
+            }
+            for cs in &salida.shapes {
+                recorre(&cs.shape, cs.clip_rect, &mut visto);
+            }
+        }
+        let aviso = visto
+            .iter()
+            .find(|(t, _, _)| t == "sin clave")
+            .expect("el aviso no se pintó");
+        // ── EL ANCHO QUE SE PROMETIÓ, QUE ERA EL RECORTE EQUIVOCADO ─────
+        //
+        // La primera versión medía el aviso contra SU RECORTE, y el recorte de
+        // esa forma es el del panel entero: con el aviso pintado fuera de la
+        // píldora seguía cayendo dentro del panel y la prueba pasaba. Dos
+        // mutaciones sobrevivían —no descontarle el aviso al nombre, y dejar
+        // que la píldora creciera— y las dos son justo el fallo.
+        //
+        // Lo que se mide es lo que la firma promete: 200 de ancho máximo, aviso
+        // incluido. Un píxel de margen por el redondeo.
+        assert!(
+            pildora.width() <= 200.5,
+            "la píldora se tomó {:.0} de los 200 que se le dieron",
+            pildora.width()
+        );
+        assert!(
+            aviso.1.right() <= pildora.right() + 0.5,
+            "el aviso se pinta fuera de la píldora: hasta {:.0}, la píldora acaba en {:.0}",
+            aviso.1.right(),
+            pildora.right()
+        );
+        // Y el nombre es el que cede: con 200 de ancho no cabe, así que su
+        // recorte lo corta. Sin esto la prueba pasaría también con una píldora
+        // que creciera sin límite, que es el otro modo de fallar.
+        let nombre = visto
+            .iter()
+            .find(|(t, _, _)| t.starts_with("Un modelo"))
+            .expect("el nombre no se pintó");
+        assert!(
+            nombre.1.right() > nombre.2.right() + 0.5,
+            "el nombre cabía entero; la píldora no respetó los 200 de ancho"
         );
     }
 }
