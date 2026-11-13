@@ -1079,7 +1079,22 @@ impl Section for Machine {
         let mut p = String::from("EQUIPO\n");
         let _ = writeln!(p, "Nombre: {}", s.host);
         let _ = writeln!(p, "Sistema: {} · kernel {}", s.os, s.kernel);
-        let _ = writeln!(p, "CPU: {} · {} núcleos · {:.0}% de uso", s.cpu_brand, s.cores, s.cpu_pct);
+        // EL «% DE USO» SOLO SI SE MIDIÓ. La primera foto del proceso trae un
+        // 100 % que no es de nadie (ver `SysSnapshot::cpu_medida`), y aquí no se
+        // pinta: se le CUENTA AL MODELO. Una pregunta en el primer segundo —y el
+        // atajo «Salud del sistema» de la pantalla vacía es un clic— se
+        // contestaba sobre un equipo saturado que no existía.
+        let _ = writeln!(
+            p,
+            "CPU: {} · {} núcleos{}",
+            s.cpu_brand,
+            s.cores,
+            if s.cpu_medida {
+                format!(" · {:.0}% de uso", s.cpu_pct)
+            } else {
+                String::new()
+            }
+        );
         let _ = writeln!(
             p,
             "RAM: {:.1} GB usados de {:.1} GB",
@@ -1631,6 +1646,7 @@ mod tests {
             kernel: "26200".into(),
             cpu_brand: "Intel i9".into(),
             cpu_pct: 7.0,
+            cpu_medida: true,
             per_core: vec![],
             mem_used: 10_000_000_000,
             mem_total: 31_200_000_000,

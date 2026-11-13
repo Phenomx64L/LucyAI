@@ -62,6 +62,7 @@ fn con_disco_al(pct: f32) -> lucy_core::system::SysSnapshot {
         kernel: String::new(),
         cpu_brand: String::new(),
         cpu_pct: 5.0,
+        cpu_medida: true,
         per_core: vec![5.0],
         mem_used: 2_000_000_000,
         mem_total: 16_000_000_000,

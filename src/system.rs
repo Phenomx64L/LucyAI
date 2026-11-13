@@ -61,6 +61,23 @@ pub struct SysSnapshot {
     pub kernel: String,
     pub cpu_brand: String,
     pub cpu_pct: f32,
+    /// Si `cpu_pct` SALE DE UNA MEDIDA O DE NADA.
+    ///
+    /// El porcentaje de CPU es un DELTA entre dos lecturas de los contadores
+    /// de Windows, y la primera no tiene contra qué restar: medido el
+    /// 12-nov-2026, la foto recién construida dice **100,0 %** y un segundo
+    /// después, 2,3 %. No es un caso raro — es TODOS los arranques.
+    ///
+    /// Y se veía: el Dashboard abría con «CPU al 100%» y una alerta crítica
+    /// roja durante el primer segundo, y lo mismo entraba en el prompt del
+    /// modelo (`prompt.rs`) y en el motor de sugerencias (`suggest.rs`), que no
+    /// pintan: razonan. Una pregunta en el primer segundo se contestaba sobre
+    /// una máquina saturada que no existía.
+    ///
+    /// `false` solo hasta el primer `refresh()`. Quien pinte o razone con
+    /// `cpu_pct` tiene que mirar esto antes; el idioma de la casa para lo que
+    /// no se ha medido todavía es la raya, no un cero.
+    pub cpu_medida: bool,
     pub per_core: Vec<f32>,
     pub mem_used: u64,
     pub mem_total: u64,
@@ -114,6 +131,36 @@ pub fn marca_corta(bruto: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn la_primera_foto_no_se_da_por_medida() {
+        // MEDIDO EL 12-NOV-2026 en esta máquina, con el instrumento que hubo
+        // aquí mismo:
+        //
+        // ```text
+        //   foto 0 (recien construido)  cpu_pct = 100.0
+        //   foto 1 (tras 1 s y refresh)   cpu_pct =   2.3
+        //   foto 2 (tras 2 s y refresh)   cpu_pct =   2.2
+        //   foto 3 (tras 3 s y refresh)   cpu_pct =   1.5
+        // ```
+        //
+        // El 100 no es de nadie: el % es el delta entre dos lecturas de los
+        // contadores de Windows y la primera no tiene contra qué restar. Lo
+        // que se defiende aquí NO es el valor —ese es de la plataforma— sino
+        // que la foto DIGA que no es una medida, porque de eso viven tres
+        // sitios: la tarjeta del tablero, la tira de alertas y el prompt del
+        // modelo.
+        //
+        // No se comprueba que valga 100: en una máquina distinta puede salir
+        // otra cosa, y lo que estaría mal no es el número sino darlo por bueno.
+        let mut m = SysMonitor::new();
+        assert!(
+            !m.snapshot().cpu_medida,
+            "la foto se da por medida sin un solo refresh"
+        );
+        m.refresh();
+        assert!(m.snapshot().cpu_medida, "tras un refresh la foto sigue sin darse por medida");
+    }
+
     use super::*;
 
     #[test]
@@ -423,6 +470,8 @@ pub struct SysMonitor {
     /// registro sesenta veces por segundo para leer un dato que se decidió al
     /// arrancar el equipo.
     fijos: Fijos,
+    /// Cuántos `refresh()` han pasado. Ver `SysSnapshot::cpu_medida`.
+    refrescos: u32,
 }
 
 /// Los datos del equipo que no cambian mientras el proceso vive.
@@ -514,12 +563,14 @@ impl SysMonitor {
             networks: Networks::new_with_refreshed_list(),
             last_net: None,
             fijos,
+            refrescos: 0,
         }
     }
 
     /// Refresca CPU + memoria + discos. Llamar cada ~1 s (el % de CPU es el delta
     /// desde el último refresco).
     pub fn refresh(&mut self) {
+        self.refrescos = self.refrescos.saturating_add(1);
         self.sys.refresh_cpu();
         self.sys.refresh_memory();
         self.disks.refresh();
@@ -614,6 +665,7 @@ impl SysMonitor {
             kernel: self.fijos.kernel.clone(),
             cpu_brand: self.fijos.cpu_brand.clone(),
             cpu_pct: self.sys.global_cpu_info().cpu_usage(),
+            cpu_medida: self.refrescos > 0,
             per_core,
             mem_used: self.sys.used_memory(),
             mem_total: self.sys.total_memory(),

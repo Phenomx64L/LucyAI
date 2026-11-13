@@ -311,7 +311,12 @@ pub fn contexto(
     use std::fmt::Write;
     let mut t = String::new();
     let _ = writeln!(t, "Equipo: {} · {}", s.host, s.os);
-    let _ = writeln!(t, "CPU: {:.0}% de uso, {} núcleos", s.cpu_pct, s.cores);
+    // Sin medir no se dice un número: ver `SysSnapshot::cpu_medida`.
+    let _ = if s.cpu_medida {
+        writeln!(t, "CPU: {:.0}% de uso, {} núcleos", s.cpu_pct, s.cores)
+    } else {
+        writeln!(t, "CPU: {} núcleos", s.cores)
+    };
     let mem = if s.mem_total > 0 {
         s.mem_used as f64 / s.mem_total as f64 * 100.0
     } else {
@@ -897,6 +902,7 @@ mod tests {
             kernel: String::new(),
             cpu_brand: "AMD Ryzen 9 8940HX".into(),
             cpu_pct: 34.0,
+            cpu_medida: true,
             per_core: vec![],
             mem_used: 15_000_000_000,
             mem_total: 33_500_000_000,
@@ -977,6 +983,7 @@ mod tests {
             kernel: String::new(),
             cpu_brand: String::new(),
             cpu_pct: 12.0,
+            cpu_medida: true,
             per_core: Vec::new(),
             mem_used: 6_000_000_000,
             mem_total: 8_000_000_000,
