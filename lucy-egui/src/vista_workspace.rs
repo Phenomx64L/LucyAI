@@ -114,7 +114,7 @@ impl App {
                     "▸ Aprobar estos {n} y parar",
                     &[("n", &tramo.ids.len().to_string())],
                 ))
-                .size(theme::FS_CAPTION)
+                .size(theme::FS_FOOTNOTE)
                 .color(theme::acc()),
             )
             .fill(theme::bg3())
@@ -159,7 +159,7 @@ impl App {
                         "Para antes del siguiente: {motivo}",
                         &[("motivo", &recorta_visual(motivo, 60))],
                     ))
-                    .size(theme::FS_MICRO)
+                    .size(theme::FS_CAPTION)
                     .color(theme::amber()),
                 );
             }
@@ -202,7 +202,7 @@ impl App {
                 ui.vertical(|ui| {
                     ui.label(
                         egui::RichText::new(&s.label)
-                            .size(theme::FS_FOOTNOTE)
+                            .size(theme::FS_BODY)
                             .color(if s.status == StepStatus::Pending {
                                 theme::txt3()
                             } else {
@@ -225,7 +225,7 @@ impl App {
                     if let Some(frase) = frase_porque(&s.porque) {
                         ui.label(
                             egui::RichText::new(&frase)
-                                .size(theme::FS_MICRO)
+                                .size(theme::FS_CAPTION)
                                 .color(theme::txt3()),
                         )
                         .on_hover_text(&s.porque);
@@ -236,7 +236,7 @@ impl App {
                         // puntos suspensivos no es aprobar nada.
                         ui.label(
                             egui::RichText::new(&s.detail)
-                                .size(theme::FS_CAPTION)
+                                .size(theme::FS_FOOTNOTE)
                                 .monospace()
                                 .color(theme::txt2()),
                         );
@@ -257,7 +257,7 @@ impl App {
                         ui.add_space(3.0);
                         ui.label(
                             egui::RichText::new(&frase)
-                                .size(theme::FS_MICRO)
+                                .size(theme::FS_CAPTION)
                                 .color(match &s.efecto {
                                     lucy_core::verify::Efecto::Verificado => theme::acc(),
                                     _ => theme::amber(),
@@ -278,7 +278,7 @@ impl App {
                             icons::show(ui, icons::Icon::Shield, 12.0, theme::amber());
                             ui.label(
                                 egui::RichText::new(motivo)
-                                    .size(theme::FS_MICRO)
+                                    .size(theme::FS_CAPTION)
                                     .color(theme::amber()),
                             );
                         });
@@ -303,7 +303,7 @@ impl App {
                                 // paso fallido: es literalmente lo que dice.
                                 ui.label(
                                     egui::RichText::new("✕")
-                                        .size(theme::FS_MICRO)
+                                        .size(theme::FS_CAPTION)
                                         .color(theme::red()),
                                 );
                                 ui.label(
@@ -315,7 +315,7 @@ impl App {
                                             &[("n", &n.to_string())],
                                         )
                                     })
-                                    .size(theme::FS_MICRO)
+                                    .size(theme::FS_CAPTION)
                                     .color(theme::red()),
                                 );
                             });
@@ -337,7 +337,7 @@ impl App {
                             Elevation::CanPrompt => {
                                 let b = egui::Button::new(
                                     egui::RichText::new(i18n::tr("⇈ Reintentar como administrador"))
-                                        .size(theme::FS_CAPTION)
+                                        .size(theme::FS_FOOTNOTE)
                                         .color(theme::amber()),
                                 )
                                 .fill(theme::amber_bg())
@@ -374,7 +374,7 @@ impl App {
                                         "Lucy ya corre como administrador: esto no es un \
                                          problema de privilegios.",
                                     )
-                                    .size(theme::FS_CAPTION)
+                                    .size(theme::FS_FOOTNOTE)
                                     .color(theme::faint()),
                                 );
                             }
@@ -387,7 +387,7 @@ impl App {
                                         "Sin privilegios y con UAC desactivado: hay que \
                                          abrir Lucy con una cuenta de administrador.",
                                     )
-                                    .size(theme::FS_CAPTION)
+                                    .size(theme::FS_FOOTNOTE)
                                     .color(theme::amber()),
                                 );
                             }
@@ -404,7 +404,7 @@ impl App {
                                 ui.spacing_mut().item_spacing.x = 6.0;
                                 ui.label(
                                     egui::RichText::new(i18n::tr("aprobado — en cola"))
-                                        .size(theme::FS_MICRO)
+                                        .size(theme::FS_CAPTION)
                                         .color(theme::acc()),
                                 );
                                 if ui
@@ -418,7 +418,7 @@ impl App {
                         } else {
                             let b = egui::Button::new(
                                 egui::RichText::new(i18n::tr("▸ Ejecutar"))
-                                    .size(theme::FS_CAPTION)
+                                    .size(theme::FS_FOOTNOTE)
                                     .color(theme::acc_ink()),
                             )
                             .fill(theme::acc())
@@ -448,7 +448,7 @@ impl App {
         // sub-agente corriendo el panel no está vacío, solo no tiene plan.
         if !self.tabs[self.tab].ws.forks.is_empty() {
             ui.add_space(10.0);
-            ui.add(egui::Label::new(theme::instrument_label(
+            ui.add(egui::Label::new(theme::rotulo(
                 "Sub-agentes",
                 theme::faint(),
             )));
@@ -464,11 +464,11 @@ impl App {
                     ui.label(egui::RichText::new("⇉").size(11.0).color(col));
                     ui.label(
                         egui::RichText::new(&f.id)
-                            .size(theme::FS_CAPTION)
+                            .size(theme::FS_FOOTNOTE)
                             .monospace()
                             .color(theme::txt2()),
                     );
-                    ui.label(egui::RichText::new(txt).size(theme::FS_CAPTION).color(col));
+                    ui.label(egui::RichText::new(txt).size(theme::FS_FOOTNOTE).color(col));
                 });
             }
         }
@@ -510,7 +510,7 @@ impl App {
                         ui.add(
                             egui::Label::new(
                                 egui::RichText::new(&e.cmd)
-                                    .size(theme::FS_CAPTION)
+                                    .size(theme::FS_FOOTNOTE)
                                     .monospace()
                                     .color(theme::txt()),
                             )
@@ -529,7 +529,7 @@ impl App {
                                 ui.add(
                                     egui::Label::new(
                                         egui::RichText::new(&e.output)
-                                            .size(theme::FS_CAPTION)
+                                            .size(theme::FS_FOOTNOTE)
                                             .monospace()
                                             .color(theme::txt3()),
                                     )
@@ -583,7 +583,7 @@ impl App {
                 "{n} secciones · {total} caracteres",
                 &[("n", &inf.trozos.len().to_string()), ("total", &fmt_chars(total))],
             ))
-            .size(theme::FS_FOOTNOTE)
+            .size(theme::FS_BODY)
             .color(theme::txt2()),
         );
         if inf.corte.is_some() {
@@ -600,7 +600,7 @@ impl App {
                         &[("est", &fmt_chars(estable)), ("vol", &fmt_chars(volatil))],
                     )
                 })
-                .size(theme::FS_MICRO)
+                .size(theme::FS_CAPTION)
                 .color(theme::faint()),
             );
         }
@@ -614,7 +614,7 @@ impl App {
         // ámbar sería un aviso en cada turno de algo que el operador no puede
         // arreglar desde aquí.
         if let Some(f) = frase_cache(self.tabs[self.tab].uso) {
-            ui.label(egui::RichText::new(f).size(theme::FS_MICRO).color(theme::faint()));
+            ui.label(egui::RichText::new(f).size(theme::FS_CAPTION).color(theme::faint()));
         }
         ui.add_space(6.0);
 
@@ -632,7 +632,7 @@ impl App {
                 ui.add_space(2.0);
                 ui.label(
                     egui::RichText::new(i18n::tr("— de aquí abajo cambia en cada turno —"))
-                        .size(theme::FS_MICRO)
+                        .size(theme::FS_CAPTION)
                         .color(theme::amber()),
                 );
                 ui.add_space(2.0);
@@ -641,7 +641,7 @@ impl App {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 ui.label(
                     egui::RichText::new(t.nombre)
-                        .size(theme::FS_MICRO)
+                        .size(theme::FS_CAPTION)
                         .monospace()
                         .color(if t.estable { theme::txt3() } else { theme::amber() }),
                 );
@@ -658,7 +658,7 @@ impl App {
                         ui.set_max_width(resto);
                         ui.label(
                             egui::RichText::new(fmt_chars(t.chars))
-                                .size(theme::FS_MICRO)
+                                .size(theme::FS_CAPTION)
                                 .color(theme::txt3()),
                         );
                         // La barra, proporcional a la sección MÁS GRANDE y no al
@@ -696,7 +696,7 @@ impl App {
                     .show(ui, |ui| {
                         ui.label(
                             egui::RichText::new(&t.phase)
-                                .size(theme::FS_CAPTION)
+                                .size(theme::FS_FOOTNOTE)
                                 .monospace()
                                 .color(theme::txt3()),
                         );
@@ -709,7 +709,7 @@ impl App {
                         ui.add(
                             egui::Label::new(
                                 egui::RichText::new(&t.label)
-                                    .size(theme::FS_CAPTION)
+                                    .size(theme::FS_FOOTNOTE)
                                     .color(theme::txt2()),
                             )
                             .wrap(),
@@ -718,7 +718,7 @@ impl App {
                             ui.add(
                                 egui::Label::new(
                                     egui::RichText::new(&t.detail)
-                                        .size(theme::FS_CAPTION)
+                                        .size(theme::FS_FOOTNOTE)
                                         .color(theme::faint()),
                                 )
                                 .wrap(),
@@ -743,13 +743,13 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.label(
                             egui::RichText::new(i18n::tr(a.kind.label()))
-                                .size(theme::FS_CAPTION)
+                                .size(theme::FS_FOOTNOTE)
                                 .color(theme::acc()),
                         );
                         ui.add(
                             egui::Label::new(
                                 egui::RichText::new(&a.path)
-                                    .size(theme::FS_CAPTION)
+                                    .size(theme::FS_FOOTNOTE)
                                     .monospace()
                                     .color(theme::txt()),
                             )
@@ -759,7 +759,7 @@ impl App {
                     if !a.summary.is_empty() {
                         ui.label(
                             egui::RichText::new(&a.summary)
-                                .size(theme::FS_CAPTION)
+                                .size(theme::FS_FOOTNOTE)
                                 .color(theme::faint()),
                         );
                     }
@@ -769,7 +769,7 @@ impl App {
                         ui.add_space(4.0);
                         ui.label(
                             egui::RichText::new(&a.blocked)
-                                .size(theme::FS_MICRO)
+                                .size(theme::FS_CAPTION)
                                 .color(theme::red()),
                         );
                         return;
@@ -790,7 +790,7 @@ impl App {
                                 for (signo, linea) in &d {
                                     ui.label(
                                         egui::RichText::new(format!("{signo} {linea}"))
-                                            .size(theme::FS_MICRO)
+                                            .size(theme::FS_CAPTION)
                                             .monospace()
                                             .color(match signo {
                                                 '+' => theme::acc(),
@@ -814,7 +814,7 @@ impl App {
                         ui.add_space(4.0);
                         ui.label(
                             egui::RichText::new("escrito")
-                                .size(theme::FS_MICRO)
+                                .size(theme::FS_CAPTION)
                                 .color(theme::acc()),
                         );
                     }

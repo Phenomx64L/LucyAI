@@ -30,9 +30,34 @@ use eframe::egui::{self, Color32, Rounding, Stroke};
 // lo que cuesta teselar el texto de la ventana, no se mide.
 
 /// Qué tema se está usando.
+///
+/// ── TRES TEMAS Y «DEL SISTEMA», Y EL FONDO YA NO LO PONE EL ACENTO ──────────
+///
+/// Eran dos —oscuro y claro— y el TONO del fondo lo decidía la paleta de acento:
+/// cada una traía su familia y teñía con ella las cuatro superficies y la
+/// escalera de texto. La auditoría del 13-nov-2026 lo midió como hallazgo C3
+/// («todo está teñido del mismo tono») y la decisión del dueño del producto fue
+/// literal: «deja gris y azul para la modalidad de temas, así como el tema claro».
+///
+/// Así que el fondo pasa a ser cosa del TEMA y el acento se queda en lo que su
+/// nombre dice: lo que se ilumina.
+///
+/// - `Dark`  es el **Gris**: la misma escalera de luminancias de siempre, sin
+///   tono. El de casa.
+/// - `Blue`  es el **Azul**: el azul-negro que tenía quien usaba la paleta
+///   Grafito. No se parece: ES esa familia, valor por valor — lo clava
+///   `el_azul_es_el_grafito_de_antes_valor_por_valor`.
+/// - `Light` es el **Claro**, que tampoco se ha movido: la misma familia fría.
+///
+/// La variante se sigue llamando `Dark` y su clave sigue siendo `"dark"` aunque
+/// en pantalla diga «Gris»: es lo que hay guardado en el disco de todo el mundo,
+/// y renombrarla dejaría a cada operador en el tema de fábrica sin avisar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
+    /// El oscuro sin tono. En pantalla, «Gris».
     Dark,
+    /// El oscuro azulado. En pantalla, «Azul».
+    Blue,
     Light,
     /// El del sistema. Windows lo publica en el registro.
     Auto,
@@ -41,7 +66,8 @@ pub enum Mode {
 impl Mode {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Dark => "Oscuro",
+            Self::Dark => "Gris",
+            Self::Blue => "Azul",
             Self::Light => "Claro",
             Self::Auto => "Del sistema",
         }
@@ -49,18 +75,50 @@ impl Mode {
     pub fn key(self) -> &'static str {
         match self {
             Self::Dark => "dark",
+            Self::Blue => "blue",
             Self::Light => "light",
             Self::Auto => "auto",
         }
     }
     pub fn from_key(k: &str) -> Self {
         match k {
+            "blue" => Self::Blue,
             "light" => Self::Light,
             "auto" => Self::Auto,
             _ => Self::Dark,
         }
     }
-    pub const ALL: [Self; 3] = [Self::Dark, Self::Light, Self::Auto];
+    pub const ALL: [Self; 4] = [Self::Dark, Self::Blue, Self::Light, Self::Auto];
+
+    /// El que viene después, para el mandato que los recorre.
+    ///
+    /// AQUÍ Y NO EN EL `match` DE QUIEN LO PIDE: aquel estaba escrito a mano con
+    /// tres brazos, y al nacer el cuarto tema habría seguido compilando —un
+    /// `match` sobre el valor de retorno no es exhaustivo sobre lo que se le
+    /// olvida devolver— dejando un tema al que el mandato no llega nunca.
+    pub fn siguiente(self) -> Self {
+        let i = Self::ALL.iter().position(|m| *m == self).unwrap_or(0);
+        Self::ALL[(i + 1) % Self::ALL.len()]
+    }
+}
+
+/// Los tres temas que de verdad se pintan. `Auto` no es uno: se resuelve a uno.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Resuelto {
+    Gris,
+    Azul,
+    Claro,
+}
+
+impl Resuelto {
+    /// El nombre que ve el operador. El mismo que el del modo que lo fija.
+    pub fn nombre(self) -> &'static str {
+        match self {
+            Self::Gris => Mode::Dark.label(),
+            Self::Azul => Mode::Blue.label(),
+            Self::Claro => Mode::Light.label(),
+        }
+    }
 }
 
 /// El modo elegido, y el valor YA RESUELTO.
@@ -68,19 +126,29 @@ impl Mode {
 /// Se guardan los dos porque `Auto` hay que preguntárselo al sistema, y eso es
 /// leer el registro: hacerlo en cada consulta de color serían miles de lecturas
 /// por segundo. Se resuelve al cambiar el modo y al arrancar, y lo que se
-/// consulta luego es un booleano atómico.
+/// consulta luego es un entero atómico.
 static MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-static LIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static RESUELTO: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// A cuál de los tres ha resuelto el modo elegido.
+pub fn resuelto() -> Resuelto {
+    match RESUELTO.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => Resuelto::Azul,
+        2 => Resuelto::Claro,
+        _ => Resuelto::Gris,
+    }
+}
 
 /// Si el tema resuelto es el claro. Es lo que consultan los colores.
 pub fn light() -> bool {
-    LIGHT.load(std::sync::atomic::Ordering::Relaxed)
+    resuelto() == Resuelto::Claro
 }
 
 pub fn mode() -> Mode {
     match MODE.load(std::sync::atomic::Ordering::Relaxed) {
         1 => Mode::Light,
         2 => Mode::Auto,
+        3 => Mode::Blue,
         _ => Mode::Dark,
     }
 }
@@ -91,15 +159,34 @@ pub fn set_mode(m: Mode) {
             Mode::Dark => 0,
             Mode::Light => 1,
             Mode::Auto => 2,
+            Mode::Blue => 3,
         },
         std::sync::atomic::Ordering::Relaxed,
     );
-    let claro = match m {
-        Mode::Dark => false,
-        Mode::Light => true,
-        Mode::Auto => os_prefers_light(),
+    // `Auto` DE NOCHE ES EL GRIS, que es el de casa. Quien quiera seguir a
+    // Windows y que su oscuro sea el azul no puede decirlo con un solo ajuste, y
+    // se deja así a sabiendas: son dos preguntas —cuándo y cuál— y hacer sitio
+    // para la segunda es otra fila en una pantalla que ya tiene demasiadas.
+    let r = match m {
+        Mode::Dark => Resuelto::Gris,
+        Mode::Blue => Resuelto::Azul,
+        Mode::Light => Resuelto::Claro,
+        Mode::Auto => {
+            if os_prefers_light() {
+                Resuelto::Claro
+            } else {
+                Resuelto::Gris
+            }
+        }
     };
-    LIGHT.store(claro, std::sync::atomic::Ordering::Relaxed);
+    RESUELTO.store(
+        match r {
+            Resuelto::Gris => 0,
+            Resuelto::Azul => 1,
+            Resuelto::Claro => 2,
+        },
+        std::sync::atomic::Ordering::Relaxed,
+    );
 }
 
 /// Si Windows está en tema claro para las aplicaciones.
@@ -141,12 +228,16 @@ fn os_prefers_light() -> bool {
 // La profundidad del Cockpit sale de superficies planas apiladas más bordes
 // finos, nunca de sombras ni de brillos. Solo los menús flotantes llevan sombra.
 
-// ── LA FAMILIA DE CADA PALETA, DERIVADA ─────────────────────────────────────
+// ── LA FAMILIA DE CADA TEMA, DERIVADA ───────────────────────────────────────
 //
 // Las ocho luminancias y los cuatro cromas de abajo salen de la escalera índigo que
 // ya está probada: las familias solo cambian el TONO, nunca la profundidad ni el
 // contraste. Por eso el contraste sale igual por construcción — y aun así se
-// comprueban todas, que es de lo que va `todas_las_paletas_se_ven_en_los_dos_modos`.
+// comprueban todas, que es de lo que va `todas_las_paletas_se_ven_en_los_tres_temas`.
+//
+// HASTA LA AUDITORÍA DEL 13-NOV-2026 HABÍA UNA FAMILIA POR PALETA DE ACENTO, cinco.
+// Hoy hay dos y las pone el tema: `FAMILIA_GRIS` y `FAMILIA_AZUL`. La maquinaria es
+// la misma; lo que cambió es quién la alimenta.
 
 /// La luminancia relativa de un color, como la define WCAG.
 fn luz(c: Color32) -> f32 {
@@ -296,37 +387,61 @@ const OBJ_ABISMO: [f32; 2] = [0.00150, 0.76];
 /// claras: a esa luminancia el tono entero sería un pastel chillón.
 const CROMA_ABISMO_CLA: u8 = 11;
 
+/// La familia SIN TONO: de aquí salen las superficies y las tintas del Gris.
+///
+/// ── UN GRIS CUALQUIERA SIRVE, Y POR ESO ES EL DEL MEDIO ─────────────────────
+///
+/// Lo único que la derivación toma de una familia es su DIRECCIÓN: la luminancia
+/// la ponen los objetivos de abajo. La dirección de un gris es un gris, sea cual
+/// sea, así que `superficie_de` devuelve la misma escalera para `#808080` que
+/// para `#101010`. Se escribe el del medio para que nadie lea aquí una decisión
+/// de luminosidad que no existe.
+///
+/// LO QUE SALE, medido con `la_tabla_de_temas`: lienzo `#171717`, cromo
+/// `#1E1E1E`, tarjeta `#252525`, hover `#2F2F2F`; texto `#EBEBEB`. Las mismas
+/// luminancias que la escalera de siempre —los objetivos no se han tocado—, así
+/// que cada contraste que estaba demostrado lo sigue estando por construcción, y
+/// aun así se comprueban todos.
+const FAMILIA_GRIS: Color32 = Color32::from_rgb(0x80, 0x80, 0x80);
+
+/// La familia del Azul y del Claro: la que traía la paleta Grafito.
+///
+/// ── NO SE HA ELEGIDO UN AZUL: SE HA CONSERVADO EL QUE HABÍA ─────────────────
+///
+/// El encargo fue «deja el azul», y el azul-negro que se veía en pantalla era
+/// esta familia y ninguna otra — la del dueño del producto estaba en Grafito.
+/// Cambiarla por un azul «más azul» habría sido decidir por él algo que no pidió.
+/// Es UNA constante: si un día quiere el tema más saturado, se toca aquí y las
+/// pruebas de contraste dicen si cabe.
+const FAMILIA_AZUL: Color32 = Color32::from_rgb(0x8A, 0x94, 0xA6);
+
 fn derivadas() -> &'static Derivadas {
-    static TABLA: std::sync::OnceLock<Vec<Derivadas>> = std::sync::OnceLock::new();
+    static TABLA: std::sync::OnceLock<[Derivadas; 3]> = std::sync::OnceLock::new();
     let t = TABLA.get_or_init(|| {
-        let mut v = Vec::with_capacity(PALETAS.len() * 2);
-        for p in PALETAS {
-            let f = Color32::from_rgb(p.familia.0, p.familia.1, p.familia.2);
-            // El orden importa: primero el oscuro y luego el claro, que es como se
-            // indexa abajo.
-            v.push(Derivadas {
-                superficies: std::array::from_fn(|i| superficie_de(f, OBJ_SUP_OSC[i])),
-                tintas: std::array::from_fn(|i| tinta_de(f, OBJ_TIN_OSC[i], CROMA_TIN[i])),
-                abismo: superficie_de(f, OBJ_ABISMO[0]),
-            });
-            v.push(Derivadas {
-                superficies: std::array::from_fn(|i| {
-                    if CROMA_SUP_CLA[i] == 0 {
-                        Color32::WHITE
-                    } else {
-                        tinta_de(f, OBJ_SUP_CLA[i], CROMA_SUP_CLA[i])
-                    }
-                }),
-                tintas: std::array::from_fn(|i| tinta_de(f, OBJ_TIN_CLA[i], CROMA_TIN_CLA[i])),
-                abismo: tinta_de(f, OBJ_ABISMO[1], CROMA_ABISMO_CLA),
-            });
-        }
-        v
+        let oscuro = |f: Color32| Derivadas {
+            superficies: std::array::from_fn(|i| superficie_de(f, OBJ_SUP_OSC[i])),
+            tintas: std::array::from_fn(|i| tinta_de(f, OBJ_TIN_OSC[i], CROMA_TIN[i])),
+            abismo: superficie_de(f, OBJ_ABISMO[0]),
+        };
+        let claro = |f: Color32| Derivadas {
+            superficies: std::array::from_fn(|i| {
+                if CROMA_SUP_CLA[i] == 0 {
+                    Color32::WHITE
+                } else {
+                    tinta_de(f, OBJ_SUP_CLA[i], CROMA_SUP_CLA[i])
+                }
+            }),
+            tintas: std::array::from_fn(|i| tinta_de(f, OBJ_TIN_CLA[i], CROMA_TIN_CLA[i])),
+            abismo: tinta_de(f, OBJ_ABISMO[1], CROMA_ABISMO_CLA),
+        };
+        // EL ORDEN ES EL DEL `match` DE ABAJO, que es quien indexa.
+        [oscuro(FAMILIA_GRIS), oscuro(FAMILIA_AZUL), claro(FAMILIA_AZUL)]
     });
-    let i = ACENTO
-        .load(std::sync::atomic::Ordering::Relaxed)
-        .min(PALETAS.len() - 1);
-    &t[i * 2 + usize::from(light())]
+    &t[match resuelto() {
+        Resuelto::Gris => 0,
+        Resuelto::Azul => 1,
+        Resuelto::Claro => 2,
+    }]
 }
 
 /// Si la ventana se pinta con profundidad: degradado, láminas y sombras.
@@ -378,7 +493,7 @@ pub fn set_cristal(v: bool) -> bool {
 /// Y EL DEGRADADO ES MEJOR INGENIERÍA PARA ESTA APLICACIÓN, no un premio de consolación:
 /// lo que hay detrás de cada tarjeta lo ponemos nosotros, así que se CONOCE. La prueba
 /// de contraste sigue siendo una demostración —ver `toda_la_escalera_de_texto_se_lee_
-/// en_los_dos_temas`, que ahora mide también contra los dos extremos del degradado— y
+/// en_los_tres_temas`, que ahora mide también contra los dos extremos del degradado— y
 /// no una esperanza sobre el escritorio que tenga cada uno.
 pub fn lienzo() -> Color32 {
     bg()
@@ -679,6 +794,35 @@ pub fn bdr() -> Color32 {
         Color32::from_rgba_premultiplied(31, 31, 31, 31)
     }
 }
+/// El filete de una tarjeta o de un panel: la raya de 1 px que los despega del
+/// lienzo. Blanco al 7 % en oscuro y negro al 9 % en claro.
+///
+/// ── POR QUÉ NO ES `bdr`, QUE ES LO QUE LLEVABAN ─────────────────────────────
+///
+/// `bdr` va al 12 % porque tiene otro trabajo: con la profundidad encendida es LO
+/// ÚNICO que separa el cromo —carril, cabecera, pie— del lienzo, que no lleva
+/// relleno (ver `relleno_cromo`). Una tarjeta no está en ese caso: ya se separa
+/// por su RELLENO, y lo demuestra `la_tarjeta_flota_sobre_el_lienzo_en_toda_la_
+/// pagina` con 1,16:1 arriba y 1,33:1 en el abismo. Encima de eso, una raya al
+/// 12 % en cada una de las nueve tarjetas del tablero es lo que la auditoría del
+/// 13-nov-2026 midió como hallazgo C2: «un borde de 1 px en cada tarjeta», el
+/// lenguaje de un panel de operaciones.
+///
+/// Las cuatro aplicaciones con las que se comparó separan por tono y, si llevan
+/// raya, es casi del tono del fondo. Al 7 % la raya afina el canto de la tarjeta
+/// sin dibujar una caja.
+///
+/// NO SE QUITA DEL TODO, y es por los paneles de Configuración: van sobre `bg2`,
+/// que se separa del lienzo solo 1,08:1 —es cromo, no tarjeta—, y sin ninguna
+/// raya un panel sería una mancha. No lleva texto encima, así que no entra en
+/// ninguna demostración de contraste.
+pub fn filete() -> Color32 {
+    if light() {
+        Color32::from_black_alpha(23)
+    } else {
+        Color32::from_white_alpha(18)
+    }
+}
 /// `--border-strong` — `rgba(255,255,255,0.20)`. Subió con `bdr`, y por lo mismo.
 pub fn bdr2() -> Color32 {
     if light() {
@@ -721,11 +865,13 @@ pub fn txt3() -> Color32 {
 ///
 /// Aquello se resolvió moviendo SOLO la luminosidad de dos valores escritos a mano,
 /// y hoy ya no hay dos valores: `faint` es el último peldaño de una escalera que
-/// cada paleta DERIVA de su familia, con la luminancia y el croma fijados por
+/// cada TEMA deriva de su familia, con la luminancia y el croma fijados por
 /// `OBJ_TIN_*` y `CROMA_TIN*`. O sea que no es «el mismo gris azulado de siempre»:
-/// son cinco grises, uno por familia, y lo que se conserva de aquella decisión es el
-/// objetivo de luminancia. Lo exige `toda_la_escalera_de_texto_se_lee_en_los_dos_
-/// temas`, que desde esta pasada recorre las cinco.
+/// son tres —el del Gris, sin tono; el del Azul y el del Claro— y lo que se
+/// conserva de aquella decisión es el objetivo de luminancia. (Fueron cinco, uno
+/// por paleta de acento, mientras el fondo colgaba del acento.) Lo exige
+/// `toda_la_escalera_de_texto_se_lee_en_los_tres_temas`, que recorre las cinco
+/// paletas por los tres temas.
 pub fn faint() -> Color32 {
     derivadas().tintas[3]
 }
@@ -740,7 +886,7 @@ pub fn faint() -> Color32 {
 /// trampa para quien lo estrene.
 ///
 /// Si algún día se usa: su sitio es `derivadas().tintas`, con un objetivo por debajo
-/// de `faint`, y entra en `toda_la_escalera_de_texto_se_lee_en_los_dos_temas`.
+/// de `faint`, y entra en `toda_la_escalera_de_texto_se_lee_en_los_tres_temas`.
 #[allow(dead_code)]
 pub fn disabled() -> Color32 {
     if light() {
@@ -766,18 +912,19 @@ pub fn disabled() -> Color32 {
 /// Un acento, en sus dos modos.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Paleta {
-    /// El tono al que tira TODO el fondo de esta paleta, no solo sus chips.
-    ///
-    /// ── POR QUE EXISTE ──────────────────────────────────────────────────────
-    ///
-    /// Con una sola base para las cuatro paletas, cambiar de paleta solo repintaba
-    /// los chips y la píldora activa: la pantalla entera seguía igual. Reportado
-    /// tal cual: «cambiar de tema vuelve la interfaz casi del mismo color y eso deja
-    /// muy monótona la vista».
-    ///
-    /// De aquí salen las cuatro superficies y la escalera de texto, derivadas. Ver
-    /// `derivadas`.
-    pub familia: (u8, u8, u8),
+    // ── AQUÍ HUBO UN CAMPO `familia`, Y SE FUE CON LA AUDITORÍA DEL 13-NOV ──
+    //
+    // Era «el tono al que tira TODO el fondo de esta paleta»: de él se derivaban
+    // las cuatro superficies y la escalera de texto, y nació de un reporte
+    // literal —«cambiar de tema vuelve la interfaz casi del mismo color y eso deja
+    // muy monótona la vista»—. Resolvió aquello y trajo lo contrario: con el fondo
+    // colgando del acento, fondo, tarjetas, bordes y píldoras tiraban todos al
+    // mismo tono (hallazgo C3), y no había forma de pedir «gris con acento verde».
+    //
+    // Hoy el fondo lo pone el TEMA —ver `Mode` y `derivadas`— y la paleta es lo
+    // que su nombre dice. Cambiar de acento vuelve a repintar solo lo que se
+    // ilumina: es la consecuencia buscada, no un descuido, y la monotonía de
+    // entonces tiene ahora su propio mando, que es elegir entre Gris, Azul y Claro.
     /// El nombre que ve el operador.
     pub nombre: &'static str,
     /// La clave con la que se guarda. Estable: cambiarla dejaría la elección de
@@ -825,7 +972,6 @@ pub struct Paleta {
 pub const PALETAS: &[Paleta] = &[
     Paleta {
         nombre: "Esmeralda",
-        familia: (0x2F, 0xD3, 0x9B),
         clave: "esmeralda",
         claro: (0x0C, 0x66, 0x4C),
         claro_hover: (0x0A, 0x55, 0x3F),
@@ -834,7 +980,6 @@ pub const PALETAS: &[Paleta] = &[
     },
     Paleta {
         nombre: "Cian",
-        familia: (0x3B, 0xC9, 0xE8),
         clave: "cian",
         claro: (0x0A, 0x62, 0x75),
         claro_hover: (0x09, 0x53, 0x64),
@@ -843,7 +988,6 @@ pub const PALETAS: &[Paleta] = &[
     },
     Paleta {
         nombre: "Violeta",
-        familia: (0x7C, 0x5C, 0xFF),
         clave: "violeta",
         claro: (0x63, 0x40, 0x9F),
         claro_hover: (0x53, 0x36, 0x86),
@@ -852,7 +996,6 @@ pub const PALETAS: &[Paleta] = &[
     },
     Paleta {
         nombre: "Magenta",
-        familia: (0xF0, 0x60, 0xC0),
         clave: "magenta",
         claro: (0x9A, 0x2C, 0x76),
         claro_hover: (0x81, 0x25, 0x63),
@@ -865,17 +1008,15 @@ pub const PALETAS: &[Paleta] = &[
     // elegido ninguna: meterla delante le cambiaría la aplicación a todo el que
     // no ha tocado nada.
     //
-    // POR QUÉ FALTABA: hasta que cada paleta trajo su familia de fondo, el lienzo
-    // era un casi-negro neutro y la paleta solo pintaba los chips. Al hacer que la
-    // paleta tiña la pantalla entera —que es lo que resolvía la monotonía— se
-    // perdió sin querer la opción de «oscuro y ya», porque las cuatro familias son
-    // tonos saturados. Ésta la devuelve.
+    // POR QUÉ NACIÓ: mientras cada paleta teñía con su familia la pantalla entera,
+    // las cuatro primeras eran tonos saturados y no había forma de pedir «oscuro y
+    // ya». Ésta lo devolvía, con una familia gris-azulada.
     //
-    // NO HIZO FALTA TOCAR NADA MÁS, y eso es la prueba de que la derivación valía
-    // la pena: `superficie_de` escala la dirección de la familia hacia el negro, y
-    // la dirección de un gris es un gris; `tinta_de` solo sabe BAJAR el croma
-    // —`k = min(1, objetivo/actual)`— así que de una familia sin tono salen tintas
-    // sin tono. Una familia más en la lista y sale un tema entero.
+    // ESE PAPEL YA NO ES SUYO. Desde que el fondo lo pone el tema, «oscuro y ya» es
+    // el tema Gris, y la familia que esta paleta traía —`#8A94A6`— es hoy
+    // `FAMILIA_AZUL`: el azul-negro que se veía con ella puesta es, valor por valor,
+    // el tema Azul. Lo que queda aquí es solo su acento, el acero de abajo, que
+    // sigue siendo el más callado de los cinco.
     //
     // ── EL ACENTO SÍ LLEVA TONO, Y LO DECIDIÓ UNA MEDIDA ───────────────────
     //
@@ -890,7 +1031,6 @@ pub const PALETAS: &[Paleta] = &[
     // competir con un aviso.
     Paleta {
         nombre: "Grafito",
-        familia: (0x8A, 0x94, 0xA6),
         clave: "grafito",
         claro: (0x2C, 0x47, 0x66),
         claro_hover: (0x22, 0x38, 0x52),
@@ -1099,33 +1239,58 @@ pub fn red_bg() -> Color32 {
 }
 
 // ── Tipografía ───────────────────────────────────────────────────────────────
-// La escala del Cockpit, en puntos. No son números sueltos: cada tamaño tiene un
-// papel, y usar el de al lado es lo que convierte un panel en una plantilla.
+// La escala, en puntos. No son números sueltos: cada tamaño tiene un papel, y
+// usar el de al lado es lo que convierte un panel en una plantilla.
+//
+// ── LA ESCALA DE LA AUDITORÍA DEL 13-NOV-2026 ───────────────────────────────
+//
+// La que había venía del CSS del Cockpit y bajaba hasta 10: micro 10, barra
+// 10,5, leyenda 11, nota 12, cuerpo 13. Cinco tamaños en tres puntos, y contado
+// sobre el código de producción, de 302 tamaños de texto puestos a mano **280
+// eran de 12 o menos y 227 estaban por debajo de 12** (hallazgo C1). Las cuatro
+// aplicaciones con las que se comparó no tienen nada por debajo de 12.
+//
+//     antes                          ahora
+//     FS_MICRO     10    ─┐
+//     FS_BAR       10,5  ─┴──────►   FS_CAPTION   12   la leyenda
+//     FS_CAPTION   11    ─┐
+//     FS_FOOTNOTE  12    ─┴──────►   FS_FOOTNOTE  13   el secundario
+//     FS_BODY      13    ────────►   FS_BODY      14   la interfaz
+//     (no existía)                   FS_LECTURA   15   el cuerpo del hilo
+//     FS_HEADING   15    ────────►   FS_HEADING   16
+//     FS_TITLE     18    ────────►   FS_TITLE     20
+//
+// DOS PARES SE FUNDEN, Y ES LA MITAD DEL ARREGLO. Micro y barra por un lado,
+// leyenda y nota por otro, se distinguían por medio punto y por uno: no eran
+// cuatro papeles, eran dos con cuatro nombres, y la jerarquía que no daba el
+// tamaño se pedía con mayúsculas y gris. Hoy la da el PESO —ver `Peso`—, que es
+// para lo que se cargaron tres.
+//
+// Los nombres son los de la escala de Apple, de donde ya venían: allí `caption`
+// es 12 y `footnote` es 13.
 
-/// `--fs-micro` — rótulo de instrumento (mono, versalitas, con tracking).
-pub const FS_MICRO: f32 = 10.0;
-/// La barra de estado de arriba, medio punto por debajo de `FS_CAPTION`.
+/// La leyenda: lo más pequeño que se pinta. Una hora, una unidad, un contador,
+/// la tira de estado.
 ///
-/// EXISTÍA YA, PERO COMO NUEVE `10.5` SUELTOS. Es una tira horizontal que no
-/// puede envolver ni desbordar y que lleva el equipo, el modelo, el modo fijado y
-/// los avisos sin leer a la vez; medio punto menos es lo que hace que quepan en
-/// una ventana estrecha. Eso es un PAPEL, y un papel se nombra: escrito nueve
-/// veces a mano, el décimo sitio lo pone a 11 sin querer y la tira deja de estar
-/// alineada consigo misma.
+/// NADA POR DEBAJO. Antes de bajar de aquí, lo que hay que preguntarse es si ese
+/// texto hace falta: uno que solo cabe a 10 es uno que sobra o una caja que se
+/// ha quedado pequeña.
+pub const FS_CAPTION: f32 = 12.0;
+/// El secundario: descripciones, metadatos, el segundo renglón de una fila, y los
+/// rótulos de sección y de panel (con peso).
+pub const FS_FOOTNOTE: f32 = 13.0;
+/// La interfaz: botones, etiquetas, campos, el nombre de cada ajuste.
+pub const FS_BODY: f32 = 14.0;
+/// El cuerpo del hilo: lo que Lucy contesta y lo que el operador escribe.
 ///
-/// Medio punto y no uno: a 10 se confunde con el rótulo de instrumento, que es
-/// otra cosa —versalitas, mono, con tracking— y a 11 no cabe.
-pub const FS_BAR: f32 = 10.5;
-/// `--fs-caption` — etiquetas de sección, metadatos.
-pub const FS_CAPTION: f32 = 11.0;
-/// `--fs-footnote` — chips, secundario.
-pub const FS_FOOTNOTE: f32 = 12.0;
-/// `--fs-body` — la mayor parte de la interfaz.
-pub const FS_BODY: f32 = 13.0;
-/// `--fs-heading` — títulos de panel.
-pub const FS_HEADING: f32 = 15.0;
-/// `--fs-title` — título de vista.
-pub const FS_TITLE: f32 = 18.0;
+/// UN PUNTO POR ENCIMA DE LA INTERFAZ, porque es lo único de la aplicación que se
+/// LEE en vez de mirarse: párrafos, no etiquetas. Las cuatro referencias hacen lo
+/// mismo —Claude compone el hilo a 16 con la interfaz a 14—.
+pub const FS_LECTURA: f32 = 15.0;
+/// Un título dentro de una pantalla: el de una tarjeta, el de un estado vacío.
+pub const FS_HEADING: f32 = 16.0;
+/// El título de una pantalla.
+pub const FS_TITLE: f32 = 20.0;
 
 // ── El tramo de display ──────────────────────────────────────────────────────
 //
@@ -1187,9 +1352,6 @@ pub const H_LG: f32 = 32.0;
 pub const fn linea(fs: f32) -> f32 {
     fs * 1.45
 }
-
-/// `--ls-label` — `0.09em`, el tracking de los rótulos de instrumento.
-pub const LS_LABEL: f32 = 0.09;
 
 // LOS GLIFOS NO SON ESTA ESCALA, y por eso no están aquí. Un `●` de estado a 7,
 // un `✦` de avatar a 40 o un `⚠` a 12 se miden contra la CAJA que ocupan y
@@ -1311,35 +1473,279 @@ pub fn concentrico(fuera: f32, insercion: f32) -> Rounding {
 /// Radio por defecto de los widgets de egui.
 const ROUND: f32 = R_SM;
 
-/// Carga las fuentes del sistema que el tema necesita.
+// ── La fuente ────────────────────────────────────────────────────────────────
+//
+// INTER, EMPAQUETADA, EN TRES PESOS. Hasta la auditoría del 13-nov-2026 la
+// interfaz se pintaba con Segoe UI Regular leída de `C:\Windows\Fonts`, y era la
+// única: un solo peso. `.strong()` en egui cambia el COLOR, no el grosor, así que
+// toda la jerarquía de la aplicación se hacía con tamaño, mayúsculas y gris
+// (hallazgo C1). Las cuatro aplicaciones con las que se comparó trabajan con
+// varios pesos.
+//
+// ── POR QUÉ ÉSTA Y POR QUÉ DENTRO DEL EJECUTABLE ────────────────────────────
+//
+// La eligió el dueño del producto entre Inter y Segoe UI con su Semibold. La
+// razón técnica que se le dio: egui dibuja el texto sin *hinting*, y Segoe UI
+// está diseñada para apoyarse en él; Inter está pensada para pantalla sin esa
+// ayuda.
+//
+// Va con `include_bytes!` y no leída del disco porque no está en Windows: es la
+// 4.1 publicada por sus autores (github.com/rsms/inter, licencia SIL OFL 1.1).
+// La licencia está en el repositorio, en `assets/fonts/Inter-LICENSE.txt`, y
+// DENTRO de cada fichero: su tabla `name` lleva el texto de la OFL —comprobado
+// buscándolo en los bytes—, y eso es lo que viaja en el ejecutable. Lo que NO
+// hace todavía es ir como fichero aparte en el instalador, que solo copia
+// `LICENSE`: hay que añadirlo antes de publicar. Son 1,25 MB entre
+// los tres ficheros —411, 417 y 420 KB—, no los «unos 900 KB» que se estimaron
+// antes de descargarla.
+//
+// TRES FICHEROS Y NO UNO VARIABLE: egui carga cada fichero como una fuente de un
+// solo peso —no lee el eje `wght`—, así que cada peso es una familia con nombre.
+
+/// Los tres pesos, con el nombre con el que se registran en egui.
+const INTER: [(&str, &[u8]); 3] = [
+    ("inter-400", include_bytes!("../assets/fonts/Inter-Regular.ttf")),
+    ("inter-500", include_bytes!("../assets/fonts/Inter-Medium.ttf")),
+    ("inter-600", include_bytes!("../assets/fonts/Inter-SemiBold.ttf")),
+];
+
+/// El grosor de un texto. Tres, y no más: es lo que hay cargado.
 ///
-/// El CSS pide Inter para la interfaz y JetBrains Mono para el instrumento.
-/// Ninguna de las dos se puede usar aquí: vienen de `@fontsource-variable` y solo
-/// se distribuyen en `.woff2`, un formato que el motor de texto de egui no lee.
-/// Así que se toman las del sistema que ocupan ese mismo papel, y que además ya
-/// están en la cadena de reserva del propio CSS:
+/// - `Normal` (400): lo que se lee — cuerpo, descripciones, datos.
+/// - `Medio` (500): lo que se pulsa o rotula — botones, rótulos, la opción activa.
+/// - `Fuerte` (600): lo que titula — una pantalla, un panel, quién habla.
 ///
-///   • Segoe UI por Inter — la sans de interfaz de Windows.
-///   • Cascadia Mono por JetBrains Mono — `--font-mono` la lista por su nombre,
-///     así que no es una sustitución inventada; es la siguiente de la lista.
+/// NO HAY NEGRITA DE 700 Y NO ES UN OLVIDO: a los tamaños de esta interfaz
+/// (12 a 15) el 600 de Inter ya separa un título de su texto, y el 700 emborrona
+/// sin *hinting*.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Peso {
+    Normal,
+    Medio,
+    Fuerte,
+}
+
+/// La familia de egui que pinta ese peso.
 ///
-/// Se leen de `C:\Windows\Fonts` en vez de empaquetarlas: sin binarios en el
-/// repo, sin peso en el ejecutable y sin problema de licencia. Y si un fichero
-/// falta, la fuente por defecto de egui sigue detrás en la lista — un tema no
-/// debe poder dejar la aplicación sin letras.
-fn load_system_fonts(ctx: &egui::Context) {
+/// `Normal` es `FontFamily::Proportional`, la de siempre: así todo lo que no pide
+/// peso —que es casi todo— sale en Inter sin tocar una línea. Los otros dos son
+/// familias con nombre, y el nombre se guarda hecho: `FontFamily::Name` lleva un
+/// `Arc<str>` y crearlo en cada llamada sería una reserva de memoria por cada
+/// texto con peso, en cada fotograma.
+pub fn familia(peso: Peso) -> egui::FontFamily {
+    static NOMBRES: std::sync::OnceLock<[egui::FontFamily; 2]> = std::sync::OnceLock::new();
+    let n = NOMBRES.get_or_init(|| {
+        [
+            egui::FontFamily::Name(FAMILIA_MEDIO.into()),
+            egui::FontFamily::Name(FAMILIA_FUERTE.into()),
+        ]
+    });
+    match peso {
+        Peso::Normal => egui::FontFamily::Proportional,
+        Peso::Medio => n[0].clone(),
+        Peso::Fuerte => n[1].clone(),
+    }
+}
+
+/// Un tamaño con su peso, listo para un `RichText::font` o un `painter.text`.
+pub fn fuente(peso: Peso, tam: f32) -> egui::FontId {
+    egui::FontId::new(tam, familia(peso))
+}
+
+const FAMILIA_MEDIO: &str = "lucy-medio";
+const FAMILIA_FUERTE: &str = "lucy-fuerte";
+
+/// Lo que mide de alto una línea de texto de la interfaz, en cuerpos.
+///
+/// ── POR QUÉ HAY QUE DECIRLO, Y POR QUÉ NO ES EL DE LA FUENTE ────────────────
+///
+/// Inter trae 1,21: `hhea` dice ascendente 1984, descendente −494 y hueco 0 sobre
+/// 2048 unidades, y `OS/2` dice lo mismo (leído de los tres ficheros). Es el
+/// interlineado «natural» de una fuente pensada para que el interlineado se lo
+/// ponga quien la usa — en CSS, `line-height`. Segoe UI traía 1,33, y con él se
+/// afinó el ritmo vertical de toda la aplicación.
+///
+/// egui NO TIENE `line-height`. El alto de una fila de texto es
+/// `ascendente − descendente + hueco` de la PRIMERA fuente de la familia
+/// (`epaint` 0.29.1, `text/font.rs`: `row_height = fonts[0].row_height()`), y ni
+/// `Style` ni `FontTweak` tienen dónde cambiarlo. Con Inter sin más, un párrafo
+/// de dos líneas —la explicación de un ajuste, una respuesta en el hilo— sale un
+/// 9 % más apretado que con Segoe, que es ir justo en contra de lo que se buscaba.
+///
+/// ASÍ QUE SE LE PONE EL HUECO A LA FUENTE AL CARGARLA: ver `con_interlinea`. Es
+/// lo que en CSS hace `line-gap-override` dentro de un `@font-face`.
+///
+/// 1,4 Y NO 1,33 NI 1,5. Es la convención con la que se compone Inter en una
+/// interfaz —14 de cuerpo sobre 20 de línea—; y queda por debajo del 1,45 con el
+/// que `linea` reserva sitio en todas las tarjetas de altura fija, así que lo que
+/// estaba presupuestado con `linea` sigue cabiendo por construcción.
+pub const INTERLINEA: f32 = 1.4;
+
+/// Los bytes de una fuente con el hueco entre líneas puesto para que la fila
+/// mida `interlinea` cuerpos, y cuánto hay que bajar la línea base para que el
+/// texto quede centrado en esa fila — en la unidad que egui le aplica, que NO es
+/// el cuerpo: ver abajo.
+///
+/// ── QUÉ TOCA, EXACTAMENTE ───────────────────────────────────────────────────
+///
+/// Dos números de dieciséis bits de la COPIA EN MEMORIA: `hhea.lineGap` y
+/// `OS/2.sTypoLineGap`. El fichero que viaja en el ejecutable es el que
+/// publicaron sus autores, byte a byte; lo comprueba
+/// `los_ficheros_de_inter_son_los_publicados`.
+///
+/// Los dos y no uno porque quién manda depende de un bit: con `USE_TYPO_METRICS`
+/// encendido en `OS/2.fsSelection` —Inter lo lleva— el lector de fuentes usa las
+/// métricas tipográficas, y sin él las de `hhea`. Poniendo las dos, da igual.
+///
+/// ── Y POR QUÉ HAY QUE BAJAR LA LÍNEA BASE ───────────────────────────────────
+///
+/// El hueco se suma al alto de la fila, pero el texto se sigue pintando desde
+/// arriba: todo el aire nuevo quedaría DEBAJO, y una etiqueta de una línea
+/// saldría descentrada hacia arriba dentro de su botón. `baseline_offset_factor`
+/// baja la fila entera la mitad del hueco, que es repartirlo arriba y abajo —lo
+/// que CSS llama *half-leading*—.
+///
+/// ── Y EN QUÉ UNIDAD, QUE LA PRIMERA VERSIÓN TENÍA MAL ───────────────────────
+///
+/// egui NO multiplica el factor por el cuerpo. `epaint` 0.29.1 escala cada fuente
+/// para que su CUERPO mida lo pedido, y para eso multiplica la escala de
+/// `ab_glyph` —que va por alto de fuente— por `alto / upm` (`fonts.rs`,
+/// `font_scaling`); y el desplazamiento sale de esa escala ya multiplicada
+/// (`font.rs`: `baseline_offset = scale_in_points × factor`). O sea que el
+/// factor se mide en ALTOS DE FUENTE —ascendente menos descendente—, no en
+/// cuerpos. Con Inter eso es 1,21 cuerpos.
+///
+/// La primera versión devolvía `hueco / upm / 2`, en cuerpos, y la línea base
+/// bajaba 1,21 veces lo pedido: el hueco quedaba repartido 60/40 en vez de a
+/// medias, y a 20 de cuerpo el texto caía un píxel entero bajo. Lo encontró una
+/// revisión leyendo `epaint`; la prueba que lo medía lo dejaba pasar por dos
+/// centésimas de tolerancia (ver `el_texto_queda_centrado_en_su_fila`).
+///
+/// `None` SI EL FICHERO NO ES LO QUE SE ESPERA —no es un sfnt, le falta una
+/// tabla, una tabla es más corta de lo que dice su formato—. Entonces la fuente
+/// se carga TAL CUAL: un texto algo más apretado es mejor que una aplicación sin
+/// letras, y un tema no puede impedir que la aplicación arranque.
+fn con_interlinea(bytes: &[u8], interlinea: f32) -> Option<(Vec<u8>, f32)> {
+    let u16_en = |d: &[u8], p: usize| Some(u16::from_be_bytes([*d.get(p)?, *d.get(p + 1)?]));
+    let i16_en = |d: &[u8], p: usize| Some(i16::from_be_bytes([*d.get(p)?, *d.get(p + 1)?]));
+    let u32_en = |d: &[u8], p: usize| {
+        Some(u32::from_be_bytes([*d.get(p)?, *d.get(p + 1)?, *d.get(p + 2)?, *d.get(p + 3)?]))
+    };
+
+    // El directorio de tablas: doce bytes de cabecera y dieciséis por tabla
+    // —etiqueta, suma, desplazamiento y longitud—.
+    let n = u16_en(bytes, 4)? as usize;
+    let tabla = |etiqueta: &[u8; 4], minimo: usize| -> Option<usize> {
+        (0..n).find_map(|i| {
+            let r = 12 + 16 * i;
+            if bytes.get(r..r + 4)? != etiqueta {
+                return None;
+            }
+            let (pos, largo) = (u32_en(bytes, r + 8)? as usize, u32_en(bytes, r + 12)? as usize);
+            // Que la tabla quepa en el fichero y sea al menos tan larga como el
+            // último campo que se le va a leer.
+            (largo >= minimo && pos.checked_add(largo)? <= bytes.len()).then_some(pos)
+        })
+    };
+    let head = tabla(b"head", 20)?;
+    let hhea = tabla(b"hhea", 10)?;
+    let os2 = tabla(b"OS/2", 74)?;
+
+    let upm = u16_en(bytes, head + 18)? as f32;
+    if upm <= 0.0 {
+        return None;
+    }
+    // El hueco que le falta a cada tabla para llegar al interlineado pedido,
+    // calculado con el ascendente y el descendente DE ESA tabla.
+    let hueco = |asc: i16, desc: i16| -> i16 {
+        (interlinea * upm - (asc as f32 - desc as f32)).round().clamp(0.0, i16::MAX as f32) as i16
+    };
+    let h_hhea = hueco(i16_en(bytes, hhea + 4)?, i16_en(bytes, hhea + 6)?);
+    let h_os2 = hueco(i16_en(bytes, os2 + 68)?, i16_en(bytes, os2 + 70)?);
+
+    let mut copia = bytes.to_vec();
+    copia[hhea + 8..hhea + 10].copy_from_slice(&h_hhea.to_be_bytes());
+    copia[os2 + 72..os2 + 74].copy_from_slice(&h_os2.to_be_bytes());
+
+    // QUÉ TABLA MANDA. `ttf-parser` 0.25 solo hace caso del bit
+    // `USE_TYPO_METRICS` si `OS/2` es de la versión 4 en adelante: en una más
+    // vieja con el bit puesto se regiría por `hhea` aunque el bit diga otra
+    // cosa. Por aquí solo pasa Inter —`OS/2` v4, y las dos tablas dan el mismo
+    // hueco—, pero mirar el bit sin la versión sería calcular el reparto con la
+    // tabla que no rige el día que entre otra fuente.
+    let version_os2 = u16_en(bytes, os2)?;
+    let usa_tipograficas = version_os2 >= 4 && u16_en(bytes, os2 + 62)? & 0x80 != 0;
+    let (rige, alto) = if usa_tipograficas {
+        (h_os2, i16_en(bytes, os2 + 68)? as f32 - i16_en(bytes, os2 + 70)? as f32)
+    } else {
+        (h_hhea, i16_en(bytes, hhea + 4)? as f32 - i16_en(bytes, hhea + 6)? as f32)
+    };
+    if alto <= 0.0 {
+        return None;
+    }
+    // La mitad del hueco, en ALTOS DE FUENTE: es la unidad en la que egui aplica
+    // el factor. Ver la nota de arriba.
+    Some((copia, rige as f32 / alto / 2.0))
+}
+
+/// Carga las fuentes que el tema necesita.
+///
+/// ── QUÉ SE CARGA Y DE DÓNDE ─────────────────────────────────────────────────
+///
+///   • Inter, de dentro del ejecutable, en tres pesos: la de la interfaz.
+///   • Segoe UI, de `C:\Windows\Fonts`, DETRÁS de Inter: ya no pinta la interfaz,
+///     pero cubre escrituras que Inter no trae, y el nombre de un equipo o de un
+///     fichero puede venir en cualquiera.
+///   • Cascadia Mono —o Consolas— para lo que es salida de máquina. Se lee del
+///     disco como siempre: es del sistema, y `--font-mono` ya la listaba.
+///   • Segoe UI Symbol al final de todas, para los glifos geométricos.
+///
+/// Las del sistema se leen en vez de empaquetarse: sin binarios en el repo, sin
+/// peso en el ejecutable y sin problema de licencia. Y si un fichero falta, la
+/// fuente por defecto de egui sigue detrás en la lista — un tema no debe poder
+/// dejar la aplicación sin letras.
+fn carga_las_fuentes(ctx: &egui::Context) {
     use eframe::egui::{FontData, FontFamily};
 
     let mut fonts = egui::FontDefinitions::default();
 
-    // Delante de la de egui: es la fuente de la interfaz, no un respaldo.
+    // Lo que va DETRÁS de Inter en las tres familias proporcionales: lo que
+    // egui trae de serie, con Segoe UI delante.
+    let mut respaldo: Vec<String> =
+        fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
     if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\segoeui.ttf") {
         fonts.font_data.insert("segoe_ui".into(), FontData::from_owned(bytes));
-        fonts
-            .families
-            .entry(FontFamily::Proportional)
-            .or_default()
-            .insert(0, "segoe_ui".into());
+        respaldo.insert(0, "segoe_ui".into());
+    }
+
+    for ((nombre, bytes), familia) in INTER.iter().zip([
+        FontFamily::Proportional,
+        FontFamily::Name(FAMILIA_MEDIO.into()),
+        FontFamily::Name(FAMILIA_FUERTE.into()),
+    ]) {
+        let datos = match con_interlinea(bytes, INTERLINEA) {
+            Some((copia, baja)) => FontData::from_owned(copia).tweak(egui::FontTweak {
+                baseline_offset_factor: baja,
+                ..Default::default()
+            }),
+            None => {
+                crate::bitacora(
+                    "WARNING",
+                    &format!(
+                        "no se pudo poner el interlineado a {nombre}: se carga tal cual \
+                         y el texto saldrá más apretado."
+                    ),
+                );
+                FontData::from_static(bytes)
+            }
+        };
+        fonts.font_data.insert((*nombre).into(), datos);
+        // LAS TRES FAMILIAS SE REGISTRAN SIEMPRE, cargue lo que cargue: pedir una
+        // familia con nombre que egui no conoce es un pánico en mitad del
+        // pintado, no un texto feo.
+        let mut cadena = vec![(*nombre).to_string()];
+        cadena.extend(respaldo.iter().cloned());
+        fonts.families.insert(familia, cadena);
     }
 
     // Monoespaciada: Cascadia primero, Consolas si no está.
@@ -1358,13 +1764,13 @@ fn load_system_fonts(ctx: &egui::Context) {
         }
     }
 
-    // Símbolos AL FINAL de las dos familias: solo se consulta para los glifos
+    // Símbolos AL FINAL de todas las familias: solo se consulta para los glifos
     // geométricos (`◱ ✦ ▸ ▤ ◈ ◉`) que ninguna de las otras trae, y que sin ella
     // salían como cuadros de tofu en cada entrada del rail.
     if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\seguisym.ttf") {
         fonts.font_data.insert("segoe_symbol".into(), FontData::from_owned(bytes));
-        for fam in [FontFamily::Proportional, FontFamily::Monospace] {
-            fonts.families.entry(fam).or_default().push("segoe_symbol".into());
+        for cadena in fonts.families.values_mut() {
+            cadena.push("segoe_symbol".into());
         }
     } else {
         crate::bitacora(
@@ -1421,7 +1827,7 @@ pub fn switch(ctx: &egui::Context, m: Mode) {
 
 /// Aplica el tema completo al contexto: fuentes y colores. Al arrancar.
 pub fn apply(ctx: &egui::Context) {
-    load_system_fonts(ctx);
+    carga_las_fuentes(ctx);
     apply_visuals(ctx);
 }
 
@@ -1503,13 +1909,24 @@ fn apply_visuals(ctx: &egui::Context) {
 
     let mut style = (*ctx.style()).clone();
 
-    // La escala tipográfica del Cockpit, no la de egui. Los valores por defecto
-    // (12.5 / 18 / 9) no son ninguno de los siete tamaños del sistema.
+    // La escala tipográfica de Lucy, no la de egui. Los valores por defecto
+    // (12.5 / 18 / 9) no son ninguno de los tamaños del sistema.
+    //
+    // CON PESO, que antes no había de dónde sacarlo. Un título va en `Fuerte` y lo
+    // que se pulsa en `Medio`: es la jerarquía que hasta ahora se pedía con
+    // versalitas y con un gris más claro. Por el estilo `Button` pasan los botones,
+    // las opciones de un desplegable y las casillas — o sea, todo lo que egui
+    // pinta como «algo que se puede accionar»—.
+    //
+    // LA MONOESPACIADA SUBE CON EL SECUNDARIO, de 12 a 13: es el tamaño de un
+    // comando dentro de una frase y el de `.monospace()` sin más. Las dos
+    // pantallas que viven de la densidad —el terminal y el registro— piden el
+    // suyo a mano y no pasan por aquí.
     use egui::{FontFamily, FontId, TextStyle};
     style.text_styles = [
-        (TextStyle::Heading, FontId::new(FS_TITLE, FontFamily::Proportional)),
+        (TextStyle::Heading, fuente(Peso::Fuerte, FS_TITLE)),
         (TextStyle::Body, FontId::new(FS_BODY, FontFamily::Proportional)),
-        (TextStyle::Button, FontId::new(FS_BODY, FontFamily::Proportional)),
+        (TextStyle::Button, fuente(Peso::Medio, FS_BODY)),
         (TextStyle::Small, FontId::new(FS_CAPTION, FontFamily::Proportional)),
         (TextStyle::Monospace, FontId::new(FS_FOOTNOTE, FontFamily::Monospace)),
     ]
@@ -1558,16 +1975,29 @@ fn apply_visuals(ctx: &egui::Context) {
     ctx.set_style(style);
 }
 
-/// Rótulo de instrumento: mono, versalitas y con tracking.
+/// El rótulo de una sección o de una tarjeta: «Disco del sistema», «Equipos».
 ///
-/// Es el detalle que más separa "tarjeta de plantilla" de "instrumento": el CSS
-/// lo aplica a TODA cabecera de métrica y título de panel. egui no tiene
-/// `letter-spacing` en `RichText`, así que hay que bajar a `LayoutJob` — por eso
-/// vive aquí y no repetido en cada vista.
-pub fn instrument_label(text: &str, color: Color32) -> egui::text::LayoutJob {
+/// ── DEJÓ LAS VERSALITAS, Y POR QUÉ ──────────────────────────────────────────
+///
+/// Se llamaba `instrument_label` y era el detalle que más separaba una «tarjeta de
+/// plantilla» de un «instrumento»: mayúsculas, espaciado entre letras y gris
+/// apagado, a 11 puntos. La auditoría del 13-nov-2026 lo midió al revés (hallazgo
+/// C2): dieciséis sitios de llamada más los títulos de los once paneles, y es la
+/// firma de un panel de operaciones de hace cinco años. Las mayúsculas además se
+/// leen peor —todas las palabras tienen la misma silueta— justo en el texto que
+/// dice qué es cada número.
+///
+/// Lo que hacían las versalitas —separar el rótulo de su dato— lo hace ahora el
+/// PESO: 500 sobre el 400 del texto, que es para lo que se cargó la fuente con
+/// tres. Se queda el color apagado que le pasen y el tamaño de secundario.
+///
+/// SIGUE DEVOLVIENDO UN `LayoutJob` aunque ya no haga falta para el espaciado:
+/// lo consumen veintitantos sitios como `Label::new(theme::rotulo(..))` y
+/// cambiarles el tipo era tocarlos todos para pintar lo mismo.
+pub fn rotulo(text: &str, color: Color32) -> egui::text::LayoutJob {
     // TRADUCE AQUÍ, como `fila` y `panel`. Por esta función pasan TODOS los
-    // rótulos en versalitas de la aplicación —«DISCO SISTEMA», «SERVICIOS
-    // DETENIDOS», «TOP PROCESOS», «CONVERSACIÓN», «EQUIPOS»— y estaban saliendo
+    // rótulos de sección de la aplicación —«Disco sistema», «Servicios
+    // detenidos», «Top procesos», «Conversación», «Equipos»— y estaban saliendo
     // en español en cualquier idioma. Envolverlos uno a uno eran veintitantos
     // sitios; aquí es una línea, y los que se añadan mañana entran solos.
     //
@@ -1577,28 +2007,14 @@ pub fn instrument_label(text: &str, color: Color32) -> egui::text::LayoutJob {
     // justo la que ya fallo una vez.
     let mut job = egui::text::LayoutJob::default();
     job.append(
-        &crate::i18n::tr(text).to_uppercase(),
+        crate::i18n::tr(text),
         0.0,
         egui::TextFormat {
-            // ── PROPORCIONAL Y NO MONOESPACIADA ────────────────────────────
-            //
-            // En esta aplicación la monoespaciada significa «esto es una salida de
-            // máquina, carácter a carácter»: la usan el comando, el volcado del PTY,
-            // la hora de un log. Un rótulo de sección no es ninguna de esas cosas, y
-            // con la letra de la máquina catorce cabeceras estaban diciendo
-            // «herramienta de ingeniería» en una pantalla que tiene que decir
-            // «aplicación».
-            //
-            // Se queda todo lo demás —mayúsculas, tracking, color apagado—, que es
-            // lo que hace que un rótulo sea un rótulo. La referencia del operador
-            // usa exactamente eso: `font-semibold tracking-wider uppercase` en una
-            // proporcional.
-            //
-            // Y sube de 10 a 11 porque una proporcional ocupa menos a igual cuerpo:
-            // a 10 el rótulo se quedaba pequeño al lado de su propio dato.
-            font_id: egui::FontId::new(FS_CAPTION, egui::FontFamily::Proportional),
+            // PROPORCIONAL, que ya lo era: en esta aplicación la monoespaciada
+            // significa «esto es una salida de máquina, carácter a carácter», y
+            // un rótulo de sección no lo es.
+            font_id: fuente(Peso::Medio, FS_FOOTNOTE),
             color,
-            extra_letter_spacing: FS_CAPTION * LS_LABEL,
             ..Default::default()
         },
     );
@@ -1912,34 +2328,160 @@ pub fn core_color(core_pct: f32, host_cpu: f32) -> Color32 {
 mod tests {
     use super::*;
 
-    /// La tabla derivada de las cuatro familias, para mirarla.
+    /// Los tres temas que se pintan, por el modo que los fija.
+    ///
+    /// SIN `Auto`: no es un tema, se resuelve a uno de estos segun lo que diga
+    /// Windows, y una prueba que dependa del registro del equipo donde corre no
+    /// prueba el tema, prueba el equipo.
+    ///
+    /// CON NOMBRE Y NO ESCRITO EN CADA BUCLE, que es como estaba: quince bucles
+    /// decian `[Mode::Dark, Mode::Light]` a mano, y el dia que nacio el tercer tema
+    /// los quince habrian seguido en verde demostrando dos.
+    const TEMAS: [Mode; 3] = [Mode::Dark, Mode::Blue, Mode::Light];
+
+    /// La tabla derivada de los tres temas, para mirarla.
+    ///
+    /// Se llamaba `la_tabla_de_familias` y recorría las cinco paletas por los dos
+    /// modos, de cuando cada paleta traía su familia. De esa tabla —la última vez
+    /// que se imprimió, el 14-nov-2026— salen los valores que clava
+    /// `el_azul_es_el_grafito_de_antes_valor_por_valor`.
     #[test]
-    #[ignore = "instrumento: cargo test -- --ignored la_tabla_de_familias --nocapture"]
-    fn la_tabla_de_familias() {
+    #[ignore = "instrumento: cargo test -- --ignored la_tabla_de_temas --nocapture"]
+    fn la_tabla_de_temas() {
         let _t = serie();
-        for (i, p) in PALETAS.iter().enumerate() {
-            for (modo, nombre) in [(Mode::Dark, "oscuro"), (Mode::Light, "claro")] {
+        for m in TEMAS {
+            set_mode(m);
+            let d = derivadas();
+            let h = |c: Color32| format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b());
+            println!(
+                "{:<6} sup {} {} {} {}   tin {} {} {} {}   abismo {}",
+                resuelto().nombre(),
+                h(d.superficies[0]),
+                h(d.superficies[1]),
+                h(d.superficies[2]),
+                h(d.superficies[3]),
+                h(d.tintas[0]),
+                h(d.tintas[1]),
+                h(d.tintas[2]),
+                h(d.tintas[3]),
+                h(d.abismo)
+            );
+        }
+        set_mode(Mode::Dark);
+    }
+
+    #[test]
+    fn el_azul_es_el_grafito_de_antes_valor_por_valor() {
+        // ── LA PROMESA DEL TEMA AZUL, ESCRITA COMO ASERCIÓN ─────────────────
+        //
+        // El encargo fue «deja el azul», no «pon un azul». Lo que se veía en
+        // pantalla con la paleta Grafito puesta eran estos dieciséis colores, y
+        // están copiados de la tabla que imprimía el código ANTES de que el fondo
+        // pasara del acento al tema — no de la de después, que sería comparar una
+        // cosa consigo misma.
+        //
+        // Si alguien toca `FAMILIA_AZUL` o un objetivo de luminancia, esto salta, y
+        // hay que decidir a sabiendas que el tema que el dueño del producto pidió
+        // conservar deja de ser el que conservó.
+        let _t = serie();
+        let h = |c: Color32| format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b());
+        let ocho = || {
+            [bg(), bg2(), bg3(), bg4(), txt(), txt2(), txt3(), faint()].map(h)
+        };
+        set_mode(Mode::Blue);
+        assert_eq!(
+            ocho(),
+            ["#16171A", "#1C1F22", "#23262A", "#2C3035", "#EBECEC", "#C8CDD6", "#A9A9B0", "#96999A"],
+            "el Azul ya no es el Grafito oscuro de antes"
+        );
+        set_mode(Mode::Light);
+        assert_eq!(
+            ocho(),
+            ["#F1F1F4", "#FFFFFF", "#FFFFFF", "#E4E4E7", "#161616", "#303232", "#57595A", "#626263"],
+            "el Claro ya no es el Grafito claro de antes"
+        );
+        set_mode(Mode::Dark);
+    }
+
+    #[test]
+    fn el_gris_no_lleva_tono() {
+        // Lo que lo distingue del Azul, y lo único: si una superficie o una tinta
+        // del Gris tuviera un canal distinto de los otros dos, serían dos temas
+        // azulados con nombres distintos.
+        //
+        // EL ABISMO TAMBIÉN, que es el extremo del degradado y sale de otra llamada
+        // a la misma derivación: un lienzo gris cayendo hacia un fondo teñido se
+        // vería como una mancha de color en la esquina de abajo.
+        let _t = serie();
+        set_mode(Mode::Dark);
+        set_cristal(true);
+        for (nombre, c) in [
+            ("bg", bg()),
+            ("bg2", bg2()),
+            ("bg3", bg3()),
+            ("bg4", bg4()),
+            ("txt", txt()),
+            ("txt2", txt2()),
+            ("txt3", txt3()),
+            ("faint", faint()),
+            ("abismo", lienzo_abajo()),
+        ] {
+            assert!(
+                c.r() == c.g() && c.g() == c.b(),
+                "{nombre} lleva tono en el tema Gris: {c:?}"
+            );
+        }
+        set_cristal(false);
+    }
+
+    #[test]
+    fn el_fondo_lo_pone_el_tema_y_no_el_acento() {
+        // LA DECISIÓN DE LA AUDITORÍA, COMO ASERCIÓN. Mientras cada paleta traía su
+        // familia, `bg()` valía una cosa en Esmeralda y otra en Magenta. Hoy tiene
+        // que valer lo mismo en las cinco, en cada uno de los tres temas — y las
+        // tintas, que salían de la misma familia, igual.
+        //
+        // Lo que SÍ tiene que cambiar con la paleta es el acento, y se comprueba
+        // en la misma pasada: una prueba que solo dijera «nada cambia» pasaría
+        // también con `set_paleta` roto.
+        let _t = serie();
+        let h = |c: Color32| format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b());
+        for m in TEMAS {
+            set_mode(m);
+            set_paleta(0);
+            let de_casa = [bg(), bg2(), bg3(), bg4(), txt(), txt2(), txt3(), faint()].map(h);
+            let acento_de_casa = acc();
+            for (i, p) in PALETAS.iter().enumerate().skip(1) {
                 set_paleta(i);
-                set_mode(modo);
-                let d = derivadas();
-                let h = |c: Color32| format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b());
-                println!(
-                    "{:<10} {:<7} sup {} {} {} {}   tin {} {} {} {}",
-                    p.nombre,
-                    nombre,
-                    h(d.superficies[0]),
-                    h(d.superficies[1]),
-                    h(d.superficies[2]),
-                    h(d.superficies[3]),
-                    h(d.tintas[0]),
-                    h(d.tintas[1]),
-                    h(d.tintas[2]),
-                    h(d.tintas[3])
+                assert_eq!(
+                    [bg(), bg2(), bg3(), bg4(), txt(), txt2(), txt3(), faint()].map(h),
+                    de_casa,
+                    "{m:?}: el fondo cambia al poner el acento {}",
+                    p.nombre
                 );
+                assert_ne!(acc(), acento_de_casa, "{m:?}: {} no cambia el acento", p.nombre);
             }
         }
         set_paleta(0);
         set_mode(Mode::Dark);
+    }
+
+    #[test]
+    fn el_mandato_de_tema_pasa_por_los_cuatro() {
+        // `/theme` recorre los temas con `siguiente`. Escrito a mano tenía tres
+        // brazos y habría seguido compilando con cuatro temas, dejando uno al que
+        // el mandato no llega: partiendo de cualquiera, en cuatro pasos hay que
+        // haber pisado los cuatro y estar de vuelta.
+        for inicio in Mode::ALL {
+            let mut vistos = vec![inicio];
+            let mut m = inicio;
+            for _ in 0..Mode::ALL.len() - 1 {
+                m = m.siguiente();
+                assert!(!vistos.contains(&m), "desde {inicio:?} se repite {m:?}");
+                vistos.push(m);
+            }
+            assert_eq!(m.siguiente(), inicio, "desde {inicio:?} no se vuelve");
+        }
     }
 
     #[test]
@@ -1964,16 +2506,17 @@ mod tests {
         // 16 %, y la escalera entera se recalculo encima: los 32 pares pasan 4.5 y
         // el cuello sube de 4.55 a 4.61.
         //
-        // Y AHORA SE FIJA LA PALETA, porque el color ya depende de ella: desde que
-        // cada una trae su familia de fondo, `bg()` no es un valor sino el de la
-        // familia activa. Se clava la de casa —Esmeralda— y los valores son los que
-        // DERIVA el codigo: si alguien toca una direccion de familia o un objetivo
-        // de luminancia, esto salta.
+        // SE FIJABA LA PALETA, porque el color dependia de ella: cada una traia su
+        // familia de fondo y `bg()` valia `#061B14` en Esmeralda. Desde la auditoria
+        // del 13-nov-2026 el fondo lo pone el TEMA, y lo que se clava aqui es el de
+        // casa, el Gris: los valores son los que DERIVA el codigo de `FAMILIA_GRIS`
+        // con los mismos objetivos de luminancia. Si alguien toca un objetivo, esto
+        // salta. La paleta se sigue fijando por el acento, que si es suyo.
         set_paleta(0);
-        assert_eq!(bg(), Color32::from_rgb(0x06, 0x1B, 0x14), "--surface-0");
-        assert_eq!(bg3(), Color32::from_rgb(0x09, 0x2B, 0x1F), "--surface-2");
+        assert_eq!(bg(), Color32::from_rgb(0x17, 0x17, 0x17), "--surface-0");
+        assert_eq!(bg3(), Color32::from_rgb(0x25, 0x25, 0x25), "--surface-2");
         assert_eq!(acc(), Color32::from_rgb(0x3D, 0xD6, 0xA4), "--accent");
-        assert_eq!(txt(), Color32::from_rgb(0xE3, 0xEF, 0xEA), "--text-primary");
+        assert_eq!(txt(), Color32::from_rgb(0xEB, 0xEB, 0xEB), "--text-primary");
         // `--text-faint` va con el valor SUBIDO, en los dos ficheros. El de la
         // hoja de estilos —`#5C6672`— daba 2.81 de contraste y no se leía; se
         // corrigió allí y aquí a la vez, que es de lo que va este test: que las
@@ -1983,7 +2526,10 @@ mod tests {
         // Con #7C8895 la superficie mas clara NO PODIA pasar de L=0.0146: ese era el
         // cepo que ataba `bg4` al gris oscuro y la escalera entera al suelo. Con
         // #9B93BC el techo sube a L=0.0291 y `bg4` puede ser un indigo de verdad.
-        assert_eq!(faint(), Color32::from_rgb(0x76, 0xA1, 0x93), "--text-faint");
+        //
+        // HOY ES `#999999`: la misma luminancia —0,315, el objetivo no se ha
+        // movido— sin el tono que le ponia la familia.
+        assert_eq!(faint(), Color32::from_rgb(0x99, 0x99, 0x99), "--text-faint");
         assert_eq!(amber(), Color32::from_rgb(0xE9, 0xBC, 0x72), "--warning");
         assert_eq!(red(), Color32::from_rgb(0xF5, 0x8A, 0x8A), "--danger");
         assert_eq!(blue(), Color32::from_rgb(0x93, 0xA7, 0xFF), "--user");
@@ -2014,7 +2560,7 @@ mod tests {
         // CSS era correcta y el número no la cumplía: `#12A379` da 2.78 sobre el
         // lienzo claro, o sea que el oscurecido se quedó a medio camino y el
         // comentario lo daba por hecho. Quien lo comprueba es
-        // `las_cuatro_paletas_se_ven_en_los_dos_modos`; aquí solo se fija el
+        // `todas_las_paletas_se_ven_en_los_tres_temas`; aquí solo se fija el
         // valor para que las dos caras no se separen.
         let _t = serie();
         set_mode(Mode::Light);
@@ -2025,9 +2571,14 @@ mod tests {
         // margen— y por eso su techo de degradado eran 4,5 %. Teñirlo bajo la
         // luminancia de `bg4` de 0.860 a 0.777, asi que las tintas bajaron con el:
         // el cuello acabo en 4.81, con mas sitio que antes ademas de tener color.
+        //
+        // AQUEL LAVANDA ERA EL DE LA ESMERALDA (`#EBF4F0`). El claro de hoy sale de
+        // `FAMILIA_AZUL`, la que traia Grafito, y es `#F1F1F4`: mismas luminancias,
+        // otro tono. Los dieciseis valores estan en
+        // `el_azul_es_el_grafito_de_antes_valor_por_valor`.
         assert_eq!(
             bg(),
-            Color32::from_rgb(0xEB, 0xF4, 0xF0),
+            Color32::from_rgb(0xF1, 0xF1, 0xF4),
             "--surface-0 claro"
         );
         // `#0C664C`, DOS PELDAÑOS POR DEBAJO DEL `#0E7B5B` ORIGINAL. El primer
@@ -2045,14 +2596,14 @@ mod tests {
         assert_eq!(acc(), Color32::from_rgb(0x0C, 0x66, 0x4C), "--accent claro");
         assert_eq!(
             txt(),
-            Color32::from_rgb(0x11, 0x18, 0x17),
+            Color32::from_rgb(0x16, 0x16, 0x16),
             "--text-primary claro"
         );
         set_mode(Mode::Dark);
     }
 
     #[test]
-    fn el_texto_se_ve_sobre_su_fondo_en_los_dos_temas() {
+    fn el_texto_se_ve_sobre_su_fondo_en_los_tres_temas() {
         // La prueba de que el tema claro no es un pegote: en cada modo, el texto
         // principal y el lienzo tienen que estar en extremos opuestos de la
         // luminosidad. Invertir uno y olvidar el otro deja gris sobre gris, y
@@ -2061,7 +2612,7 @@ mod tests {
         let luz = |c: Color32| {
             0.2126 * c.r() as f32 + 0.7152 * c.g() as f32 + 0.0722 * c.b() as f32
         };
-        for m in [Mode::Dark, Mode::Light] {
+        for m in TEMAS {
             set_mode(m);
             let (f, t) = (luz(bg()), luz(txt()));
             assert!(
@@ -2079,10 +2630,20 @@ mod tests {
         for m in Mode::ALL {
             assert_eq!(Mode::from_key(m.key()), m, "{m:?}");
         }
-        // Y algo que no se entiende cae en oscuro, que es el tema de la casa:
+        // Y algo que no se entiende cae en el Gris, que es el tema de la casa:
         // adivinar claro le pondría una ventana blanca a quien nunca la pidió.
+        //
+        // «azul» INCLUIDO, y no es un descuido: la clave del tema Azul es `blue`,
+        // en inglés como las otras tres. Lo que se guarda en disco es la clave, no
+        // el rótulo, y el rótulo se traduce.
         assert_eq!(Mode::from_key("azul"), Mode::Dark);
         assert_eq!(Mode::from_key(""), Mode::Dark);
+        // LO QUE HAY GUARDADO EN EL DISCO DE TODO EL MUNDO SIGUE VALIENDO: quien
+        // tenía «dark» abre en el Gris, y «light» y «auto» no se han movido.
+        assert_eq!(Mode::from_key("dark"), Mode::Dark);
+        assert_eq!(Mode::from_key("light"), Mode::Light);
+        assert_eq!(Mode::from_key("auto"), Mode::Auto);
+        assert_eq!(Mode::from_key("blue"), Mode::Blue);
     }
 
     #[test]
@@ -2098,7 +2659,7 @@ mod tests {
     // ── Contraste ────────────────────────────────────────────────────────────
     //
     // ESTE ES EL TEST QUE FALTABA, y su ausencia es la razón de que hubiera que
-    // arreglar nada. El que sí había —`el_texto_se_ve_sobre_su_fondo_en_los_dos_
+    // arreglar nada. El que sí había —`el_texto_se_ve_sobre_su_fondo_en_los_tres_
     // temas`— compara la luminancia de `bg` con la de `txt` y pide 120 de
     // diferencia: pasaba holgado mientras `faint` iba por 2.74 y el acento claro
     // por 2.78. Comprobaba el peldaño más fácil de la escalera y ninguno de los
@@ -2209,7 +2770,7 @@ mod tests {
             }
             peor
         }
-        for m in [Mode::Dark, Mode::Light] {
+        for m in TEMAS {
             set_mode(m);
             let tintas: Vec<(&str, Color32)> = vec![
                 ("txt", txt()),
@@ -2276,7 +2837,7 @@ mod tests {
                 "--- con el lienzo al {:.0}% translucido ---",
                 (1.0 - alfa) * 100.0
             );
-            for m in [Mode::Dark, Mode::Light] {
+            for m in TEMAS {
                 set_mode(m);
                 for (n, c) in [
                     ("txt", txt()),
@@ -2302,13 +2863,13 @@ mod tests {
     }
 
     #[test]
-    fn toda_la_escalera_de_texto_se_lee_en_los_dos_temas() {
+    fn toda_la_escalera_de_texto_se_lee_en_los_tres_temas() {
         // ── Y EN TODAS LAS PALETAS, QUE ANTES NO ────────────────────────────
         //
         // Esta prueba no recorria las paletas, y durante mucho tiempo estuvo bien:
         // con los colores escritos como constantes, la escalera de texto era LA
         // MISMA para las cuatro y lo unico que cambiaba era el acento —que si tiene
-        // su prueba recorriendolas, `todas_las_paletas_se_ven_en_los_dos_modos`—.
+        // su prueba recorriendolas, `todas_las_paletas_se_ven_en_los_tres_temas`—.
         //
         // Dejo de ser cierto el dia que cada paleta paso a derivar sus superficies y
         // sus tintas de su familia, y nadie movio la prueba. Desde entonces
@@ -2319,7 +2880,7 @@ mod tests {
         let _t = serie();
         for (p, paleta) in PALETAS.iter().enumerate() {
             set_paleta(p);
-            for m in [Mode::Dark, Mode::Light] {
+            for m in TEMAS {
                 set_mode(m);
                 for (nombre, color) in
                     [("txt", txt()), ("txt2", txt2()), ("txt3", txt3()), ("faint", faint())]
@@ -2363,11 +2924,15 @@ mod tests {
     #[ignore = "instrumento: cargo test -- --ignored cuanto_cae_el_abismo --nocapture"]
     fn cuanto_cae_el_abismo() {
         let _t = serie();
+        // POR TEMA Y NO POR PALETA: el abismo sale de la familia, y la familia la
+        // pone hoy el tema. La paleta se recorre igual porque de ella no depende
+        // el suelo —los semánticos y la escalera no la miran— pero sí el nombre de
+        // la fila, y un instrumento que calla una dimensión parece que la midió.
         for (i, p) in PALETAS.iter().enumerate() {
             set_paleta(i);
-            let f = Color32::from_rgb(p.familia.0, p.familia.1, p.familia.2);
-            for m in [Mode::Dark, Mode::Light] {
+            for m in TEMAS {
                 set_mode(m);
+                let f = if resuelto() == Resuelto::Gris { FAMILIA_GRIS } else { FAMILIA_AZUL };
                 set_cristal(true);
                 let tintas = [txt(), txt2(), txt3(), faint(), amber(), red(), blue()];
                 // El barrido empieza en el lienzo alto y baja. El suelo del claro no
@@ -2434,7 +2999,7 @@ mod tests {
         );
         for (i, p) in PALETAS.iter().enumerate() {
             set_paleta(i);
-            for m in [Mode::Dark, Mode::Light] {
+            for m in TEMAS {
                 set_mode(m);
                 set_cristal(true);
                 let t = tintes_de_la_tira();
@@ -2496,7 +3061,7 @@ mod tests {
     }
 
     #[test]
-    fn la_tira_de_auditoria_se_lee_en_las_diez_combinaciones() {
+    fn la_tira_de_auditoria_se_lee_en_las_quince_combinaciones() {
         // LOS SUELOS SALEN DEL INSTRUMENTO DE ARRIBA, no de una norma: la norma
         // habla de texto y de controles, no de una banda teñida sobre una
         // tarjeta. Medidos el 8-nov-2026 en las cinco paletas por los dos modos,
@@ -2520,7 +3085,7 @@ mod tests {
         let mut peor = (f32::MAX, String::new());
         for (i, p) in PALETAS.iter().enumerate() {
             set_paleta(i);
-            for m in [Mode::Dark, Mode::Light] {
+            for m in TEMAS {
                 set_mode(m);
                 set_cristal(true);
                 let t = tintes_de_la_tira();
@@ -2578,7 +3143,7 @@ mod tests {
         let _t = serie();
         for (i, p) in PALETAS.iter().enumerate() {
             set_paleta(i);
-            for m in [Mode::Dark, Mode::Light] {
+            for m in TEMAS {
                 set_mode(m);
                 set_cristal(true);
                 for (donde, fondo) in [("arriba", lienzo()), ("abajo", lienzo_abajo())] {
@@ -2615,7 +3180,7 @@ mod tests {
         let _t = serie();
         for (p, paleta) in PALETAS.iter().enumerate() {
             set_paleta(p);
-        for m in [Mode::Dark, Mode::Light] {
+        for m in TEMAS {
             set_mode(m);
             set_cristal(true);
             let caras = [
@@ -2710,7 +3275,7 @@ mod tests {
         let _t = serie();
         for (p, paleta) in PALETAS.iter().enumerate() {
             set_paleta(p);
-            for m in [Mode::Dark, Mode::Light] {
+            for m in TEMAS {
                 set_mode(m);
                 for (nombre, color) in [("amber", amber()), ("red", red()), ("blue", blue())] {
                     for (i, s) in superficies().iter().enumerate() {
@@ -2741,7 +3306,7 @@ mod tests {
         let _t = serie();
         for (i, p) in PALETAS.iter().enumerate() {
             set_paleta(i);
-            for m in [Mode::Dark, Mode::Light] {
+            for m in TEMAS {
                 set_mode(m);
                 for (nombre, tinta, tinte) in [
                     ("acento", acc(), acc_bg()),
@@ -2772,7 +3337,7 @@ mod tests {
         // del color y dejan letra nueva sobre fondo viejo, sin avisar. Es la
         // misma trampa que ya se cerró para el acento, y aquí seguía abierta.
         let _t = serie();
-        for m in [Mode::Dark, Mode::Light] {
+        for m in TEMAS {
             set_mode(m);
             for (nombre, tinta, tinte) in [
                 ("acento", acc(), acc_bg()),
@@ -2809,7 +3374,7 @@ mod tests {
         // significa. Con margen, para que un retoque futuro no los cruce por
         // centésimas.
         let _t = serie();
-        for m in [Mode::Dark, Mode::Light] {
+        for m in TEMAS {
             set_mode(m);
             let c = |x: Color32| contraste(x, bg());
             assert!(c(txt()) > c(txt2()) + 0.5, "{m:?}: txt no manda sobre txt2");
@@ -2820,7 +3385,7 @@ mod tests {
     }
 
     #[test]
-    fn todas_las_paletas_se_ven_en_los_dos_modos() {
+    fn todas_las_paletas_se_ven_en_los_tres_temas() {
         // EL ACENTO NO ES SOLO DECORACIÓN. De sus noventa y seis usos, seis son
         // texto —el nombre de Lucy en la cabecera, el chip «privado» a diez
         // puntos y medio— así que el listón es el de texto y no el de gráfico.
@@ -2831,8 +3396,12 @@ mod tests {
         // se tocaron.
         let _t = serie();
         for (i, p) in PALETAS.iter().enumerate() {
+            // EL AZUL USA EL MISMO PAR QUE EL GRIS: el acento tiene dos valores
+            // —uno para fondo oscuro y otro para fondo claro—, no tres. Lo que sí
+            // es distinto es la superficie sobre la que cae, y por eso se mide.
             for (m, base, hover) in [
                 (Mode::Dark, p.oscuro, p.oscuro_hover),
+                (Mode::Blue, p.oscuro, p.oscuro_hover),
                 (Mode::Light, p.claro, p.claro_hover),
             ] {
                 set_mode(m);
@@ -2873,7 +3442,7 @@ mod tests {
         let _t = serie();
         for (i, p) in PALETAS.iter().enumerate() {
             set_paleta(i);
-            for m in [Mode::Dark, Mode::Light] {
+            for m in TEMAS {
                 set_mode(m);
                 for (que, relleno) in [("acento", acc()), ("hover", acc_hover())] {
                     let r = contraste(acc_ink(), relleno);
@@ -2910,7 +3479,7 @@ mod tests {
         let _t = serie();
         for (i, p) in PALETAS.iter().enumerate() {
             set_paleta(i);
-            for m in [Mode::Dark, Mode::Light] {
+            for m in TEMAS {
                 set_mode(m);
                 let r = contraste(acc(), txt());
                 assert!(
@@ -2933,7 +3502,7 @@ mod tests {
         let _t = serie();
         for (i, p) in PALETAS.iter().enumerate() {
             set_paleta(i);
-            for m in [Mode::Dark, Mode::Light] {
+            for m in TEMAS {
                 set_mode(m);
                 assert_ne!(acc(), acc_hover(), "{} en {m:?}", p.nombre);
             }
@@ -3117,7 +3686,7 @@ mod tests {
         // blancos distintos que sigan siendo blancos. Lo que era un error es
         // apoyar una señal en una diferencia que ese tema no tiene.
         let _t = serie();
-        for m in [Mode::Dark, Mode::Light] {
+        for m in TEMAS {
             set_mode(m);
             assert_ne!(bg2(), bg4(), "{m:?}: el hover del rail sería invisible");
         }
@@ -3160,11 +3729,10 @@ mod tests {
         // Dos papeles con el mismo número no son dos papeles: son uno con dos
         // nombres, y el segundo se usa creyendo que cambia algo.
         let escala = [
-            ("MICRO", FS_MICRO),
-            ("BAR", FS_BAR),
             ("CAPTION", FS_CAPTION),
             ("FOOTNOTE", FS_FOOTNOTE),
             ("BODY", FS_BODY),
+            ("LECTURA", FS_LECTURA),
             ("HEADING", FS_HEADING),
             ("TITLE", FS_TITLE),
             ("DISPLAY", FS_DISPLAY),
@@ -3174,6 +3742,15 @@ mod tests {
             let ((na, a), (nb, b)) = (par[0], par[1]);
             assert!(a < b, "{na} ({a}) no va por debajo de {nb} ({b})");
         }
+        // Y EL SUELO, que es la mitad de la auditoría: de los 302 tamaños puestos
+        // a mano, 227 estaban por debajo de 12. Quien añada un peldaño por debajo
+        // —«solo para esta barra, que no cabe»— se encuentra esto.
+        assert!(
+            escala[0].1 >= 12.0,
+            "{} baja a {}: nada por debajo de 12",
+            escala[0].0,
+            escala[0].1
+        );
     }
 
     #[test]
@@ -3186,17 +3763,278 @@ mod tests {
     }
 
     #[test]
-    fn el_rotulo_de_instrumento_va_en_versalitas_y_con_tracking() {
-        let job = instrument_label("Disco sistema", faint());
-        assert_eq!(job.text, "DISCO SISTEMA");
-        let f = &job.sections[0].format;
-        assert!(f.extra_letter_spacing > 0.0, "sin tracking no es un instrumento");
-        // ── Y PROPORCIONAL, QUE ANTES ERA MONOESPACIADA ─────────────────────
+    fn el_filete_de_una_tarjeta_es_mas_callado_que_el_borde_del_cromo() {
+        // La raya de una tarjeta va por debajo de la del cromo en los tres temas.
+        // Si alguien las iguala —«para que se vea mejor»— vuelve el hallazgo C2 de
+        // la auditoría: una caja dibujada alrededor de cada una de las nueve
+        // tarjetas del tablero. Y no puede ser cero: los paneles de Configuración
+        // van sobre `bg2`, que del lienzo se separa 1,08:1, y sin raya no se ven.
+        let _t = serie();
+        for m in TEMAS {
+            set_mode(m);
+            assert!(
+                filete().a() < bdr().a(),
+                "{m:?}: el filete ({}) ya no es más callado que el borde ({})",
+                filete().a(),
+                bdr().a()
+            );
+            assert!(filete().a() > 0, "{m:?}: el filete ha desaparecido");
+        }
+        set_mode(Mode::Dark);
+    }
+
+    // ── La fuente ────────────────────────────────────────────────────────────
+
+    /// Un contexto con el tema puesto y un fotograma pintado: las fuentes de egui
+    /// no existen hasta la primera pasada, y medirlas antes es un pánico.
+    fn con_fuentes<R>(medir: impl FnOnce(&egui::Ui) -> R) -> R {
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        let mut medir = Some(medir);
+        let mut salida = None;
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                if let Some(m) = medir.take() {
+                    salida = Some(m(ui));
+                }
+            });
+        });
+        salida.expect("el fotograma no llegó a pintarse")
+    }
+
+    /// Lo que mide un texto, a cada tamaño de la escala y en cada peso.
+    ///
+    /// EL INSTRUMENTO QUE FALTABA PARA PONER UN ANCHO FIJO SIN ADIVINARLO. Media
+    /// docena de constantes de `main.rs` llevan en su comentario una cuenta del
+    /// estilo «"Configuración" suma 6,19 cuerpos» hecha a ojo con la letra de
+    /// entonces; al cambiar de fuente se quedaron viejas todas a la vez. Esto se
+    /// lo pregunta a egui.
+    ///
+    /// Los textos se pasan por la variable `LUCY_MIDE`, separados por `|`; sin
+    /// ella mide los rótulos del carril de módulos en los cinco idiomas, que es
+    /// para lo que se escribió.
+    ///
+    /// `cargo test -- --ignored cuanto_mide_un_texto --nocapture`
+    #[test]
+    #[ignore = "instrumento: cargo test -- --ignored cuanto_mide_un_texto --nocapture"]
+    fn cuanto_mide_un_texto() {
+        let pedidos = std::env::var("LUCY_MIDE").unwrap_or_else(|_| {
+            "Dashboard|Terminal IA|NexShell|Visor de logs|Inventario|Compliance|Memoria|\
+             Configuración|Einstellungen|Configuração|Paramètres|Log Viewer"
+                .to_string()
+        });
+        con_fuentes(|ui| {
+            println!("{:<34} {:>8} {:>8} {:>8} {:>8}", "texto · peso", "12", "13", "14", "15");
+            for t in pedidos.split('|') {
+                for peso in [Peso::Normal, Peso::Medio, Peso::Fuerte] {
+                    let a = |tam: f32| {
+                        ui.fonts(|f| {
+                            f.layout_no_wrap(t.to_string(), fuente(peso, tam), Color32::WHITE)
+                                .size()
+                                .x
+                        })
+                    };
+                    println!(
+                        "{:<34} {:>8.1} {:>8.1} {:>8.1} {:>8.1}",
+                        format!("{t} · {peso:?}"),
+                        a(FS_CAPTION),
+                        a(FS_FOOTNOTE),
+                        a(FS_BODY),
+                        a(FS_LECTURA)
+                    );
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn los_ficheros_de_inter_son_los_publicados() {
+        // LO QUE VIAJA EN EL EJECUTABLE ES LO QUE PUBLICARON SUS AUTORES. El
+        // interlineado se le pone a una COPIA en memoria (`con_interlinea`); si
+        // alguien lo «arregla» guardando la copia en `assets/`, la aplicación
+        // pasaría a distribuir una fuente modificada sin decirlo, y esto salta.
         //
-        // Lo que hace a un rotulo de seccion no es la letra de maquina: son las
-        // mayusculas y el tracking. La monoespaciada ADEMAS significa otra cosa en
-        // esta aplicacion —salida de maquina, caracter a caracter— asi que catorce
-        // cabeceras estaban diciendo lo que no eran.
-        assert_eq!(f.font_id.family, egui::FontFamily::Proportional);
+        // Las huellas son FNV-1a de 64 bits de los tres ficheros de
+        // `extras/ttf/` de Inter-4.1.zip (github.com/rsms/inter, 33.707.794
+        // bytes), calculadas el 14-nov-2026 al sacarlos del zip. No es una firma
+        // criptográfica ni pretende serlo: es para notar un cambio, no para
+        // resistir a quien quiera esconderlo.
+        let huella = |d: &[u8]| {
+            d.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+                (h ^ *b as u64).wrapping_mul(0x0000_0100_0000_01b3)
+            })
+        };
+        for ((nombre, bytes), (largo, esperada)) in INTER.iter().zip([
+            (411_640, 0xC97B_4992_2F93_865A_u64),
+            (417_300, 0x528F_DA65_DB72_8092),
+            (419_744, 0x4BA3_21D9_59BF_B994),
+        ]) {
+            assert_eq!(bytes.len(), largo, "{nombre}: no mide lo que el publicado");
+            assert_eq!(huella(bytes), esperada, "{nombre}: no es el fichero publicado");
+        }
+    }
+
+    #[test]
+    fn el_hueco_se_pone_en_la_copia_y_solo_donde_toca() {
+        // 1,4 × 2048 − (1984 + 494) = 389,2 → 389 unidades de hueco, en las dos
+        // tablas. La mitad, medida en altos de fuente (1984 + 494 = 2478
+        // unidades), es el factor: egui lo multiplica por el alto, no por el
+        // cuerpo. Ver `con_interlinea`.
+        for (nombre, bytes) in INTER {
+            let (copia, baja) = con_interlinea(bytes, INTERLINEA).expect(nombre);
+            assert!(
+                (baja - 389.0 / 2478.0 / 2.0).abs() < 1e-6,
+                "{nombre}: baja la línea base {baja}"
+            );
+            assert_eq!(copia.len(), bytes.len(), "{nombre}: la copia cambia de tamaño");
+            // 389 es 0x0185: dos bytes por tabla, dos tablas. Ni uno más — si el
+            // parche tocara otra cosa, la fuente que se pinta no sería Inter.
+            let distintos = copia.iter().zip(bytes.iter()).filter(|(a, b)| a != b).count();
+            assert_eq!(distintos, 4, "{nombre}: cambian {distintos} bytes y tenían que ser 4");
+            // Y pedir el interlineado que la fuente YA tiene no cambia nada: el
+            // hueco no puede ser negativo, que sería solapar las líneas.
+            let (igual, cero) = con_interlinea(bytes, 1.0).expect(nombre);
+            assert_eq!(igual.as_slice(), bytes, "{nombre}: 1,0 cabe en 1,21 y aun así cambia");
+            assert_eq!(cero, 0.0);
+        }
+    }
+
+    #[test]
+    fn una_fuente_que_no_se_entiende_se_carga_tal_cual() {
+        // `None` y no un pánico: `carga_las_fuentes` cae entonces en el fichero
+        // sin tocar. Un fichero vacío, uno cortado a la mitad del directorio de
+        // tablas, uno cortado dentro de una tabla, y uno que no es una fuente.
+        let entera = INTER[0].1;
+        assert!(con_interlinea(&[], INTERLINEA).is_none(), "vacío");
+        assert!(con_interlinea(&entera[..40], INTERLINEA).is_none(), "directorio cortado");
+        assert!(con_interlinea(&entera[..4096], INTERLINEA).is_none(), "tablas cortadas");
+        assert!(con_interlinea(&[0x4C; 4096], INTERLINEA).is_none(), "no es un sfnt");
+
+        // Y EL CORTE QUE DE VERDAD PONE A PRUEBA LA COMPROBACIÓN DE LONGITUD: un
+        // byte antes de acabar el último campo que se ESCRIBE. Los cuatro de arriba
+        // se rechazan solos —alguna LECTURA se sale del fichero y devuelve `None`—
+        // y por eso la mutación que quitaba la comprobación sobrevivía. Aquí todas
+        // las lecturas caben y lo que no cabe es la escritura del hueco: sin la
+        // comprobación, eso es un pánico al arrancar la aplicación.
+        let u32_en = |p: usize| {
+            u32::from_be_bytes([entera[p], entera[p + 1], entera[p + 2], entera[p + 3]]) as usize
+        };
+        let n = u16::from_be_bytes([entera[4], entera[5]]) as usize;
+        let pos = |etiqueta: &[u8; 4]| {
+            (0..n)
+                .map(|i| 12 + 16 * i)
+                .find(|r| &entera[*r..*r + 4] == etiqueta)
+                .map(|r| u32_en(r + 8))
+                .expect("Inter trae esa tabla")
+        };
+        // El final del último campo que se escribe: `hhea.lineGap` acaba en +10 y
+        // `OS/2.sTypoLineGap` en +74. El que quede más adelante en el fichero.
+        let fin = (pos(b"hhea") + 10).max(pos(b"OS/2") + 74);
+        assert!(
+            con_interlinea(&entera[..fin - 1], INTERLINEA).is_none(),
+            "un fichero cortado a un byte del campo que se escribe no se rechaza"
+        );
+        // Y cortado justo DESPUÉS del campo, lo que salga, pero sin pánico.
+        let _ = con_interlinea(&entera[..fin], INTERLINEA);
+    }
+
+    #[test]
+    fn la_fila_de_texto_mide_el_interlineado_en_los_tres_pesos() {
+        // LA MEDIDA, HECHA POR egui Y NO POR LA CUENTA: es lo único que demuestra
+        // que el lector de fuentes lee el hueco de la tabla que se ha parcheado.
+        // Sin `con_interlinea`, una fila de 20 mide 24,2 (1,21); con él, 28.
+        //
+        // MEDIO PÍXEL DE TOLERANCIA, que sobra: `epaint` escala las métricas sin
+        // redondear y la fila sale exacta. Lo único que redondea es la clave de
+        // la caché de cada fuente —dos cuerpos que caigan en el mismo píxel
+        // entero comparten métricas—, y eso mueve la fila centésimas.
+        con_fuentes(|ui| {
+            for peso in [Peso::Normal, Peso::Medio, Peso::Fuerte] {
+                for tam in [FS_CAPTION, FS_BODY, 20.0, 30.0] {
+                    let alto = ui.fonts(|f| f.row_height(&fuente(peso, tam)));
+                    assert!(
+                        (alto - tam * INTERLINEA).abs() <= 0.5,
+                        "{peso:?} a {tam}: la fila mide {alto} y tenían que ser {}",
+                        tam * INTERLINEA
+                    );
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn los_tres_pesos_son_tres_fuentes_distintas() {
+        // Que las familias con nombre existan no dice que cada una pinte SU
+        // peso: con los tres nombres apuntando al mismo fichero todo compila, no
+        // hay pánico y la interfaz sigue teniendo un solo grosor — que es
+        // exactamente el hallazgo que esto venía a cerrar.
+        //
+        // Un texto en un peso mayor es más ancho: se mide.
+        con_fuentes(|ui| {
+            let ancho = |peso: Peso| {
+                ui.fonts(|f| {
+                    f.layout_no_wrap(
+                        "Configuración del equipo".into(),
+                        fuente(peso, 20.0),
+                        Color32::WHITE,
+                    )
+                    .size()
+                    .x
+                })
+            };
+            let (n, m, f) = (ancho(Peso::Normal), ancho(Peso::Medio), ancho(Peso::Fuerte));
+            assert!(n < m && m < f, "anchos {n} / {m} / {f}: no son tres pesos crecientes");
+        });
+    }
+
+    #[test]
+    fn el_texto_queda_centrado_en_su_fila() {
+        // EL HUECO VA REPARTIDO ARRIBA Y ABAJO. Sin `baseline_offset_factor`, los
+        // 0,19 cuerpos de aire quedan todos debajo del texto y una etiqueta de una
+        // línea sale 1,3 px alta dentro de su botón a 14 de cuerpo.
+        //
+        // Se mide DÓNDE CAE LA LÍNEA BASE, que egui deja en `pos.y` medida desde lo
+        // alto de la fila: tiene que ser el ascendente (1984/2048 cuerpos) más
+        // justo la mitad del hueco (389/2048/2), y no más.
+        //
+        // ── MEDIO PÍXEL Y TRES CUERPOS, Y NO 0,75 Y UNO ─────────────────────
+        //
+        // La primera versión medía solo a 20 con 0,75 px de tolerancia, y el factor
+        // estaba mal —egui lo aplicaba 1,21 veces—: a 20 la línea base caía en 22
+        // en vez de en 21,27, a 0,73 px. Pasaba por dos centésimas. Medio píxel es
+        // lo que de verdad hay de juego —egui coloca la línea base en un píxel
+        // entero—, y 30 es el cuerpo donde el error de antes se ve de lejos: 33
+        // contra 31,9.
+        con_fuentes(|ui| {
+            for tam in [14.0_f32, 20.0, 30.0] {
+                let galera = ui.fonts(|f| {
+                    f.layout_no_wrap("x".into(), fuente(Peso::Normal, tam), Color32::WHITE)
+                });
+                let glifo = galera.rows[0].glyphs[0];
+                let esperada = tam * (1984.0 / 2048.0 + 389.0 / 2048.0 / 2.0);
+                assert!(
+                    (glifo.pos.y - esperada).abs() <= 0.5,
+                    "a {tam}: la línea base cae en {} y tenía que caer en {esperada:.2}",
+                    glifo.pos.y
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn el_rotulo_va_en_minuscula_con_peso_y_sin_espaciado() {
+        // LO CONTRARIO DE LO QUE ESTA PRUEBA DEFENDÍA, y a propósito: se llamaba
+        // `el_rotulo_de_instrumento_va_en_versalitas_y_con_tracking`. Las
+        // versalitas con espaciado eran el hallazgo C2 de la auditoría.
+        let job = rotulo("Disco sistema", faint());
+        assert_eq!(job.text, "Disco sistema", "el rótulo vuelve a gritar");
+        let f = &job.sections[0].format;
+        assert_eq!(f.extra_letter_spacing, 0.0, "vuelve el espaciado entre letras");
+        // EL PESO ES LO QUE AHORA LO SEPARA DE SU DATO. Sin él, un rótulo en
+        // minúscula y del mismo gris que el texto de al lado no es un rótulo.
+        assert_eq!(f.font_id.family, familia(Peso::Medio), "el rótulo ha perdido el peso");
+        assert_eq!(f.font_id.size, FS_FOOTNOTE);
+        // Y sigue sin ser monoespaciada, que aquí significa salida de máquina.
+        assert_ne!(f.font_id.family, egui::FontFamily::Monospace);
     }
 }

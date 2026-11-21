@@ -113,15 +113,15 @@ impl App {
                     Cambio::VuelveAMedirse => ("?", theme::txt3(), "vuelve a medirse"),
                     Cambio::Nuevo => ("+", theme::txt3(), "control nuevo"),
                 };
-                ui.label(egui::RichText::new(glifo).color(color).size(theme::FS_CAPTION));
+                ui.label(egui::RichText::new(glifo).color(color).size(theme::FS_FOOTNOTE));
                 ui.label(
                     egui::RichText::new(&f.titulo)
-                        .size(theme::FS_FOOTNOTE)
+                        .size(theme::FS_BODY)
                         .color(theme::txt2()),
                 );
                 ui.label(
                     egui::RichText::new(i18n::tr(que))
-                        .size(theme::FS_CAPTION)
+                        .size(theme::FS_FOOTNOTE)
                         .color(theme::faint()),
                 );
             });
@@ -163,7 +163,7 @@ impl App {
             let boton = ui.add(
                 egui::Button::new(
                     egui::RichText::new(format!("⛉ {etiqueta}"))
-                        .size(theme::FS_FOOTNOTE)
+                        .size(theme::FS_BODY)
                         .color(theme::txt3()),
                 )
                 .fill(theme::bg3())
@@ -236,7 +236,7 @@ impl App {
                         "escaneando… {s}s",
                         &[("s", &t0.elapsed().as_secs().to_string())],
                     ))
-                        .size(theme::FS_CAPTION)
+                        .size(theme::FS_FOOTNOTE)
                         .color(theme::amber()),
                 );
             } else if !self.cmp_last.is_empty() {
@@ -245,7 +245,7 @@ impl App {
                         "● ESCANEADO {hora}",
                         &[("hora", &self.cmp_last)],
                     ))
-                        .size(theme::FS_CAPTION)
+                        .size(theme::FS_FOOTNOTE)
                         .monospace()
                         .color(theme::acc()),
                 );
@@ -253,7 +253,7 @@ impl App {
             right(ui, 30.0, |ui| {
                 let b = egui::Button::new(
                     egui::RichText::new(i18n::tr(if corriendo { "■  Parar" } else { "⛨  Escanear" }))
-                        .size(theme::FS_CAPTION)
+                        .size(theme::FS_FOOTNOTE)
                         .color(if corriendo { theme::txt() } else { theme::acc_ink() }),
                 )
                 .fill(if corriendo { theme::bg4() } else { theme::acc() })
@@ -333,7 +333,7 @@ impl App {
                 egui::pos2(c.x, c.y + 16.0),
                 egui::Align2::CENTER_CENTER,
                 "CONFORME",
-                egui::FontId::proportional(theme::FS_CAPTION),
+                egui::FontId::proportional(theme::FS_FOOTNOTE),
                 theme::txt3(),
             );
 
@@ -343,13 +343,13 @@ impl App {
             // y salía con el color de la peor. Con la cuenta a cero la franja se
             // apaga, y el rojo queda para cuando hay algo rojo que contar.
             let tono = |n: usize, c: egui::Color32| if n == 0 { theme::bdr2() } else { c };
-            cmp_tarjeta(ui, ancho, cuenta(Estado::Pasa), "CONFORMES", theme::acc());
+            cmp_tarjeta(ui, ancho, cuenta(Estado::Pasa), "Conformes", theme::acc());
             ui.add_space(8.0);
             let n_av = cuenta(Estado::Aviso);
-            cmp_tarjeta(ui, ancho, n_av, "AVISOS", tono(n_av, theme::amber()));
+            cmp_tarjeta(ui, ancho, n_av, "Avisos", tono(n_av, theme::amber()));
             ui.add_space(8.0);
             let n_fa = cuenta(Estado::Falla);
-            cmp_tarjeta(ui, ancho, n_fa, "FALLAS", tono(n_fa, theme::red()));
+            cmp_tarjeta(ui, ancho, n_fa, "Fallas", tono(n_fa, theme::red()));
         });
         // Los que no se pudieron medir van FUERA del porcentaje y se dicen aquí.
         // Meterlos en el denominador hundiría la nota por un permiso; dejarlos
@@ -366,7 +366,7 @@ impl App {
                         ("total", &self.cmp_rs.len().to_string()),
                     ],
                 ))
-                .size(theme::FS_CAPTION)
+                .size(theme::FS_FOOTNOTE)
                 .color(theme::amber()),
             );
         }
@@ -438,19 +438,19 @@ impl App {
                                 ui.vertical(|ui| {
                                     ui.label(
                                         egui::RichText::new(&r.check.title)
-                                            .size(theme::FS_FOOTNOTE)
+                                            .size(theme::FS_BODY)
                                             .color(theme::txt()),
                                     );
                                     ui.horizontal(|ui| {
                                         ui.label(
                                             egui::RichText::new(&r.check.id)
                                                 .monospace()
-                                                .size(theme::FS_CAPTION)
+                                                .size(theme::FS_FOOTNOTE)
                                                 .color(theme::faint()),
                                         );
                                         ui.label(
                                             egui::RichText::new(&r.check.category)
-                                                .size(theme::FS_CAPTION)
+                                                .size(theme::FS_FOOTNOTE)
                                                 .color(theme::txt3()),
                                         );
                                         // LA REMEDIACIÓN, EN LA FILA. Es lo que
@@ -466,7 +466,7 @@ impl App {
                                                     r.check.remediation
                                                 ))
                                                 .monospace()
-                                                .size(theme::FS_CAPTION)
+                                                .size(theme::FS_FOOTNOTE)
                                                 .color(theme::txt3()),
                                             );
                                         }
@@ -476,7 +476,7 @@ impl App {
                                     if ui
                                         .add(egui::Label::new(
                                             egui::RichText::new(if abierto { "▴" } else { "▾" })
-                                                .size(theme::FS_CAPTION)
+                                                .size(theme::FS_FOOTNOTE)
                                                 .color(theme::txt3()),
                                         )
                                         .sense(egui::Sense::click()))
@@ -488,7 +488,7 @@ impl App {
                                     ui.add_space(8.0);
                                     ui.label(
                                         egui::RichText::new(i18n::tr(r.estado.label()))
-                                            .size(theme::FS_CAPTION)
+                                            .size(theme::FS_FOOTNOTE)
                                             .color(col),
                                     );
                                     ui.add_space(10.0);
@@ -508,7 +508,7 @@ impl App {
                                     // qué un fallo es «aviso» y no «falla».
                                     ui.label(
                                         egui::RichText::new(i18n::tr(r.check.severity.label()))
-                                            .size(theme::FS_CAPTION)
+                                            .size(theme::FS_FOOTNOTE)
                                             .color(
                                                 if r.estado == lucy_core::compliance::Estado::Pasa {
                                                     theme::txt3()
@@ -532,7 +532,7 @@ impl App {
                                 ui.label(
                                     egui::RichText::new(format!("$ {}", r.check.command))
                                         .monospace()
-                                        .size(theme::FS_CAPTION)
+                                        .size(theme::FS_FOOTNOTE)
                                         .color(theme::faint()),
                                 );
                                 ui.add_space(2.0);
@@ -543,7 +543,7 @@ impl App {
                                         r.evidencia.clone()
                                     })
                                     .monospace()
-                                    .size(theme::FS_CAPTION)
+                                    .size(theme::FS_FOOTNOTE)
                                     .color(theme::txt2()),
                                 );
                             }

@@ -25,7 +25,7 @@ impl App {
         let mut abrir: Option<String> = None;
 
         ui.add_space(8.0);
-        ui.add(egui::Label::new(theme::instrument_label(
+        ui.add(egui::Label::new(theme::rotulo(
             &i18n::trf("Dónde mirar en {equipo}", &[("equipo", &h.name)]),
             theme::faint(),
         )));
@@ -49,7 +49,7 @@ impl App {
                     "buscando en {ruta}…",
                     &[("ruta", &self.lv_dir)],
                 ))
-                    .size(theme::FS_CAPTION)
+                    .size(theme::FS_FOOTNOTE)
                     .color(theme::txt3()),
             );
         } else if !self.lv_files.is_empty() {
@@ -62,7 +62,7 @@ impl App {
                         ("dir", &self.lv_dir),
                     ],
                 ))
-                .size(theme::FS_CAPTION)
+                .size(theme::FS_FOOTNOTE)
                 .color(theme::txt3()),
             );
             ui.add_space(4.0);
@@ -81,7 +81,7 @@ impl App {
                                     f.modified, f.size, f.path
                                 ))
                                 .monospace()
-                                .size(theme::FS_CAPTION)
+                                .size(theme::FS_FOOTNOTE)
                                 .color(theme::txt2()),
                             )
                             .truncate()
@@ -103,7 +103,7 @@ impl App {
             ui.add_space(6.0);
             ui.label(
                 egui::RichText::new(i18n::trf("No hay ficheros de log en {dir}.", &[("dir", &self.lv_dir)]))
-                    .size(theme::FS_CAPTION)
+                    .size(theme::FS_FOOTNOTE)
                     .color(theme::faint()),
             );
         }
@@ -204,7 +204,7 @@ impl App {
                         let texto = resumen_auditoria(r);
                         ui.add(egui::Label::new(
                             egui::RichText::new(texto)
-                                .size(theme::FS_FOOTNOTE)
+                                .size(theme::FS_BODY)
                                 .color(theme::txt3()),
                         ))
                         .on_hover_text(i18n::trf(
@@ -263,7 +263,7 @@ impl App {
                         theme::acc(),
                     )
                 };
-                ui.label(egui::RichText::new(txt).size(theme::FS_CAPTION).color(col));
+                ui.label(egui::RichText::new(txt).size(theme::FS_FOOTNOTE).color(col));
             }
             // Y si hay una lectura remota en vuelo se dice, con lo que lleva
             // esperando: un botón que no hace nada visible durante ocho segundos
@@ -272,7 +272,7 @@ impl App {
                 ui.add_space(8.0);
                 ui.label(
                     egui::RichText::new(i18n::trf("leyendo… {s}s", &[("s", &t0.elapsed().as_secs().to_string())]))
-                        .size(theme::FS_CAPTION)
+                        .size(theme::FS_FOOTNOTE)
                         .color(theme::txt3()),
                 );
             }
@@ -505,6 +505,21 @@ impl App {
         }
 
         let alto = 20.0_f32;
+        // ── LAS FILAS VAN A LA LEYENDA, Y LAS COLUMNAS SE MIDEN EN CARACTERES ──
+        //
+        // Esta es una de las dos pantallas que viven de la densidad —la otra es
+        // el terminal—, y la auditoría del 13-nov lo dejó escrito: «no quitarle
+        // densidad al terminal y al registro». Así que sus filas no suben al
+        // secundario (13) con el resto de la aplicación: se quedan en el suelo de
+        // la escala, 12, que es un punto más de los 11 que tenían.
+        //
+        // LOS ANCHOS ERAN 58, 46, 96 Y 72 PÍXELES, contados para la letra de 11.
+        // Con la escala nueva la hora salía «06:46:…» y el equipo «WORSKTATION…»
+        // — se vio en la primera captura. En vez de volver a contar píxeles se
+        // cuentan caracteres: una celda de Cascadia Mono mide 0,6 cuerpos de
+        // ancho (su avance son 1200 de 2048 unidades), así que «hh:mm:ss» son
+        // ocho celdas y media con su aire, y el número ya no depende del tamaño.
+        let celda = theme::FS_CAPTION * 0.6;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show_rows(
             ui,
             alto,
@@ -533,7 +548,7 @@ impl App {
                                 ui.label(
                                     egui::RichText::new(&r.dia)
                                         .monospace()
-                                        .size(theme::FS_MICRO)
+                                        .size(theme::FS_CAPTION)
                                         .color(theme::faint()),
                                 );
                                 let y = ui.min_rect().center().y;
@@ -556,7 +571,7 @@ impl App {
                         ui.set_height(alto);
                         if !r.t.is_empty() {
                             ui.add_sized(
-                                [58.0, alto],
+                                [8.5 * celda, alto],
                                 egui::Label::new(
                                     egui::RichText::new(&r.t)
                                         .monospace()
@@ -567,7 +582,7 @@ impl App {
                             );
                         }
                         ui.add_sized(
-                            [46.0, alto],
+                            [6.0 * celda, alto],
                             // ERROR, WARN e INFO NO se traducen: son los nombres
                             // del nivel tal y como los escribe el propio log, y
                             // una fila que dijera FEHLER junto a una linea del
@@ -589,7 +604,7 @@ impl App {
                         // mismo ya está dicho arriba, en la insignia.
                         if unico.is_none() && !r.host.is_empty() {
                             ui.add_sized(
-                                [96.0, alto],
+                                [15.5 * celda, alto],
                                 egui::Label::new(
                                     egui::RichText::new(&r.host)
                                         .monospace()
@@ -601,7 +616,7 @@ impl App {
                         }
                         if !r.src.is_empty() {
                             ui.add_sized(
-                                [72.0, alto],
+                                [10.5 * celda, alto],
                                 egui::Label::new(
                                     egui::RichText::new(&r.src)
                                         .monospace()

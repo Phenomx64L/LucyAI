@@ -162,7 +162,7 @@ impl App {
                         "Ninguna repetida entre las {n} más recientes.",
                         &[("n", &r.scanned.to_string())],
                     ))
-                    .size(theme::FS_CAPTION)
+                    .size(theme::FS_FOOTNOTE)
                     .color(theme::faint()),
                 );
             }
@@ -188,7 +188,7 @@ impl App {
                             ],
                         )
                     })
-                    .size(theme::FS_CAPTION)
+                    .size(theme::FS_FOOTNOTE)
                     .color(if r.dry_run { theme::amber() } else { theme::acc() }),
                 );
                 // Cuáles, con nombre. Un contador sin la lista pide fiarse de un
@@ -205,7 +205,7 @@ impl App {
                             },
                             c.overlap_score * 100.0
                         ))
-                        .size(theme::FS_MICRO)
+                        .size(theme::FS_CAPTION)
                         .color(theme::txt3()),
                     );
                 }
@@ -245,16 +245,29 @@ impl App {
             }
             Ok(mems) => {
                 let q = self.mem_search.to_lowercase();
+                // DE DERECHA A IZQUIERDA: EL BOTÓN MIDE LO QUE MIDE Y EL CAMPO SE
+                // QUEDA CON EL RESTO. Aquí se le restaban 108 px fijos al campo
+                // —lo que medía «◈ Semántica» a 13 con Segoe—, y con la letra del
+                // 13-nov el botón mide más: a 1600 de ancho acababa en 1604, fuera
+                // de su recorte. Lo cazó `ningun_texto_se_sale_de_lo_que_lo_recorta`.
+                // Reservar otro número habría durado hasta el siguiente idioma:
+                // «◈ Semantisch» es más largo que «◈ Semántica».
                 ui.horizontal(|ui| {
-                    let te = ui.add(
-                        egui::TextEdit::singleline(&mut self.mem_search)
-                            .hint_text(i18n::tr("filtrar por texto — Intro para búsqueda semántica"))
-                            .desired_width(ui.available_width() - 108.0),
-                    );
-                    let enter = te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    if ui.button(i18n::tr("◈ Semántica")).clicked() || enter {
-                        pedir_semantica = true;
-                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let pulsado = ui.button(i18n::tr("◈ Semántica")).clicked();
+                        let te = ui.add(
+                            egui::TextEdit::singleline(&mut self.mem_search)
+                                .hint_text(i18n::tr(
+                                    "filtrar por texto — Intro para búsqueda semántica",
+                                ))
+                                .desired_width(ui.available_width()),
+                        );
+                        let enter =
+                            te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if pulsado || enter {
+                            pedir_semantica = true;
+                        }
+                    });
                 });
 
                 // ── resultado semántico ───────────────────────────────────────
@@ -463,7 +476,7 @@ impl App {
                                     } else {
                                         m.title.clone()
                                     };
-                                    ui.label(egui::RichText::new(title).strong());
+                                    ui.label(egui::RichText::new(title).strong().family(theme::familia(theme::Peso::Fuerte)));
                                     ui.with_layout(
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
@@ -546,7 +559,7 @@ impl App {
                                         &m.tags,
                                         &m.session_id,
                                     ))
-                                    .size(theme::FS_MICRO)
+                                    .size(theme::FS_CAPTION)
                                     .color(theme::faint()),
                                 );
                                 for t in mem_tags(&m.tags) {
@@ -622,7 +635,7 @@ impl App {
                 "Lo que Lucy da por sabido en todos los turnos. Lo escribe el operador: el \
                  modelo solo propone, recordando.",
             ))
-            .size(theme::FS_CAPTION)
+            .size(theme::FS_FOOTNOTE)
             .color(theme::faint()),
         );
         ui.add_space(4.0);
@@ -721,7 +734,7 @@ impl App {
                             {
                                 fijar = Some((f.id.clone(), !f.pinned));
                             }
-                            ui.label(egui::RichText::new(&f.key).strong());
+                            ui.label(egui::RichText::new(&f.key).strong().family(theme::familia(theme::Peso::Fuerte)));
                             let valor = self
                                 .nuc_edit
                                 .get(&f.id)
@@ -833,7 +846,7 @@ impl App {
                 "Cada cristal es una sesión destilada. Se escriben solos al cerrar turnos; \
                  sus lecciones ya son memorias y sobreviven aunque borres el cristal.",
             ))
-            .size(theme::FS_CAPTION)
+            .size(theme::FS_FOOTNOTE)
             .color(theme::faint()),
         );
         ui.add_space(4.0);
@@ -888,7 +901,7 @@ impl App {
                                     |ui| {
                                         ui.add(
                                             egui::Label::new(
-                                                egui::RichText::new(&c.narrativa).strong(),
+                                                egui::RichText::new(&c.narrativa).strong().family(theme::familia(theme::Peso::Fuerte)),
                                             )
                                             .wrap(),
                                         );
@@ -938,7 +951,7 @@ impl App {
                             if !c.archivos.is_empty() {
                                 ui.label(
                                     egui::RichText::new(c.archivos.join(" · "))
-                                        .size(theme::FS_MICRO)
+                                        .size(theme::FS_CAPTION)
                                         .color(theme::txt3()),
                                 );
                             }
@@ -951,7 +964,7 @@ impl App {
                                         ("chars", &c.caracteres.to_string()),
                                     ],
                                 ))
-                                .size(theme::FS_MICRO)
+                                .size(theme::FS_CAPTION)
                                 .weak(),
                             );
                         });
@@ -981,7 +994,7 @@ impl App {
                     "Un patrón es lo que se repite entre memorias que nadie escribió juntas. \
                      Reencontrarlo lo refuerza: la confianza sube con cada vez.",
                 ))
-                .size(theme::FS_CAPTION)
+                .size(theme::FS_FOOTNOTE)
                 .color(theme::faint()),
             );
         });
@@ -1004,7 +1017,7 @@ impl App {
                         &[("n", &n_desc.to_string())],
                     )
                 })
-                .size(theme::FS_MICRO)
+                .size(theme::FS_CAPTION)
                 .color(theme::faint()),
             )
             .on_hover_text(i18n::tr(
@@ -1051,7 +1064,7 @@ impl App {
                             ui.horizontal(|ui| {
                                 ui.label(
                                     egui::RichText::new(format!("{:.0}%", i.confianza * 100.0))
-                                        .strong()
+                                        .strong().family(theme::familia(theme::Peso::Fuerte))
                                         .color(theme::match_color(i.confianza as f32)),
                                 );
                                 if en_prompt.contains(&i.id) {
@@ -1183,14 +1196,14 @@ impl App {
                     "Lo ingerido alimenta el recuerdo y a pdf_search. Los secretos se \
                      redactan al entrar.",
                 ))
-                .size(theme::FS_CAPTION)
+                .size(theme::FS_FOOTNOTE)
                 .color(theme::faint()),
             );
         });
         if let Some((linea, es_error)) = &self.doc_estado {
             ui.label(
                 egui::RichText::new(linea)
-                    .size(theme::FS_CAPTION)
+                    .size(theme::FS_FOOTNOTE)
                     .color(if *es_error { theme::red() } else { theme::amber() }),
             );
         }
@@ -1217,7 +1230,7 @@ impl App {
                     for d in v {
                         egui::Frame::group(ui.style()).show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                ui.label(egui::RichText::new(&d.nombre).strong());
+                                ui.label(egui::RichText::new(&d.nombre).strong().family(theme::familia(theme::Peso::Fuerte)));
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
@@ -1280,7 +1293,7 @@ impl App {
                                 }
                                 ui.label(
                                     egui::RichText::new(&d.ruta)
-                                        .size(theme::FS_MICRO)
+                                        .size(theme::FS_CAPTION)
                                         .color(theme::txt3()),
                                 );
                             });
@@ -1308,7 +1321,7 @@ impl App {
                  justo en los turnos donde a nadie se le habría ocurrido recordarlo. Por eso \
                  son pocos.",
             ))
-            .size(theme::FS_CAPTION)
+            .size(theme::FS_FOOTNOTE)
             .color(theme::faint()),
         );
         ui.add_space(4.0);
@@ -1436,7 +1449,7 @@ impl App {
                     "Los dos trabajos corren solos por vencimiento — también si el programa \
                      estuvo cerrado cuando tocaba. Esto es para no esperar al plazo.",
                 ))
-                .size(theme::FS_CAPTION)
+                .size(theme::FS_FOOTNOTE)
                 .color(theme::faint()),
             );
             ui.add_space(6.0);
@@ -1522,11 +1535,11 @@ impl App {
                                         ui.set_max_width(w_texto);
                                         ui.spacing_mut().item_spacing.y = 1.0;
                                         ui.label(
-                                            egui::RichText::new(i18n::tr(titulo)).strong(),
+                                            egui::RichText::new(i18n::tr(titulo)).strong().family(theme::familia(theme::Peso::Fuerte)),
                                         );
                                         ui.label(
                                             egui::RichText::new(i18n::tr(explica))
-                                                .size(theme::FS_CAPTION)
+                                                .size(theme::FS_FOOTNOTE)
                                                 .color(theme::faint()),
                                         );
                                     },

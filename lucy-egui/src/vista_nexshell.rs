@@ -38,8 +38,8 @@ impl App {
         row_align(ui, 28.0, egui::Align::Center, |ui| {
             ui.spacing_mut().item_spacing.x = 7.0;
             icons::show(ui, icons::Icon::Server, 15.0, color_hex(&h.color).unwrap_or(theme::acc()));
-            ui.label(egui::RichText::new(&h.name).size(theme::FS_FOOTNOTE).color(theme::txt()));
-            ui.label(theme::instrument_label(h.protocol.label(), theme::faint()));
+            ui.label(egui::RichText::new(&h.name).size(theme::FS_BODY).color(theme::txt()));
+            ui.label(theme::rotulo(h.protocol.label(), theme::faint()));
             // El sistema MEDIDO, no el declarado. Es lo que decide si la
             // traducción propone `dnf` o `apt`, y verlo aquí es lo que permite
             // notar que el equipo no es lo que uno creía.
@@ -47,14 +47,14 @@ impl App {
                 Some(Conexion::Ok { os, ms }) => {
                     ui.label(
                         egui::RichText::new(format!("{os} · {ms} ms"))
-                            .size(theme::FS_MICRO)
+                            .size(theme::FS_CAPTION)
                             .color(theme::faint()),
                     );
                 }
                 Some(Conexion::Desconectado) => {
                     ui.label(
                         egui::RichText::new(i18n::tr("desconectado"))
-                            .size(theme::FS_MICRO)
+                            .size(theme::FS_CAPTION)
                             .color(theme::faint()),
                     );
                 }
@@ -65,7 +65,7 @@ impl App {
                     // tocara, que fue justo lo que escondió el motivo real.
                     ui.label(
                         egui::RichText::new(recorta_visual(e, 60))
-                            .size(theme::FS_MICRO)
+                            .size(theme::FS_CAPTION)
                             .color(theme::red()),
                     )
                     .on_hover_text(e);
@@ -73,7 +73,7 @@ impl App {
                 Some(Conexion::Probando) => {
                     ui.label(
                         egui::RichText::new(i18n::tr("conectando…"))
-                            .size(theme::FS_MICRO)
+                            .size(theme::FS_CAPTION)
                             .color(theme::amber()),
                     );
                     ui.ctx().request_repaint();
@@ -170,7 +170,7 @@ impl App {
                         "{palo} {fase}… {s}s",
                         &[("palo", PALOS[paso]), ("fase", i18n::tr(fase)), ("s", &s.to_string())],
                     ))
-                    .size(theme::FS_CAPTION)
+                    .size(theme::FS_FOOTNOTE)
                     .color(theme::acc()),
                 );
                 // Sin esto el girador solo gira cuando algo más pide repintado, y
@@ -1009,10 +1009,10 @@ impl App {
     /// La lista de equipos: el local arriba, los remotos debajo.
     pub(crate) fn nx_host_rail(&mut self, ui: &mut egui::Ui) {
         row_align(ui, 24.0, egui::Align::Center, |ui| {
-            ui.add(egui::Label::new(theme::instrument_label("Equipos", theme::faint())));
+            ui.add(egui::Label::new(theme::rotulo("Equipos", theme::faint())));
             ui.label(
                 egui::RichText::new(format!("{}", self.remote_hosts.len() + 1))
-                    .size(theme::FS_MICRO)
+                    .size(theme::FS_CAPTION)
                     .monospace()
                     .color(theme::txt3()),
             );
@@ -1115,7 +1115,7 @@ impl App {
                     ui.add_space(6.0);
                     ui.label(
                         egui::RichText::new(i18n::tr("Sin equipos remotos."))
-                            .size(theme::FS_CAPTION)
+                            .size(theme::FS_FOOTNOTE)
                             .color(theme::faint()),
                     );
                 });
@@ -1164,14 +1164,14 @@ impl App {
             egui::pos2(r.left() + 16.0, r.top() + 12.0),
             egui::Align2::LEFT_CENTER,
             nombre,
-            egui::FontId::proportional(theme::FS_FOOTNOTE),
+            egui::FontId::proportional(theme::FS_BODY),
             if sel { theme::txt() } else { theme::txt2() },
         );
         p.text(
             egui::pos2(r.left() + 16.0, r.top() + 27.0),
             egui::Align2::LEFT_CENTER,
             sub,
-            egui::FontId::proportional(theme::FS_MICRO),
+            egui::FontId::proportional(theme::FS_CAPTION),
             theme::faint(),
         );
         ui.add_space(2.0);
@@ -1209,7 +1209,7 @@ impl App {
                         h.protocol.label(),
                         if h.host.is_empty() { i18n::tr("sin dirección aún") } else { &h.host }
                     ))
-                    .size(theme::FS_CAPTION)
+                    .size(theme::FS_FOOTNOTE)
                     .color(theme::faint()),
                 );
                 ui.add_space(10.0);
@@ -1228,7 +1228,7 @@ impl App {
                                 if p.group() != grupo {
                                     grupo = p.group();
                                     ui.add_space(4.0);
-                                    ui.label(theme::instrument_label(grupo, theme::faint()));
+                                    ui.label(theme::rotulo(grupo, theme::faint()));
                                 }
                                 if ui
                                     .selectable_label(h.protocol == p, p.label())
@@ -1263,7 +1263,7 @@ impl App {
                             "por defecto {puerto}",
                             &[("puerto", &h.protocol.default_port().to_string())],
                         ))
-                            .size(theme::FS_MICRO)
+                            .size(theme::FS_CAPTION)
                             .color(theme::faint()),
                     );
                 });
@@ -1359,7 +1359,7 @@ impl App {
                                 // `lucy-core`, que no sabe de idiomas: se
                                 // traduce aqui, en el punto de uso.
                                 egui::RichText::new(i18n::tr(req))
-                                    .size(theme::FS_CAPTION)
+                                    .size(theme::FS_FOOTNOTE)
                                     .color(theme::txt2()),
                             );
                         });
@@ -1373,7 +1373,7 @@ impl App {
                         ),
                         Err(e) => (theme::red(), e.clone()),
                     };
-                    ui.label(egui::RichText::new(txt).size(theme::FS_CAPTION).color(col));
+                    ui.label(egui::RichText::new(txt).size(theme::FS_FOOTNOTE).color(col));
                 }
 
                 ui.add_space(12.0);
@@ -1422,7 +1422,7 @@ impl App {
                                         .join(", "),
                                 )],
                             ))
-                            .size(theme::FS_MICRO)
+                            .size(theme::FS_CAPTION)
                             .color(theme::amber()),
                     );
                 }

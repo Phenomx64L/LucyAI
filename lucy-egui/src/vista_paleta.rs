@@ -131,7 +131,7 @@ impl App {
                                 egui::pos2(r.left() + 130.0, r.center().y),
                                 egui::Align2::LEFT_CENTER,
                                 i18n::tr(desc),
-                                egui::FontId::proportional(theme::FS_CAPTION),
+                                egui::FontId::proportional(theme::FS_FOOTNOTE),
                                 if *ready { theme::txt2() } else { theme::faint() },
                             );
                             // Los que todavía no hacen nada se marcan aquí, no
@@ -142,7 +142,7 @@ impl App {
                                     egui::pos2(r.right() - 10.0, r.center().y),
                                     egui::Align2::RIGHT_CENTER,
                                     i18n::tr("sin migrar"),
-                                    egui::FontId::proportional(theme::FS_MICRO),
+                                    egui::FontId::proportional(theme::FS_CAPTION),
                                     theme::faint(),
                                 );
                             }
@@ -155,7 +155,7 @@ impl App {
                                     "+{n} más — sigue escribiendo para acotar",
                                     &[("n", &(hits.len() - shown).to_string())],
                                 ),
-                                egui::FontId::proportional(theme::FS_MICRO),
+                                egui::FontId::proportional(theme::FS_CAPTION),
                                 theme::faint(),
                             );
                         }
@@ -266,13 +266,17 @@ impl App {
                 }
             }
             "/theme" => {
-                let siguiente = match theme::mode() {
-                    theme::Mode::Dark => theme::Mode::Light,
-                    theme::Mode::Light => theme::Mode::Auto,
-                    theme::Mode::Auto => theme::Mode::Dark,
-                };
+                // `siguiente` y no un `match` escrito aquí: el que había tenía tres
+                // brazos, y con el cuarto tema habría seguido compilando sin
+                // llegar nunca al Azul. Ver `Mode::siguiente`.
+                let siguiente = theme::mode().siguiente();
                 self.tema_pendiente = Some(siguiente);
-                self.di(&format!("Tema: **{}**.", siguiente.label()));
+                // TRADUCIDO, que no lo estaba: `label()` da el nombre en español
+                // y `di` traduce la frase YA formateada, que no es clave de nada.
+                // Con tres temas salía «Tema: **Oscuro**.» en cualquier idioma;
+                // con cuatro, eran cuatro nombres sin traducir.
+                let m = i18n::trf("Tema: **{tema}**.", &[("tema", i18n::tr(siguiente.label()))]);
+                self.di(&m);
             }
             "/privacy" => {
                 self.privacy = !self.privacy;

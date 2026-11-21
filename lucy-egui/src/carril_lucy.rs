@@ -148,7 +148,7 @@ impl App {
                 ui.label(
                     egui::RichText::new(i18n::tr("Lucy"))
                         .size(theme::FS_BODY)
-                        .strong()
+                        .strong().family(theme::familia(theme::Peso::Fuerte))
                         .color(theme::txt()),
                 );
                 // EL PUNTO SE TIÑE Y EL TEXTO CAMBIA. Solo el color sería una
@@ -165,7 +165,7 @@ impl App {
                         } else {
                             i18n::tr("Agente activo")
                         })
-                        .size(theme::FS_CAPTION)
+                        .size(theme::FS_FOOTNOTE)
                         .color(theme::faint()),
                     );
                 });
@@ -260,7 +260,7 @@ impl App {
                 egui::RichText::new(i18n::tr(
                     "Pregúntame sobre lo que tienes delante — veo el mismo equipo que tú.",
                 ))
-                .size(theme::FS_FOOTNOTE)
+                .size(theme::FS_BODY)
                 .color(theme::txt3()),
             );
         });

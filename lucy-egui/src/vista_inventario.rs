@@ -43,14 +43,14 @@ impl App {
                                 ("cuando", &hace_cuanto(ahora_epoch() - *ts)),
                             ],
                         ))
-                        .size(theme::FS_CAPTION)
+                        .size(theme::FS_FOOTNOTE)
                         .color(theme::txt3()),
                     );
                     ui.add_space(8.0);
                     if ui
                         .add(egui::Button::new(
                             egui::RichText::new(i18n::tr("Ver cambios"))
-                                .size(theme::FS_CAPTION)
+                                .size(theme::FS_FOOTNOTE)
                                 .color(theme::acc()),
                         ))
                         .on_hover_text(i18n::tr("Comparar esta foto con la línea base"))
@@ -60,7 +60,7 @@ impl App {
                     }
                     if ui
                         .add(egui::Button::new(
-                            egui::RichText::new(i18n::tr("Rehacer")).size(theme::FS_CAPTION),
+                            egui::RichText::new(i18n::tr("Rehacer")).size(theme::FS_FOOTNOTE),
                         ))
                         .on_hover_text(i18n::tr("Esta foto pasa a ser la nueva línea base"))
                         .clicked()
@@ -71,14 +71,14 @@ impl App {
                 None => {
                     ui.label(
                         egui::RichText::new(i18n::tr("Sin línea base para este equipo."))
-                            .size(theme::FS_CAPTION)
+                            .size(theme::FS_FOOTNOTE)
                             .color(theme::faint()),
                     );
                     ui.add_space(8.0);
                     if ui
                         .add(egui::Button::new(
                             egui::RichText::new(i18n::tr("Fijar línea base"))
-                                .size(theme::FS_CAPTION)
+                                .size(theme::FS_FOOTNOTE)
                                 .color(theme::acc()),
                         ))
                         .on_hover_text(
@@ -96,7 +96,7 @@ impl App {
                     if ui
                         .add(egui::Button::new(
                             egui::RichText::new(i18n::tr("Volver al inventario"))
-                                .size(theme::FS_CAPTION),
+                                .size(theme::FS_FOOTNOTE),
                         ))
                         .clicked()
                     {
@@ -167,7 +167,7 @@ impl App {
                             "{cat} {n}",
                             &[("cat", i18n::tr(c.label())), ("n", &n.to_string())],
                         ))
-                            .size(theme::FS_CAPTION)
+                            .size(theme::FS_FOOTNOTE)
                             .color(theme::txt3()),
                     );
                     ui.add_space(10.0);
@@ -179,7 +179,7 @@ impl App {
                         "· {n} dinámicos ignorados",
                         &[("n", &r.efimeros_ignorados.to_string())],
                     ))
-                    .size(theme::FS_CAPTION)
+                    .size(theme::FS_FOOTNOTE)
                     .color(theme::faint()),
                 );
             }
@@ -250,7 +250,7 @@ impl App {
                 // segundos se pulsa otra vez.
                 ui.label(
                     egui::RichText::new(format!("{}s", t0.elapsed().as_secs()))
-                        .size(theme::FS_CAPTION)
+                        .size(theme::FS_FOOTNOTE)
                         .color(theme::txt3()),
                 );
             } else if !self.inv_last.is_empty() {
@@ -260,7 +260,7 @@ impl App {
                         "escaneado {hora}",
                         &[("hora", &self.inv_last)],
                     ))
-                        .size(theme::FS_CAPTION)
+                        .size(theme::FS_FOOTNOTE)
                         .color(theme::acc()),
                 );
             }
@@ -275,7 +275,7 @@ impl App {
                 // operador más quiere salir de ahí.
                 let b = egui::Button::new(
                     egui::RichText::new(i18n::tr(if corriendo { "■  Parar" } else { "⟳  Escanear" }))
-                        .size(theme::FS_CAPTION)
+                        .size(theme::FS_FOOTNOTE)
                         .color(if corriendo { theme::txt() } else { theme::acc_ink() }),
                 )
                 .fill(if corriendo { theme::bg4() } else { theme::acc() })
@@ -564,7 +564,7 @@ impl App {
                     [w, 22.0],
                     egui::Label::new(
                         egui::RichText::new(format!("{}{flecha}", i18n::tr(titulo)))
-                            .size(theme::FS_CAPTION)
+                            .size(theme::FS_FOOTNOTE)
                             .color(if activa { theme::acc() } else { theme::txt3() }),
                     )
                     .sense(egui::Sense::click()),

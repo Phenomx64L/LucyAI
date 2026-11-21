@@ -166,7 +166,7 @@ impl App {
                     |ui| {
                         ui.label(
                             egui::RichText::new(sin_ver.to_string())
-                                .strong()
+                                .strong().family(theme::familia(theme::Peso::Fuerte))
                                 .color(if sin_ver > 0 { theme::amber() } else { theme::txt3() }),
                         );
                         if ui
@@ -229,7 +229,7 @@ impl App {
                         if v.is_empty() {
                             ui.label(
                                 egui::RichText::new(i18n::tr("nada pendiente"))
-                                    .size(theme::FS_CAPTION)
+                                    .size(theme::FS_FOOTNOTE)
                                     .color(theme::faint()),
                             );
                         }
@@ -277,7 +277,7 @@ impl App {
                                             );
                                             ui.add(
                                                 egui::Label::new(
-                                                    egui::RichText::new(&a.titulo).strong(),
+                                                    egui::RichText::new(&a.titulo).strong().family(theme::familia(theme::Peso::Fuerte)),
                                                 )
                                                 .wrap(),
                                             );
@@ -459,7 +459,7 @@ impl App {
                                         ("mes", &lucy_core::pricing::fmt_usd(h.total)),
                                     ],
                                 ))
-                                .strong(),
+                                .strong().family(theme::familia(theme::Peso::Fuerte)),
                             )
                             .on_hover_text(i18n::trf(
                                 "{n} llamadas al modelo en 30 días · {ent} tokens de entrada, \
@@ -557,7 +557,7 @@ impl App {
                     ui.add_space(8.0);
                     ui.label(
                         egui::RichText::new(format!("⚠ {e}"))
-                            .size(theme::FS_CAPTION)
+                            .size(theme::FS_FOOTNOTE)
                             .color(theme::amber()),
                     );
                 }
@@ -649,7 +649,7 @@ impl App {
                             "ollama pull {}",
                             lucy_core::vectors::DEFAULT_EMBED_MODEL
                         ))
-                        .size(theme::FS_CAPTION)
+                        .size(theme::FS_FOOTNOTE)
                         .monospace()
                         .color(theme::amber()),
                     );
@@ -693,9 +693,15 @@ impl App {
                         "sigue a Windows — mira el ajuste de las APLICACIONES, no el de la \
                          barra de tareas: mucha gente los tiene cruzados"
                     }
-                    theme::Mode::Dark => "fijo, sin seguir a Windows",
+                    // EL FONDO LO DECIDE ESTA FILA Y NO LA DE ABAJO. Hasta la
+                    // auditoría del 13-nov lo teñía el color de acento; quien
+                    // venga de ahí va a buscar su azul en «Color de acento» y no
+                    // lo va a encontrar, así que las dos frases de los temas
+                    // oscuros dicen qué son y la del Azul dice de dónde viene.
+                    theme::Mode::Dark => "gris sin tono, fijo — el tema de casa",
+                    theme::Mode::Blue => "el azul-negro que ponía la paleta Grafito, fijo",
                     theme::Mode::Light => {
-                        "fijo. Pensado para pantallas con reflejos; el oscuro es el tema de casa"
+                        "fijo. Pensado para pantallas con reflejos; el gris es el tema de casa"
                     }
                 };
                 // EL IDIOMA, EL PRIMERO DE LA SECCIÓN. Es lo único de esta
@@ -748,10 +754,16 @@ impl App {
                 if let Some(l) = nuevo_idioma {
                     i18n::set(l);
                 }
-                fila(ui, "Tema", Some(explica), false, |ui| {
+                // `doble_fila`: cuatro opciones desde que el Azul es un tema, y con
+                // la letra del 13-nov ya no caben al lado de su etiqueta. Ver la
+                // cuenta en `doble_fila`.
+                doble_fila(ui, "Tema", Some(explica), false, |ui| {
                     let etiquetas: Vec<&str> =
                         theme::Mode::ALL.iter().map(|m| i18n::tr(m.label())).collect();
-                    if let Some(k) = segmentado(ui, "tema", 240.0, &etiquetas, i) {
+                    // EL ANCHO YA NO SE AFINA A MANO: el segmentado mide su rótulo
+                    // más ancho y crece hasta que cabe. Lo que se pasa es el
+                    // mínimo de diseño — 80 px por opción.
+                    if let Some(k) = segmentado(ui, "tema", 320.0, &etiquetas, i) {
                         if k != i {
                             nuevo_tema = Some(theme::Mode::ALL[k]);
                         }
@@ -770,11 +782,10 @@ impl App {
                         None,
                         false,
                         |ui| {
-                            insignia(
-                                ui,
-                                if theme::light() { "Claro" } else { "Oscuro" },
-                                true,
-                            );
+                            // EL NOMBRE DEL TEMA Y NO «OSCURO»: de noche resuelve
+                            // al Gris, y «Oscuro» ya no es el nombre de nada en
+                            // el control de arriba — hay dos oscuros.
+                            insignia(ui, theme::resuelto().nombre(), true);
                         },
                     );
                 }
@@ -788,7 +799,7 @@ impl App {
                     .iter()
                     .position(|p| p.clave == theme::paleta().clave)
                     .unwrap_or(0);
-                fila(
+                doble_fila(
                     ui,
                     "Color de acento",
                     Some("lo que se ilumina: navegación, progreso, hecho"),
@@ -922,14 +933,14 @@ impl App {
                 fila(ui, "Equipo", None, false, |ui| {
                     ui.label(
                         egui::RichText::new(&s.host)
-                            .size(theme::FS_CAPTION)
+                            .size(theme::FS_FOOTNOTE)
                             .color(theme::txt2()),
                     );
                 });
                 fila(ui, "Sistema", None, false, |ui| {
                     ui.label(
                         egui::RichText::new(&s.os)
-                            .size(theme::FS_CAPTION)
+                            .size(theme::FS_FOOTNOTE)
                             .color(theme::txt2()),
                     );
                 });
@@ -945,7 +956,7 @@ impl App {
                         ui.add(
                             egui::Label::new(
                                 egui::RichText::new(&v)
-                                    .size(theme::FS_MICRO)
+                                    .size(theme::FS_CAPTION)
                                     .monospace()
                                     .color(theme::txt3()),
                             )
@@ -997,7 +1008,7 @@ impl App {
                          ajusta cambia el color, las alertas y el indicador de salud — solo \
                          en este equipo.",
                     ))
-                    .size(theme::FS_CAPTION)
+                    .size(theme::FS_FOOTNOTE)
                     .color(theme::faint()),
                 ));
                 ui.add_space(8.0);
@@ -1183,7 +1194,7 @@ impl App {
                         "Se guardan en el Credential Manager de Windows, en el mismo sitio del \
                          que las lee la app de escritorio. Ollama no necesita clave: es local.",
                     ))
-                    .size(theme::FS_CAPTION)
+                    .size(theme::FS_FOOTNOTE)
                     .color(theme::faint()),
                 );
             },
@@ -1211,7 +1222,7 @@ impl App {
         if !self.api_key_msg.is_empty() {
             ui.label(
                 egui::RichText::new(&self.api_key_msg)
-                    .size(theme::FS_CAPTION)
+                    .size(theme::FS_FOOTNOTE)
                     .color(theme::red()),
             );
         }
@@ -1269,7 +1280,7 @@ impl App {
                             "Lucy todavía no ha apuntado nada sobre ti. Lo hace sola cuando le \
                              cuentas algo que le servirá otro día.",
                         )
-                        .size(theme::FS_CAPTION)
+                        .size(theme::FS_FOOTNOTE)
                         .color(theme::faint()),
                     );
                 }
@@ -1332,7 +1343,7 @@ impl App {
                             "Ninguno. Un skill es una carpeta con un SKILL.md dentro; Lucy los \
                              ve y pide el que encaje.",
                         )
-                        .size(theme::FS_CAPTION)
+                        .size(theme::FS_FOOTNOTE)
                         .color(theme::faint()),
                     );
                 }
@@ -1381,7 +1392,7 @@ impl App {
                              entran en lo que Lucy ve, así que deja de pedirlos. Se instalan en \
                              tu perfil y sobreviven a reinstalar Lucy."
                         ))
-                        .size(theme::FS_CAPTION)
+                        .size(theme::FS_FOOTNOTE)
                         .color(theme::faint()),
                     );
                 }
@@ -1389,7 +1400,7 @@ impl App {
                     ui.add_space(6.0);
                     ui.label(
                         egui::RichText::new(&self.skills_msg)
-                            .size(theme::FS_CAPTION)
+                            .size(theme::FS_FOOTNOTE)
                             .color(theme::txt3()),
                     );
                 }
@@ -1571,7 +1582,7 @@ impl App {
                 ui.add_space(10.0);
                 ui.label(
                     egui::RichText::new(i18n::tr("Quitar en lote"))
-                        .size(theme::FS_CAPTION)
+                        .size(theme::FS_FOOTNOTE)
                         .color(theme::faint()),
                 );
                 ui.add_space(4.0);
@@ -1594,7 +1605,7 @@ impl App {
                                     } else {
                                         i18n::tr(nombre).to_string()
                                     })
-                                    .size(theme::FS_CAPTION)
+                                    .size(theme::FS_FOOTNOTE)
                                     .color(if lista { theme::red() } else { theme::txt3() }),
                                 )
                                 .small(),
@@ -1606,14 +1617,14 @@ impl App {
                         }
                         ui.label(
                             egui::RichText::new(format!("{n}"))
-                                .size(theme::FS_MICRO)
+                                .size(theme::FS_CAPTION)
                                 .color(theme::faint()),
                         );
                     });
                     if lista {
                         ui.label(
                             egui::RichText::new(p.describe(&r))
-                                .size(theme::FS_MICRO)
+                                .size(theme::FS_CAPTION)
                                 .color(theme::amber()),
                         );
                     }
@@ -1622,7 +1633,7 @@ impl App {
                     ui.add_space(6.0);
                     ui.label(
                         egui::RichText::new(&self.upkeep_msg)
-                            .size(theme::FS_CAPTION)
+                            .size(theme::FS_FOOTNOTE)
                             .color(theme::txt3()),
                     );
                 }

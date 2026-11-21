@@ -467,7 +467,6 @@ pub const FRASES: &[Frase] = &[
         "AVANT\n{antes}\n\nAPRÈS\n{despues}",
         "VORHER\n{antes}\n\nNACHHER\n{despues}",
     ),
-    f!("AVISOS", "WARNINGS", "AVISOS", "AVERTISSEMENTS", "WARNUNGEN"),
     f!(
         "Abierto y ligero",
         "Open and lightweight",
@@ -647,6 +646,7 @@ pub const FRASES: &[Frase] = &[
         "Hinweise des Wächters, die du nicht als gelesen markiert hast. Verwaltet in den Einstellungen.",
     ),
     f!("Avisos sin leer", "Unread alerts", "Avisos por ler", "Alertes non lues", "Ungelesene Hinweise"),
+    f!("Azul", "Blue", "Azul", "Bleu", "Blau"),
     f!(
         "Añadir el primero",
         "Add the first one",
@@ -756,7 +756,6 @@ pub const FRASES: &[Frase] = &[
         "C:\\chemin\\vers\\fichier.log",
         "C:\\Pfad\\zur\\Datei.log",
     ),
-    f!("CONFORMES", "COMPLIANT", "CONFORMES", "CONFORMES", "ERFÜLLT"),
     f!("CPU al {pct}%", "CPU at {pct}%", "CPU a {pct}%", "CPU à {pct} %", "CPU bei {pct}%"),
     f!("CPU alta ({pct}%)", "High CPU ({pct}%)", "CPU alta ({pct}%)", "CPU élevé ({pct}%)", "Hohe CPU-Last ({pct}%)"),
     f!("CPU · aviso", "CPU · warning", "CPU · aviso", "CPU · avertissement", "CPU · Warnung"),
@@ -1091,7 +1090,7 @@ pub const FRASES: &[Frase] = &[
         "DOMAINE/utilisateur",
         "DOMÄNE/benutzer",
     ),
-    f!("Dashboard", "Dashboard", "Painel", "Tableau de bord", "Übersicht"),
+    f!("Dashboard", "Dashboard", "Painel", "Aperçu", "Übersicht"),
     f!(
         "Dashboard de sistema",
         "System dashboard",
@@ -1772,7 +1771,6 @@ pub const FRASES: &[Frase] = &[
         "Extraction du texte…",
         "Text wird extrahiert…",
     ),
-    f!("FALLAS", "FAILURES", "FALHAS", "ÉCHECS", "FEHLER"),
     f!("Falla", "Failure", "Falha", "Échec", "Fehler"),
     f!("Fallas", "Failures", "Falhas", "Échecs", "Fehler"),
     f!(
@@ -1868,6 +1866,7 @@ pub const FRASES: &[Frase] = &[
         "Graphe de connaissances (V1)",
         "Wissensgraph (V1)",
     ),
+    f!("Gris", "Gray", "Cinza", "Gris", "Grau"),
     f!("Guardado", "Saved", "Guardado", "Enregistré", "Gespeichert"),
     f!("Guardar", "Save", "Guardar", "Enregistrer", "Speichern"),
     f!(
@@ -2726,8 +2725,6 @@ pub const FRASES: &[Frase] = &[
         "Trier par cette colonne",
         "Nach dieser Spalte sortieren",
     ),
-    f!("Oscuro", "Dark", "Escuro", "Sombre", "Dunkel"),
-    f!("PROCESO", "PROCESS", "PROCESSO", "PROCESSUS", "PROZESS"),
     f!(
         "Para antes del siguiente: {motivo}",
         "Stops before the next one: {motivo}",
@@ -2861,6 +2858,7 @@ pub const FRASES: &[Frase] = &[
         "Tester la connexion",
         "Verbindung testen",
     ),
+    f!("Proceso", "Process", "Processo", "Processus", "Prozess"),
     f!(
         "Procesos que más ocupan",
         "Top processes",
@@ -3314,6 +3312,13 @@ pub const FRASES: &[Frase] = &[
     ),
     f!("Tareas", "Tasks", "Tarefas", "Tâches", "Aufgaben"),
     f!("Tema", "Theme", "Tema", "Thème", "Design"),
+    f!(
+        "Tema: **{tema}**.",
+        "Theme: **{tema}**.",
+        "Tema: **{tema}**.",
+        "Thème : **{tema}**.",
+        "Design: **{tema}**.",
+    ),
     f!("Terminales", "Terminals", "Terminais", "Terminaux", "Terminals"),
     f!(
         "Todavía no hay nada en el núcleo. Pon aquí lo que Lucy tenga que saber siempre, o súbelo desde una memoria.",
@@ -3557,7 +3562,7 @@ pub const FRASES: &[Frase] = &[
     f!("Ver las alertas", "Show alerts", "Ver os alertas", "Voir les alertes", "Warnungen anzeigen"),
     f!("Ver sus logs", "View its logs", "Ver os seus logs", "Voir ses logs", "Logs ansehen"),
     f!("Versión", "Version", "Versão", "Version", "Version"),
-    f!("Visor de logs", "Log viewer", "Visor de logs", "Visionneuse de logs", "Log-Ansicht"),
+    f!("Visor de logs", "Log viewer", "Visor de logs", "Journaux", "Log-Ansicht"),
     f!(
         "Volver a abrir el carril del agente",
         "Reopen the agent rail",
@@ -3841,6 +3846,13 @@ pub const FRASES: &[Frase] = &[
         "läuft… {s}s",
     ),
     f!(
+        "el azul-negro que ponía la paleta Grafito, fijo",
+        "the blue-black the Grafito palette used to set, fixed",
+        "o azul-escuro que a paleta Grafito punha, fixo",
+        "le bleu-noir que donnait la palette Grafito, fixe",
+        "das Blauschwarz, das die Palette Grafito setzte, fest",
+    ),
+    f!(
         "el globo de Windows se va; esto no",
         "the Windows toast goes away; this doesn't",
         "o balão do Windows desaparece; isto não",
@@ -3945,18 +3957,11 @@ pub const FRASES: &[Frase] = &[
         "angeheftet · verfällt nie",
     ),
     f!(
-        "fijo, sin seguir a Windows",
-        "fixed, does not follow Windows",
-        "fixo, sem seguir o Windows",
-        "fixe, sans suivre Windows",
-        "fest, folgt Windows nicht",
-    ),
-    f!(
-        "fijo. Pensado para pantallas con reflejos; el oscuro es el tema de casa",
-        "fixed. Made for screens with glare; dark is the house theme",
-        "fixo. Pensado para ecrãs com reflexos; o escuro é o tema da casa",
-        "fixe. Conçu pour les écrans avec reflets ; le sombre est le thème maison",
-        "fest. Für spiegelnde Bildschirme; Dunkel ist das Standardthema",
+        "fijo. Pensado para pantallas con reflejos; el gris es el tema de casa",
+        "fixed. Made for screens with glare; gray is the house theme",
+        "fixo. Pensado para ecrãs com reflexos; o cinza é o tema da casa",
+        "fixe. Conçu pour les écrans avec reflets ; le gris est le thème maison",
+        "fest. Für spiegelnde Bildschirme; Grau ist das Standardthema",
     ),
     f!(
         "filtrar por texto — Intro para búsqueda semántica",
@@ -3985,6 +3990,13 @@ pub const FRASES: &[Frase] = &[
         "fundidas pela consolidação; já não se leem",
         "fusionnées par la consolidation ; elles ne sont plus lues",
         "von der Konsolidierung zusammengeführt; werden nicht mehr gelesen",
+    ),
+    f!(
+        "gris sin tono, fijo — el tema de casa",
+        "neutral gray, fixed — the house theme",
+        "cinza sem tom, fixo — o tema da casa",
+        "gris neutre, fixe — le thème maison",
+        "neutrales Grau, fest — das Standardthema",
     ),
     f!(
         "ha dejado de cumplir",
@@ -5175,7 +5187,7 @@ mod tests {
         // en español pase lo que pase.
         //
         // Los ayudantes que traducen por dentro —`fila`, `panel`, `section`,
-        // `insignia`, `segmentado`, `instrument_label`— no cuentan: sus
+        // `insignia`, `segmentado`, `rotulo`— no cuentan: sus
         // literales ya salen traducidos.
         const PINTAN: &[&str] = &[
             "RichText::new(",
@@ -5207,7 +5219,7 @@ mod tests {
             "section(",
             "insignia(",
             "segmentado(",
-            "instrument_label(",
+            "rotulo(",
             "cmp_tarjeta(",
             // Estaba en `PINTAN` y no servia: lo que pinta es `c.label()`, que no
             // es un literal, asi que esta guardia no tenia nada que mirar ahi.

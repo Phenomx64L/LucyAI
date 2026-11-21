@@ -986,7 +986,7 @@ fn etiqueta_campo(t: &str) -> egui::RichText {
     // etiquetas del formulario de equipo remoto —«Nombre», «Protocolo»,
     // «Direccion», «Puerto», «Usuario», «Contrasena», «Etiquetas», «Color»— y
     // el modal entero salia en español con la interfaz en otro idioma.
-    egui::RichText::new(i18n::tr(t)).size(theme::FS_CAPTION).color(theme::txt3())
+    egui::RichText::new(i18n::tr(t)).size(theme::FS_FOOTNOTE).color(theme::txt3())
 }
 
 /// Una fila de «etiqueta + campo de texto» del formulario.
@@ -1082,7 +1082,7 @@ fn confirm_strip(
         .show(ui, |ui| {
             ui.label(
                 egui::RichText::new(motivo)
-                    .size(theme::FS_CAPTION)
+                    .size(theme::FS_FOOTNOTE)
                     .color(theme::amber()),
             );
             ui.add_space(3.0);
@@ -2785,7 +2785,11 @@ const GAP_SECCION: f32 = GAP * 2.0;
 // texto de abajo — y los tests de `layout` miden que ninguna se pase.
 // 18 + 8 + 41 + (10 + 26 + 6) + 16 + 28 = 153.6 medidos; 156 deja holgura.
 const KPI_H: f32 = 178.0;
-// 16 (rótulo) + 10 + 3×18 (filas) + 16 («+N más») + 28 (relleno) = 124.
+// 18,85 (rótulo) + 10 + 3×18 (filas) + 18,85 («+N más») + 28 (relleno) = 129,7.
+//
+// ERAN 124 —16 + 10 + 3×18 + 16 + 28— hasta la escala del 13-nov-2026: el rótulo
+// y el «+N más» van a 13 y no a 11, y su renglón se reserva con `theme::linea`.
+// Las tres filas de servicio no cambian: se pintan en una caja de 18.
 //
 // ERA 106, y su propio comentario decía «16 + 10 + 3×18 + 28», que suman 108:
 // llevaba dos píxeles de menos desde que se escribió. Y ninguna de las dos
@@ -2799,7 +2803,7 @@ const KPI_H: f32 = 178.0;
 // referencia que dice si la cuenta nueva se ha movido. Ver
 // `el_peor_caso_de_la_fila_de_servicios_sigue_siendo_el_de_antes`.
 #[allow(dead_code)]
-const NET_H: f32 = 124.0;
+const NET_H: f32 = 129.7;
 
 /// Lo que mide la fila de RED y SERVICIOS con lo que de verdad se va a pintar.
 ///
@@ -2820,13 +2824,17 @@ const NET_H: f32 = 124.0;
 /// La cuenta es la misma que documenta `NET_H`, con las filas como variable.
 fn fila_red_h(filas: usize, hay_mas: bool, sin_caidos: bool) -> f32 {
     /// Rótulo de instrumento más el hueco que va debajo.
-    const CABECERA: f32 = 16.0 + 10.0;
+    // DERIVADO, que era un 16 escrito a mano: el alto de un renglon a 11 con
+    // Segoe. Con la escala del 13-nov el rotulo va a 13 y mide 18,2, asi que el
+    // 16 dejaba cada cabecera 2,2 px fuera de lo presupuestado. `linea` reserva
+    // 18,85 y se mueve sola si el tamaño vuelve a cambiar.
+    const CABECERA: f32 = theme::linea(theme::FS_FOOTNOTE) + 10.0;
     /// Relleno de la tarjeta, arriba y abajo.
     const RELLENO: f32 = 14.0 * 2.0;
     /// Una fila de servicios.
     const FILA: f32 = 18.0;
-    /// Una línea suelta a `FS_CAPTION` — el «+N más» y el «✓ todos en marcha».
-    const LINEA: f32 = 16.0;
+    /// Una línea suelta a `FS_FOOTNOTE` — el «+N más» y el «✓ todos en marcha».
+    const LINEA: f32 = theme::linea(theme::FS_FOOTNOTE);
 
     // La de Red no tiene nada que crecer: rótulo, hueco y la fila de tasas.
     let red = CABECERA + 22.0 + RELLENO;
@@ -2871,7 +2879,10 @@ fn fila_proc_aud_h(procs: usize, aud: usize) -> f32 {
 /// pantalla. Treinta y dos es lo normal hoy y ciento veintiocho no es raro en un
 /// servidor; con rejilla, ese equipo no cabría de ninguna manera.
 const TIRA_H: f32 = 34.0;
-const DISK_H: f32 = 96.0; // 18 + 8 + 5 + 8 + 16 + 2 + 16 + 23
+// ERA 96, con los dos renglones de abajo contados a 16. A 13 de cuerpo miden
+// 18,2 cada uno: 4,4 px mas que no cabian en el aire que quedaba. Los dos
+// renglones se derivan y el resto de la suma se queda como estaba.
+const DISK_H: f32 = 55.0 + 2.0 * theme::linea(theme::FS_FOOTNOTE) + 10.0; // 18 + 8 + 5 + 8 + linea + 2 + linea + 24 de relleno
                           // La línea de más es la de `de_que_esta_hecho`: el
                           // soporte y el sistema de ficheros. La suma de arriba
                           // es la que había con el renglón nuevo intercalado.
@@ -3262,7 +3273,7 @@ fn card_on(
         marco_continuo(
             ui,
             fill,
-            theme::bdr(),
+            theme::filete(),
             egui::Margin::same(pad),
             |ui| {
                 let inner = size - egui::Vec2::splat(pad * 2.0);
@@ -3304,17 +3315,23 @@ const FILA_ETIQUETA: f32 = 0.55;
 /// solaparse con la etiqueta. Por debajo de esto la fila deja de repartir por
 /// porcentaje y le quita el sitio a la etiqueta, que puede envolver a más
 /// líneas sin perder nada; un botón encogido deja de poder pulsarse.
-const FILA_CONTROL_MIN: f32 = 220.0;
+// 260 DESDE LA ESCALA DEL 13-NOV, y eran 220: los dos controles mas anchos
+// —el segmentado de tres opciones y «Guardar + campo de clave»— pintan su
+// texto a 13 y 14 con Inter, del orden de un 18 % mas ancho que a 11 y 12
+// con Segoe. 220 × 1,18 = 260.
+const FILA_CONTROL_MIN: f32 = 260.0;
 
 /// El aire por lado de una fila de ajuste.
 ///
-/// Es lo que la banda de 50 le deja a un texto de dos líneas, y sale de la
-/// misma cuenta que lo fijó: 12×1,45 + 2 de separación + 11×1,45 = 35,4 px de
-/// texto en 50 de banda, o sea 7,3 por lado. La banda de 32 con una línea da lo
-/// mismo. Escrito así y no como «7.3» porque el día que cambie un tamaño de
-/// fuente esto se ajusta solo. Ver `fila`.
+/// Es lo que la banda de 54 le deja a un texto de dos líneas, y sale de la
+/// misma cuenta que lo fijó: 14×1,45 + 2 de separación + 13×1,45 = 41,15 px de
+/// texto reservados en 54 de banda, o sea 6,4 por lado (el texto de verdad mide
+/// 39,8 y deja 7,1). La banda de 34 con una línea da lo mismo. Escrito así y no
+/// como «6.4» porque el día que cambie un tamaño de fuente esto se ajusta solo
+/// —ya pasó: hasta la escala del 13-nov-2026 eran 12 y 11 de cuerpo en bandas de
+/// 50 y 32, y lo único que hubo que tocar aquí fue el 50—. Ver `fila`.
 const FILA_AIRE: f32 =
-    (50.0 - (theme::linea(theme::FS_FOOTNOTE) + 2.0 + theme::linea(theme::FS_CAPTION))) / 2.0;
+    (54.0 - (theme::linea(theme::FS_BODY) + 2.0 + theme::linea(theme::FS_FOOTNOTE))) / 2.0;
 
 /// Lo que se le reserva al botón de las filas de Mantenimiento.
 ///
@@ -3374,7 +3391,7 @@ fn panel(
     marco_continuo(
         ui,
         theme::bg2(),
-        theme::bdr(),
+        theme::filete(),
         egui::Margin::same(16.0),
         |ui| {
             ui.set_width(ancho - 32.0);
@@ -3389,7 +3406,7 @@ fn panel(
                 // ocho paneles de Configuración —«MODELO Y COMPORTAMIENTO»,
                 // «CLAVES API», «INTERFAZ»— mientras las filas de dentro sí lo
                 // hacían. Media pantalla en cada idioma.
-                ui.add(egui::Label::new(theme::instrument_label(
+                ui.add(egui::Label::new(theme::rotulo(
                     i18n::tr(titulo),
                     theme::faint(),
                 )));
@@ -3435,7 +3452,13 @@ fn fila(
     //
     // Cincuenta iguala las dos en 7,3 por lado. La de una línea NO se toca:
     // subirla a 36 le daría 9,3 y volvería a descompensar, en el otro sentido.
-    let base: f32 = if sub.is_some() { 50.0 } else { 32.0 };
+    //
+    // 54 Y 34 DESDE LA ESCALA DEL 13-NOV, que eran 50 y 32. El nombre va a 14 y
+    // la explicacion a 13: 19,6 + 2 + 18,2 = 39,8 px de texto. En 50 quedaban 5,1
+    // por lado y en 32 (19,6 de texto) 6,2: mas apretadas que antes y, otra vez,
+    // distintas. Con 54 y 34 son 7,1 y 7,2 — el mismo aire de siempre, y el mismo
+    // en las dos.
+    let base: f32 = if sub.is_some() { 54.0 } else { 34.0 };
     // DOS MITADES CON ANCHO FIJO, y ninguna puede empujar a la otra.
     //
     // Aquí hubo antes un reparto de derecha a izquierda —el control primero, la
@@ -3480,8 +3503,8 @@ fn fila(
                 .y
         })
     };
-    let texto_alto = mide(etiqueta, theme::FS_FOOTNOTE)
-        + sub.map_or(0.0, |s| 2.0 + mide(s, theme::FS_CAPTION));
+    let texto_alto = mide(etiqueta, theme::FS_BODY)
+        + sub.map_or(0.0, |s| 2.0 + mide(s, theme::FS_FOOTNOTE));
     let alto = base.max(texto_alto + 2.0 * FILA_AIRE);
     ui.allocate_ui_with_layout(
         egui::vec2(total, alto),
@@ -3517,13 +3540,13 @@ fn fila(
                     ui.add_space(((alto - texto_alto) * 0.5).max(0.0));
                     ui.label(
                         egui::RichText::new(etiqueta)
-                            .size(theme::FS_FOOTNOTE)
+                            .size(theme::FS_BODY)
                             .color(theme::txt2()),
                     );
                     if let Some(s) = sub {
                         ui.label(
                             egui::RichText::new(s)
-                                .size(theme::FS_CAPTION)
+                                .size(theme::FS_FOOTNOTE)
                                 .color(theme::faint()),
                         );
                     }
@@ -3542,6 +3565,73 @@ fn fila(
             right(ui, alto, control);
         },
     );
+    if !ultima {
+        let r = ui.available_rect_before_wrap();
+        ui.painter().hline(
+            r.left()..=r.right(),
+            r.top(),
+            egui::Stroke::new(1.0_f32, theme::bdr()),
+        );
+        ui.add_space(1.0);
+    }
+}
+
+/// Una fila de ajuste con el control DEBAJO de su etiqueta, a todo el ancho.
+///
+/// ── PARA QUÉ EXISTE ─────────────────────────────────────────────────────────
+///
+/// `fila` reparte el ancho en dos mitades fijas: 55 % para la etiqueta y lo que
+/// queda para el control. Vale mientras el control sea «un segmentado o un
+/// número, que ocupan poco» —lo dice su propio comentario—, y dejó de valer para
+/// dos filas el día que la letra subió: el Tema tiene cuatro opciones desde que
+/// el Azul es un tema, y el Color de acento, cinco.
+///
+/// LA CUENTA, medida con `cuanto_mide_un_texto` a 13 con Inter: «Del sistema»
+/// 75 px, «Esmeralda» 67. Con sus 10 px de aire por lado, cuatro opciones piden
+/// 386 y cinco 443. En la columna más estrecha que Configuración pinta a dos
+/// columnas —443 de columna, 411 de panel— la mitad del control son 246: el
+/// tema salía como «Gris · Azul · Claro · Del sist…» y el acento como
+/// «Esmer… · Cian · Viol… · Mage… · Grafi…».
+///
+/// Debajo, el control dispone de los 411 enteros: el tema cabe con su aire y el
+/// acento sin truncar. Es además lo que hacen las pantallas de ajustes con las
+/// que se comparó Lucy cuando un control es ancho: no lo encogen, lo bajan.
+///
+/// MISMA FIRMA QUE `fila`, a propósito: las guardias de
+/// `la_maqueta_de_configuracion` leen las filas buscando `fila(` en la fuente, y
+/// `doble_fila(` lo contiene, así que estas dos siguen vigiladas —que tengan
+/// nombre, que solo la última vaya sin raya— sin tocar una guardia.
+fn doble_fila(
+    ui: &mut egui::Ui,
+    etiqueta: &str,
+    sub: Option<&str>,
+    ultima: bool,
+    control: impl FnOnce(&mut egui::Ui),
+) {
+    let etiqueta = i18n::tr(etiqueta);
+    let sub = sub.map(i18n::tr);
+    let total = ui.available_width();
+    // El mismo aire que una `fila` por arriba y por abajo, para que una al lado
+    // de la otra no se vean de dos familias.
+    ui.add_space(FILA_AIRE);
+    ui.scope(|ui| {
+        ui.set_max_width(total);
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.label(egui::RichText::new(etiqueta).size(theme::FS_BODY).color(theme::txt2()));
+        if let Some(s) = sub {
+            ui.label(egui::RichText::new(s).size(theme::FS_FOOTNOTE).color(theme::faint()));
+        }
+    });
+    ui.add_space(8.0);
+    // A LA IZQUIERDA, bajo su etiqueta, y no pegado a la derecha como los
+    // controles de `fila`: aquí el control no es la respuesta a una pregunta que
+    // se lee de izquierda a derecha, es el renglón siguiente.
+    ui.allocate_ui_with_layout(
+        egui::vec2(total, SEG_H + SEG_PAD * 2.0),
+        egui::Layout::left_to_right(egui::Align::Center),
+        control,
+    );
+    ui.add_space(FILA_AIRE);
     if !ultima {
         let r = ui.available_rect_before_wrap();
         ui.painter().hline(
@@ -3752,6 +3842,11 @@ fn numero<T: egui::emath::Numeric>(
 /// concentricidad sin dar ningún error.
 const SEG_H: f32 = theme::H_SM;
 const SEG_PAD: f32 = 3.0;
+/// El aire que lleva el rótulo de una opción a cada lado, dentro de su píldora.
+///
+/// Diez: con menos, las letras de los extremos tocan la curva de la cápsula —a
+/// 24 de alto el radio son 12, y la curva se come los primeros píxeles—.
+const SEG_AIRE: f32 = 10.0;
 
 fn segmentado(
     ui: &mut egui::Ui,
@@ -3776,7 +3871,33 @@ fn segmentado(
     // opciones, o el reparto se pasaría por esos píxeles.
     let huecos = SEG_PAD * 2.0 + (n as f32 - 1.0) * 2.0;
     let disponible = (ui.available_width() - huecos).max(n as f32 * SEG_H);
-    let w = (ancho.min(disponible) / n as f32).floor();
+    // ── Y EL ANCHO PEDIDO TAMPOCO ES UN SUELO QUE BASTE: SE MIDE EL RÓTULO ───
+    //
+    // Cada sitio de llamada pasaba un ancho afinado A OJO para sus rótulos en
+    // español con la letra de entonces —«370 y no 300: a 300 le tocaban 60 px por
+    // opción, "Esmeralda" no cabe»—. Era una cuenta hecha a mano por cada control,
+    // y se quedaba vieja con cualquiera de tres cosas: otro idioma
+    // («Systemvorgabe» mide un 30 % más que «Del sistema»), otra letra u otro
+    // tamaño. Al pasar a Inter y subir la escala se quedaron viejas las ocho a
+    // la vez, y `la_pildora_no_pisa_el_texto_ni_dentro_de_una_fila` lo dijo:
+    // «la píldora [347,417] no cubre su propio texto [346,418]».
+    //
+    // Ahora el control mide su rótulo más ancho y le da a cada opción ESO más el
+    // aire, si lo pedido se queda corto. El ancho del sitio de llamada pasa a ser
+    // lo que siempre debió: un mínimo de diseño, no una cuenta de píxeles.
+    let fuente = theme::fuente(theme::Peso::Medio, theme::FS_FOOTNOTE);
+    let mas_ancho = opciones
+        .iter()
+        .map(|o| {
+            ui.fonts(|f| {
+                f.layout_no_wrap(i18n::tr(o).to_string(), fuente.clone(), egui::Color32::WHITE)
+                    .size()
+                    .x
+            })
+        })
+        .fold(0.0_f32, f32::max);
+    let pedido = (ancho / n as f32).max(mas_ancho + 2.0 * SEG_AIRE);
+    let w = pedido.min(disponible / n as f32).floor();
     let mut elegido = None;
     egui::Frame::none()
         .fill(theme::bg3())
@@ -3860,13 +3981,26 @@ fn segmentado(
                     // encoge la letra: un segmentado con cada opción en un
                     // cuerpo distinto se lee peor que uno con una etiqueta
                     // cortada, y el orden de las opciones ya dice cuál es cuál.
-                    ui.painter().with_clip_rect(rect).text(
-                        rect.center(),
-                        egui::Align2::CENTER_CENTER,
-                        i18n::tr(o),
-                        egui::FontId::proportional(theme::FS_CAPTION),
-                        if on { theme::acc_ink() } else { theme::txt3() },
+                    //
+                    // ── Y SI AUN ASÍ NO CABE, PUNTOS SUSPENSIVOS ────────────────
+                    //
+                    // El recorte de arriba sigue puesto, pero ya no es quien
+                    // decide: cortaba la palabra por los DOS lados a media letra
+                    // —el texto va centrado— y lo que quedaba no se podía leer ni
+                    // adivinar. Cuando el rótulo no cabe en su opción ni después
+                    // de que el control se ensanche hasta donde hay sitio, se
+                    // compone truncado, que es lo que egui sabe hacer: «Portug…»
+                    // dice que hay más; «ortugu» no dice nada.
+                    let color = if on { theme::acc_ink() } else { theme::txt3() };
+                    let mut job = egui::text::LayoutJob::simple_singleline(
+                        i18n::tr(o).to_string(),
+                        fuente.clone(),
+                        color,
                     );
+                    job.wrap = egui::text::TextWrapping::truncate_at_width((w - 4.0).max(0.0));
+                    let galera = ui.fonts(|f| f.layout_job(job));
+                    let donde = rect.center() - galera.size() / 2.0;
+                    ui.painter().with_clip_rect(rect).galley(donde, galera, color);
                     if resp.clicked() {
                         elegido = Some(i);
                     }
@@ -3911,7 +4045,7 @@ fn mem_tags(crudo: &str) -> Vec<String> {
 /// teñidos por nivel y la chincheta en ámbar; una etiqueta de color más compite
 /// con lo que sí quiere decir algo. Aquí el color se gana, no se reparte.
 fn tag_chip(ui: &mut egui::Ui, texto: &str) -> bool {
-    let font = egui::FontId::proportional(theme::FS_CAPTION);
+    let font = egui::FontId::proportional(theme::FS_FOOTNOTE);
     // Topado contra lo disponible, como `insignia` y `chip`. Las etiquetas de
     // una memoria las escriben el operador y el modelo, sin tope de longitud, y
     // van en fila dentro del `ScrollArea` de la lista: una sola larga hacía
@@ -3953,7 +4087,7 @@ fn tag_chip(ui: &mut egui::Ui, texto: &str) -> bool {
 /// demostrado: `un_chip_tenido_es_una_superficie_mas` mide exactamente esa mezcla.
 fn capsula(ui: &mut egui::Ui, texto: &str, color: egui::Color32) {
     let texto = i18n::tr(texto);
-    let font = egui::FontId::proportional(theme::FS_MICRO);
+    let font = egui::FontId::proportional(theme::FS_CAPTION);
     let medido =
         ui.fonts(|f| f.layout_no_wrap(texto.to_string(), font.clone(), color).size().x);
     let w = medido.min((ui.available_width() - 14.0).max(24.0));
@@ -3981,7 +4115,7 @@ fn insignia(ui: &mut egui::Ui, texto: &str, ok: bool) {
     let texto = i18n::tr(texto);
     let color = if ok { theme::acc() } else { theme::txt3() };
     let fondo = if ok { theme::acc_bg() } else { theme::bg3() };
-    let font = egui::FontId::proportional(theme::FS_CAPTION);
+    let font = egui::FontId::proportional(theme::FS_FOOTNOTE);
     // EL ANCHO SE PIDE TOPADO CONTRA LO QUE HAY, no entero. Se derivaba del
     // texto y se reservaba completo: una insignia es un widget que ASIGNA sitio,
     // así que con un texto largo hacía crecer el `min_rect` de quien la
@@ -4051,7 +4185,7 @@ fn section(ui: &mut egui::Ui, title: &str, sub: Option<String>) {
 }
 
 fn seccion_cuerpo(ui: &mut egui::Ui, title: &str, sub: Option<String>) {
-    row_align(ui, 18.0, egui::Align::Center, |ui| {
+    row_align(ui, theme::linea(theme::FS_FOOTNOTE), egui::Align::Center, |ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         // Como `fila` y `panel`: traduce el ayudante, no el sitio de llamada.
         // Por aquí pasan los rótulos del Dashboard —«Núcleos», «Discos», «Top
@@ -4061,14 +4195,14 @@ fn seccion_cuerpo(ui: &mut egui::Ui, title: &str, sub: Option<String>) {
         // Con «Top procesos» en español no se nota; con el rótulo de una tabla
         // de Inventario en alemán, sí.
         ui.add(
-            egui::Label::new(theme::instrument_label(i18n::tr(title), theme::faint()))
+            egui::Label::new(theme::rotulo(i18n::tr(title), theme::faint()))
                 .truncate(),
         );
         if let Some(s) = sub {
             ui.add(
                 egui::Label::new(
                     egui::RichText::new(s)
-                        .size(theme::FS_CAPTION)
+                        .size(theme::FS_FOOTNOTE)
                         .color(theme::faint()),
                 )
                 .truncate(),
@@ -4094,7 +4228,9 @@ fn seccion_cuerpo(ui: &mut egui::Ui, title: &str, sub: Option<String>) {
 fn titulo_modulo(ui: &mut egui::Ui, v: View) {
     ui.label(
         egui::RichText::new(v.titulo())
-            .size(theme::FS_TITLE)
+            // CON PESO. Hasta la fuente del 13-nov el título de una pantalla se
+            // distinguía de su texto solo por ir a 18 en vez de a 13.
+            .font(theme::fuente(theme::Peso::Fuerte, theme::FS_TITLE))
             .color(theme::txt()),
     );
     ui.add_space(7.0);
@@ -4131,17 +4267,19 @@ fn ayuda_icono(ui: &mut egui::Ui, v: View) {
         ui.set_max_width(340.0);
         ui.label(
             egui::RichText::new(v.ayuda())
-                .size(theme::FS_FOOTNOTE)
+                .size(theme::FS_BODY)
                 .color(theme::txt2()),
         );
     });
 }
 
 fn panel_title(ui: &mut egui::Ui, icon: icons::Icon, title: &str) {
-    row_align(ui, 16.0, egui::Align::Center, |ui| {
+    // `linea` y no un 16: es el mismo renglon que `fila_red_h` suma como
+    // CABECERA, y los dos tienen que decir lo mismo.
+    row_align(ui, theme::linea(theme::FS_FOOTNOTE), egui::Align::Center, |ui| {
         ui.spacing_mut().item_spacing.x = 7.0;
         icons::show(ui, icon, 14.0, theme::acc());
-        ui.add(egui::Label::new(theme::instrument_label(i18n::tr(title), theme::faint())));
+        ui.add(egui::Label::new(theme::rotulo(i18n::tr(title), theme::faint())));
     });
 }
 
@@ -4610,7 +4748,7 @@ fn pide_modelos() -> std::sync::mpsc::Receiver<Vec<String>> {
 fn adelanto(ui: &mut egui::Ui, texto: &str, filas: usize) {
     let mut job = egui::text::LayoutJob::simple(
         una_linea(texto),
-        egui::FontId::proportional(theme::FS_FOOTNOTE),
+        egui::FontId::proportional(theme::FS_BODY),
         theme::txt2(),
         ui.available_width(),
     );
@@ -4776,7 +4914,7 @@ fn color_nivel(n: lucy_core::thresholds::Nivel) -> (egui::Color32, egui::Color32
 
 /// Lo que ocupa un chip de alerta, texto incluido.
 fn alerta_ancho(ui: &egui::Ui, texto: &str) -> f32 {
-    let font = egui::FontId::proportional(theme::FS_CAPTION);
+    let font = egui::FontId::proportional(theme::FS_FOOTNOTE);
     let t = ui.fonts(|f| f.layout_no_wrap(texto.to_string(), font, theme::txt()).size().x);
     // 9 px de relleno a cada lado, como el `Frame` que lo dibuja.
     t + 18.0
@@ -4868,7 +5006,7 @@ fn alerta_chip(ui: &mut egui::Ui, w: f32, texto: &str, nivel: lucy_core::thresho
             egui::Stroke::new(1.0_f32, col),
         );
     }
-    let font = egui::FontId::proportional(theme::FS_CAPTION);
+    let font = egui::FontId::proportional(theme::FS_FOOTNOTE);
     // Se pinta con el painter recortado al chip: un texto más largo que el
     // hueco se corta en el borde en vez de salirse por encima del siguiente.
     ui.painter_at(rect).text(
@@ -4906,7 +5044,7 @@ fn svc_row(ui: &mut egui::Ui, w: f32, name: &str, crashed: bool) -> bool {
                 .add(
                     egui::Label::new(
                         egui::RichText::new(name)
-                            .size(theme::FS_CAPTION)
+                            .size(theme::FS_FOOTNOTE)
                             .monospace()
                             .color(txt),
                     )
@@ -4967,7 +5105,7 @@ fn disk_card(
                         ("total", &fmt_gb(d.total)),
                     ],
                 ))
-                .size(theme::FS_CAPTION)
+                .size(theme::FS_FOOTNOTE)
                 .monospace()
                 .color(theme::faint()),
             )
@@ -4984,7 +5122,7 @@ fn disk_card(
             ui.add(
                 egui::Label::new(
                     egui::RichText::new(hecho)
-                        .size(theme::FS_CAPTION)
+                        .size(theme::FS_FOOTNOTE)
                         .monospace()
                         .color(theme::txt3()),
                 )
@@ -5000,7 +5138,7 @@ fn disk_card(
 /// acento y el nombre en secundario — dos colores en un control, que es lo que
 /// hace que se lea como un selector y no como un botón cualquiera.
 fn host_pill(ui: &mut egui::Ui, icon: icons::Icon, name: &str) -> egui::Response {
-    let font = egui::FontId::proportional(theme::FS_FOOTNOTE);
+    let font = egui::FontId::proportional(theme::FS_BODY);
     let medido =
         ui.fonts(|f| f.layout_no_wrap(name.to_string(), font.clone(), theme::txt3()).size().x);
     let (iw, chev) = (15.0, 13.0);
@@ -5070,8 +5208,8 @@ fn host_option(
         ui.painter()
             .rect_filled(rect, egui::Rounding::same(theme::R_SM), theme::bg4());
     }
-    let font = egui::FontId::proportional(theme::FS_FOOTNOTE);
-    let small = egui::FontId::proportional(theme::FS_CAPTION);
+    let font = egui::FontId::proportional(theme::FS_BODY);
+    let small = egui::FontId::proportional(theme::FS_FOOTNOTE);
     let cy = rect.center().y;
     icons::draw(
         ui.painter(),
@@ -5129,7 +5267,7 @@ fn model_pill(
     aviso: &str,
     max_w: f32,
 ) -> egui::Response {
-    let font = egui::FontId::proportional(theme::FS_FOOTNOTE);
+    let font = egui::FontId::proportional(theme::FS_BODY);
     let tw = |ui: &egui::Ui, s: &str| {
         ui.fonts(|f| f.layout_no_wrap(s.to_string(), font.clone(), theme::txt3()).size().x)
     };
@@ -5192,7 +5330,7 @@ fn model_option(ui: &mut egui::Ui, w: f32, icon: &str, name: &str, sel: bool) ->
         ui.painter()
             .rect_filled(rect, egui::Rounding::same(theme::R_SM), theme::bg4());
     }
-    let font = egui::FontId::proportional(theme::FS_FOOTNOTE);
+    let font = egui::FontId::proportional(theme::FS_BODY);
     let cy = rect.center().y;
     let col = if sel { theme::acc() } else { theme::txt2() };
     ui.painter().text(
@@ -5215,7 +5353,7 @@ fn model_option(ui: &mut egui::Ui, w: f32, icon: &str, name: &str, sel: bool) ->
 /// Ancho que ocupará un chip de sugerencia. Se necesita ANTES de dibujarlo para
 /// poder centrar la fila: egui no sabe cuánto mide una fila hasta que la coloca.
 fn chip_w(ui: &egui::Ui, label: &str) -> f32 {
-    let font = egui::FontId::proportional(theme::FS_FOOTNOTE);
+    let font = egui::FontId::proportional(theme::FS_BODY);
     let w = ui.fonts(|f| f.layout_no_wrap(label.to_string(), font, theme::txt2()).size().x);
     w + 54.0
 }
@@ -5238,7 +5376,7 @@ fn chip(ui: &mut egui::Ui, icon: icons::Icon, label: &str) -> bool {
             if resp.hovered() { theme::acc_line() } else { theme::bdr() },
         ),
     );
-    let font = egui::FontId::proportional(theme::FS_FOOTNOTE);
+    let font = egui::FontId::proportional(theme::FS_BODY);
     let cy = rect.center().y;
     icons::draw(
         ui.painter(),
@@ -5283,7 +5421,7 @@ fn lista_vacia(ui: &mut egui::Ui, mensaje: &str) {
     ui.centered_and_justified(|ui| {
         ui.label(
             egui::RichText::new(mensaje)
-                .size(theme::FS_FOOTNOTE)
+                .size(theme::FS_BODY)
                 .color(theme::faint()),
         );
     });
@@ -5352,7 +5490,7 @@ fn estado_vacio_con(
             ui.set_max_width(320.0);
             ui.label(
                 egui::RichText::new(pista)
-                    .size(theme::FS_CAPTION)
+                    .size(theme::FS_FOOTNOTE)
                     .color(theme::faint()),
             );
         }
@@ -5361,7 +5499,7 @@ fn estado_vacio_con(
             // El mismo botón de acento que el de la esquina, para que se lea
             // como la misma acción y no como una segunda distinta.
             let b = egui::Button::new(
-                egui::RichText::new(etiqueta).size(theme::FS_CAPTION).color(theme::acc_ink()),
+                egui::RichText::new(etiqueta).size(theme::FS_FOOTNOTE).color(theme::acc_ink()),
             )
             .fill(theme::acc())
             .rounding(egui::Rounding::same(theme::R_SM))
@@ -5389,14 +5527,14 @@ fn ws_empty(ui: &mut egui::Ui, tab: WsTab) {
         ui.add_space(12.0);
         ui.label(
             egui::RichText::new(i18n::tr(title))
-                .size(theme::FS_FOOTNOTE)
+                .size(theme::FS_BODY)
                 .color(theme::txt2()),
         );
         ui.add_space(6.0);
         ui.set_max_width(230.0);
         ui.label(
             egui::RichText::new(i18n::tr(hint))
-                .size(theme::FS_CAPTION)
+                .size(theme::FS_FOOTNOTE)
                 .color(theme::txt3()),
         );
     });
@@ -5443,7 +5581,7 @@ fn attach_chip(ui: &mut egui::Ui, a: &Attachment) -> bool {
             ui.label(egui::RichText::new(attach_glyph(a.kind)).size(11.0).color(col));
             ui.label(
                 egui::RichText::new(&a.name)
-                    .size(theme::FS_CAPTION)
+                    .size(theme::FS_FOOTNOTE)
                     .color(col),
             );
             // El tamaño en CARACTERES y no en bytes: es lo que le va a costar al
@@ -5457,7 +5595,7 @@ fn attach_chip(ui: &mut egui::Ui, a: &Attachment) -> bool {
                 let fase = (ui.input(|i| i.time) * 2.0) as usize % 4;
                 ui.label(
                     egui::RichText::new("·".repeat(fase.max(1)))
-                        .size(theme::FS_CAPTION)
+                        .size(theme::FS_FOOTNOTE)
                         .color(theme::faint()),
                 );
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
@@ -5470,7 +5608,7 @@ fn attach_chip(ui: &mut egui::Ui, a: &Attachment) -> bool {
                     }
                     None => fmt_chars(a.text.chars().count()),
                 };
-                ui.label(egui::RichText::new(medida).size(theme::FS_CAPTION).color(theme::faint()));
+                ui.label(egui::RichText::new(medida).size(theme::FS_FOOTNOTE).color(theme::faint()));
             }
             if ui
                 .add(
@@ -5595,7 +5733,7 @@ fn caracteres_que_caben(ancho: f32) -> usize {
     // Son dos píxeles, y dos píxeles bastan para que el rectángulo desborde y
     // arrastre el ancho del carril al fotograma siguiente — que es todo el
     // daño que este cálculo existe para evitar.
-    let caben = ((ancho - 56.0) / (theme::FS_CAPTION * 0.62)) as usize;
+    let caben = ((ancho - 56.0) / (theme::FS_FOOTNOTE * 0.62)) as usize;
     caben.saturating_sub(1).max(24)
 }
 
@@ -5701,7 +5839,7 @@ fn exec_row(ui: &mut egui::Ui, i: usize, cmd: &str, ok: bool, out: &str) {
     let cabe = caracteres_que_caben(ui.available_width());
     egui::CollapsingHeader::new(
         egui::RichText::new(format!("{glyph}  {}", recorta_visual(cmd, cabe)))
-            .size(theme::FS_CAPTION)
+            .size(theme::FS_FOOTNOTE)
             .monospace()
             .color(col),
     )
@@ -5713,7 +5851,7 @@ fn exec_row(ui: &mut egui::Ui, i: usize, cmd: &str, ok: bool, out: &str) {
         ui.add(
             egui::Label::new(
                 egui::RichText::new(cmd)
-                    .size(theme::FS_CAPTION)
+                    .size(theme::FS_FOOTNOTE)
                     .monospace()
                     .color(col),
             )
@@ -5723,7 +5861,7 @@ fn exec_row(ui: &mut egui::Ui, i: usize, cmd: &str, ok: bool, out: &str) {
         ui.add(
             egui::Label::new(
                 egui::RichText::new(out)
-                    .size(theme::FS_CAPTION)
+                    .size(theme::FS_FOOTNOTE)
                     .monospace()
                     .color(theme::txt3()),
             )
@@ -5741,7 +5879,7 @@ fn avatar(ui: &mut egui::Ui, txt: &str, fg: egui::Color32, bg: egui::Color32) {
         rect.center(),
         egui::Align2::CENTER_CENTER,
         txt,
-        egui::FontId::proportional(theme::FS_CAPTION),
+        egui::FontId::proportional(theme::FS_FOOTNOTE),
         fg,
     );
 }
@@ -5783,7 +5921,7 @@ fn msg_actions(ui: &mut egui::Ui, stamp: &str, right_aligned: bool) -> MsgAction
             ui.add_space(4.0);
             ui.label(
                 egui::RichText::new(stamp)
-                    .size(theme::FS_MICRO)
+                    .size(theme::FS_CAPTION)
                     .monospace()
                     .color(theme::faint()),
             );
@@ -5824,7 +5962,7 @@ fn ghost_icon(ui: &mut egui::Ui, icon: icons::Icon) -> egui::Response {
 /// si es que el filtro no llegó a aplicarse.
 fn lv_chip(ui: &mut egui::Ui, label: &str, n: usize, on: bool) -> bool {
     let txt = format!("{label}  {n}");
-    let font = egui::FontId::proportional(theme::FS_FOOTNOTE);
+    let font = egui::FontId::proportional(theme::FS_BODY);
     let w = ui.fonts(|f| f.layout_no_wrap(txt.clone(), font.clone(), theme::txt2()).size().x);
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w + 20.0, 26.0), egui::Sense::click());
     ui.painter().rect(
@@ -5859,7 +5997,7 @@ fn aviso_rojo(ui: &mut egui::Ui, texto: &str) {
         .show(ui, |ui| {
             ui.add(
                 egui::Label::new(
-                    egui::RichText::new(texto).size(theme::FS_CAPTION).color(theme::txt2()),
+                    egui::RichText::new(texto).size(theme::FS_FOOTNOTE).color(theme::txt2()),
                 )
                 .wrap(),
             );
@@ -5873,7 +6011,7 @@ fn aviso_rojo(ui: &mut egui::Ui, texto: &str) {
 /// celda que se parta en dos líneas se sale de su hueco y pisa la de abajo.
 fn celda(ui: &mut egui::Ui, texto: &str, ancho: f32, color: egui::Color32, mono: bool) {
     let w = if ancho > 0.0 { ancho } else { ui.available_width().max(60.0) };
-    let mut t = egui::RichText::new(texto).size(theme::FS_CAPTION).color(color);
+    let mut t = egui::RichText::new(texto).size(theme::FS_FOOTNOTE).color(color);
     if mono {
         t = t.monospace();
     }
@@ -5888,6 +6026,28 @@ fn celda(ui: &mut egui::Ui, texto: &str, ancho: f32, color: egui::Color32, mono:
 /// Importa cuánto: comparar contra una foto de hace seis meses da un informe
 /// enorme que no dice nada, y sin la edad delante nadie se da cuenta de que ése
 /// es el problema.
+/// Lo que mide de ancho una respuesta de Lucy en una conversación de `full`.
+///
+/// 34 es el avatar (24) más la separación de la fila (10). Ver el comentario del
+/// sitio de llamada, en `terminal_ia`, para por qué hace falta un ancho.
+///
+/// ── EL SUELO ERA 200, Y SE SALÍA DE LA VENTANA MÍNIMA ───────────────────────
+///
+/// Con la ventana en su mínimo (900) y el carril del plan en su máximo (560), la
+/// conversación mide 900 − 560 − 108 (carril de módulos) − 36 (márgenes) = 196
+/// px. Un suelo de 200 pide más que eso ANTES de contar el avatar: 218 en 196, y
+/// la respuesta salía recortada por la derecha, que es justo lo que este ancho
+/// venía a evitar. La prueba que debía verlo no podía: tenía su propia copia del
+/// cálculo y un 120 escrito a mano por «carril + márgenes» que se quedó atrás al
+/// ensanchar el carril. Lo destapó la revisión de la fase 0 al derivar ese 120.
+///
+/// AQUÍ, EN UNA FUNCIÓN, para que la prueba mida esto y no una copia. El suelo
+/// de 120 es el de una columna que todavía se puede leer —unas quince palabras
+/// por línea a 15 de cuerpo, una o dos—, y en la ventana mínima no se alcanza.
+fn ancho_de_mensaje(full: f32) -> f32 {
+    (full - 34.0).max(120.0)
+}
+
 fn hace_cuanto(secs: i64) -> String {
     // POR PLANTILLA TRADUCIDA Y NO POR `format!`. El hueco cambia de sitio entre
     // idiomas —«hace 3 días», «vor 3 Tagen», «3 days ago»— y con un `format!` la
@@ -5938,9 +6098,15 @@ fn ahora_epoch() -> i64 {
 /// Una tarjeta del resumen de compliance: cifra grande, etiqueta, barra de color
 /// a la izquierda. No se pulsa — para filtrar están los chips de debajo.
 /// Como `fila` y `panel`: TRADUCE EL AYUDANTE, no el sitio de llamada. Por
-/// aquí salen «CONFORMES», «AVISOS» y «FALLAS», que estaban en español con la
+/// aquí salen «Conformes», «Avisos» y «Fallas», que estaban en español con la
 /// interfaz en alemán porque este ayudante es propio de la pantalla y no pasaba
 /// por ninguno de los que ya traducían.
+///
+/// EN MINÚSCULA DESDE LA FASE 0, y se escapó en la primera pasada: las tres iban
+/// en mayúsculas en el LITERAL —y en la clave de la tabla de traducciones—, no
+/// con un `.to_uppercase()`, así que quitar las versalitas de `theme::rotulo` no
+/// las tocó. Lo vio un revisor leyendo el diff: al abrir Cumplimiento, estas
+/// tres seguían gritando al lado de las baldosas de Inventario.
 fn cmp_tarjeta(ui: &mut egui::Ui, ancho: f32, n: usize, label: &str, col: egui::Color32) {
     let label = i18n::tr(label);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ancho, 110.0), egui::Sense::hover());
@@ -5963,13 +6129,13 @@ fn cmp_tarjeta(ui: &mut egui::Ui, ancho: f32, n: usize, label: &str, col: egui::
         col,
     );
     // Recortado a la tarjeta. `ancho` lo reparte quien la llama entre las tres
-    // que hay, así que con la ventana estrecha se encoge — y «CONFORMES»,
-    // «AVISOS» y «FALLAS» se traducen a palabras más largas en alemán.
+    // que hay, así que con la ventana estrecha se encoge — y «Conformes»,
+    // «Avisos» y «Fallas» se traducen a palabras más largas en alemán.
     ui.painter().with_clip_rect(rect.shrink2(egui::vec2(12.0, 0.0))).text(
         egui::pos2(rect.left() + 24.0, rect.top() + 68.0),
         egui::Align2::LEFT_CENTER,
         label,
-        egui::FontId::proportional(theme::FS_CAPTION),
+        theme::fuente(theme::Peso::Medio, theme::FS_FOOTNOTE),
         theme::txt3(),
     );
 }
@@ -6060,8 +6226,11 @@ fn inv_tarjeta(ui: &mut egui::Ui, label: &str, n: Option<usize>, fallo: bool, on
         .text(
             egui::pos2(rect.center().x, rect.bottom() - 16.0),
             egui::Align2::CENTER_CENTER,
-            i18n::tr(label).to_uppercase(),
-            egui::FontId::proportional(theme::FS_CAPTION),
+            // EN MINÚSCULA Y CON PESO, como todos los rótulos desde la auditoría
+            // del 13-nov. Iba en mayúsculas: «CERTIFICADOS» a 13 con Inter mide
+            // 104 px y la baldosa tiene 110 de ancho útil.
+            i18n::tr(label),
+            theme::fuente(theme::Peso::Medio, theme::FS_FOOTNOTE),
             if on { theme::acc() } else { theme::txt3() },
         );
     if fallo {
@@ -6092,7 +6261,7 @@ fn lv_opcion(ui: &mut egui::Ui, nombre: &str, tipo: &str, sel: bool) -> bool {
     // `host_option` lo dice con todas las letras — un equipo con nombre largo no
     // debe poder esconder CÓMO se llega a él. Se mide su ancho, se le reserva, y
     // el nombre se pinta a través de un painter recortado a lo que queda.
-    let fuente_tipo = egui::FontId::monospace(theme::FS_CAPTION);
+    let fuente_tipo = egui::FontId::monospace(theme::FS_FOOTNOTE);
     let w_tipo = ui.fonts(|f| {
         f.layout_no_wrap(tipo.to_string(), fuente_tipo.clone(), theme::faint()).size().x
     });
@@ -6105,7 +6274,7 @@ fn lv_opcion(ui: &mut egui::Ui, nombre: &str, tipo: &str, sel: bool) -> bool {
             egui::pos2(rect.left() + 9.0, rect.center().y),
             egui::Align2::LEFT_CENTER,
             nombre,
-            egui::FontId::proportional(theme::FS_FOOTNOTE),
+            egui::FontId::proportional(theme::FS_BODY),
             if sel { theme::acc() } else { theme::txt2() },
         );
     ui.painter().text(
@@ -7386,9 +7555,28 @@ const K_THEME: &str = "lucy.theme";
 /// Abajo, 280: por debajo, un comando en monoespaciada se parte en cada palabra
 /// y el panel deja de servir para lo que está. Arriba, 560: más allá se come la
 /// conversación, que es lo que uno está leyendo mientras mira el plan.
-const WS_MIN: f32 = 280.0;
+// 340 Y 380 DESDE LA ESCALA DEL 13-NOV, que eran 280 y 340. Lo dijo
+// `el_carril_del_plan_cabe_en_su_ancho_minimo_con_todo_lo_que_pinta`: la fila
+// de un paso en cola —«freigegeben — in Warteschlange» y su boton— mide 298 px
+// con la letra nueva, y el carril minimo dejaba 252. 340 deja 312.
+const WS_MIN: f32 = 340.0;
 const WS_MAX: f32 = 560.0;
-const WS_DEF: f32 = 340.0;
+const WS_DEF: f32 = 380.0;
+
+/// El ancho del carril de módulos.
+///
+/// ── 108, Y ERAN 96 ESCRITOS EN EL SITIO ─────────────────────────────────────
+///
+/// El rótulo de cada módulo va a `FS_CAPTION`, que con la escala del 13-nov son
+/// 12 y no 10. Medido con `cuanto_mide_un_texto`, en Inter a 12: «Configuración»
+/// 82 px, «Configuração» 79, «Einstellungen» 77, «Visor de logs» 77. La
+/// pastilla del módulo activo es el carril menos 8 por lado: en 96 quedaban 80,
+/// y «Configuración» se salía de su propia pastilla. En 108 son 92: 5 px de aire
+/// por lado para el más largo de los cinco idiomas.
+///
+/// Es provisional a sabiendas: la fase 2 de la auditoría sustituye este carril de
+/// iconos por un lateral con el historial, y este número se va con él.
+const RAIL_W: f32 = 108.0;
 
 /// Cada cuánto mira el vigilante, en segundos.
 ///
@@ -9080,7 +9268,7 @@ impl eframe::App for App {
                     ui.label(
                         egui::RichText::new(i18n::tr("✦ Lucy"))
                             .color(theme::acc())
-                            .strong()
+                            .strong().family(theme::familia(theme::Peso::Fuerte))
                             .size(theme::FS_HEADING),
                     );
                     // ── LA VERSIÓN Y EL EQUIPO, QUE AQUÍ NO ESTABAN ─────────
@@ -9112,12 +9300,12 @@ impl eframe::App for App {
                     // un punto medio entre dos datos.
                     ui.label(
                         egui::RichText::new(lucy_core::system::hostname())
-                            .size(theme::FS_CAPTION)
+                            .size(theme::FS_FOOTNOTE)
                             .color(theme::txt3()),
                     );
                     ui.label(
                         egui::RichText::new(i18n::tr(sal_txt))
-                            .size(theme::FS_CAPTION)
+                            .size(theme::FS_FOOTNOTE)
                             .color(sal_col),
                     );
                     // El tiempo encendido, que venía con el nombre: la tercera
@@ -9131,7 +9319,7 @@ impl eframe::App for App {
                                 "Encendido hace {t}",
                                 &[("t", &fmt_uptime(s_uptime))],
                             ))
-                            .size(theme::FS_CAPTION)
+                            .size(theme::FS_FOOTNOTE)
                             .color(theme::faint()),
                         );
                     }
@@ -9151,14 +9339,14 @@ impl eframe::App for App {
                 ui.horizontal_centered(|ui| {
                     let host = lucy_core::system::hostname();
                     ui.label(egui::RichText::new("●").color(theme::acc()).size(9.0));
-                    ui.label(egui::RichText::new(host.to_uppercase()).color(theme::txt3()).size(theme::FS_BAR));
+                    ui.label(egui::RichText::new(host.to_uppercase()).color(theme::txt3()).size(theme::FS_CAPTION));
                     ui.add_space(10.0);
                     let (pty_glyph, pty_color) = if self.pty.is_some() {
                         ("▸ PTY", theme::txt3())
                     } else {
                         ("✕ PTY", theme::amber())
                     };
-                    ui.label(egui::RichText::new(pty_glyph).color(pty_color).size(theme::FS_BAR));
+                    ui.label(egui::RichText::new(pty_glyph).color(pty_color).size(theme::FS_CAPTION));
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         // LOS AVISOS SIN LEER, EN EL SITIO QUE SE VE SIEMPRE.
@@ -9179,7 +9367,7 @@ impl eframe::App for App {
                                     &[("n", &self.avisos_sin_ver.to_string())],
                                 ))
                                 .color(theme::amber())
-                                .size(theme::FS_BAR),
+                                .size(theme::FS_CAPTION),
                             );
                             if r.on_hover_text(i18n::tr(
                                 "Avisos del vigilante que no has marcado como leídos. Se gestionan en Configuración.",
@@ -9208,7 +9396,7 @@ impl eframe::App for App {
                         //
                         // En su lugar, lo que sí lleva a una decisión.
                         ui.label(
-                            egui::RichText::new(&self.chat_model).color(theme::txt3()).size(theme::FS_BAR),
+                            egui::RichText::new(&self.chat_model).color(theme::txt3()).size(theme::FS_CAPTION),
                         );
                         // EL MODO FIJADO, siempre que lo haya. Cambia todas las
                         // respuestas y sobrevive al cierre: sin verlo, dentro de
@@ -9219,7 +9407,7 @@ impl eframe::App for App {
                             ui.label(
                                 egui::RichText::new(i18n::trf("modo {p}", &[("p", &p)]))
                                     .color(theme::acc())
-                                    .size(theme::FS_BAR),
+                                    .size(theme::FS_CAPTION),
                             )
                             .on_hover_text(
                                 "Un skill fijado enmarca todas las respuestas. Se quita con \
@@ -9233,7 +9421,7 @@ impl eframe::App for App {
                         if self.privacy {
                             ui.add_space(10.0);
                             ui.label(
-                                egui::RichText::new(i18n::tr("privado")).color(theme::acc()).size(theme::FS_BAR),
+                                egui::RichText::new(i18n::tr("privado")).color(theme::acc()).size(theme::FS_CAPTION),
                             )
                             .on_hover_text(i18n::tr(
                                 "Modo privacidad: nada sale de este equipo. Solo modelos \
@@ -9270,7 +9458,7 @@ impl eframe::App for App {
                                         &[("pct", &pct.to_string())],
                                     ))
                                     .color(if aviso { theme::amber() } else { theme::txt3() })
-                                    .size(theme::FS_BAR),
+                                    .size(theme::FS_CAPTION),
                                 )
                                 .on_hover_text(ayuda);
                             }
@@ -9287,7 +9475,7 @@ impl eframe::App for App {
                                 egui::RichText::new(format!("auto {usados}/{tope}"))
                                     .color(if usados >= tope { theme::amber() } else { theme::acc() })
                                     .monospace()
-                                    .size(theme::FS_BAR),
+                                    .size(theme::FS_CAPTION),
                             )
                             .on_hover_text(
                                 "Pasos que Lucy ha encadenado sola en esta orden. Al \
@@ -9306,7 +9494,7 @@ impl eframe::App for App {
                                 egui::RichText::new(lucy_core::pricing::fmt_usd(c))
                                     .color(if c > 0.0 { theme::txt3() } else { theme::faint() })
                                     .monospace()
-                                    .size(theme::FS_BAR),
+                                    .size(theme::FS_CAPTION),
                             )
                             .on_hover_text(i18n::trf(
                                 "{ent} tokens de entrada, {sal} de salida en esta terminal",
@@ -9320,7 +9508,7 @@ impl eframe::App for App {
                             None => ui.label(
                                 egui::RichText::new(i18n::tr("coste n/d"))
                                     .color(theme::faint())
-                                    .size(theme::FS_BAR),
+                                    .size(theme::FS_CAPTION),
                             )
                             .on_hover_text(i18n::tr("Este modelo no tiene precio en el catálogo")),
                         };
@@ -9330,7 +9518,7 @@ impl eframe::App for App {
 
         // ── rail izquierdo ───────────────────────────────────────────────────
         egui::SidePanel::left("rail")
-            .exact_width(96.0)
+            .exact_width(RAIL_W)
             .resizable(false)
             .frame(
                 egui::Frame::none()
@@ -9359,8 +9547,13 @@ impl eframe::App for App {
                     // mientras la vista funcionaba.
                     let fg = if active { theme::acc() } else { theme::txt2() };
 
+                    // 52 DE ALTO, Y ERAN 46: icono de 20 arriba y rótulo debajo. El
+                    // rótulo va a 12 desde la escala del 13-nov y su renglón mide
+                    // 16,8 y no 13,3; en 46 su borde de abajo tocaba el de la
+                    // pastilla (20,4 contra 20). Con 52 quedan 2,6 px por abajo y
+                    // el icono sube dos para repartir el aire.
                     let resp = ui.allocate_response(
-                        egui::vec2(ui.available_width(), 46.0),
+                        egui::vec2(ui.available_width(), 52.0),
                         egui::Sense::click(),
                     );
                     if resp.clicked() {
@@ -9421,7 +9614,7 @@ impl eframe::App for App {
                     icons::draw(
                         ui.painter(),
                         v.icon(),
-                        egui::pos2(c.x, c.y - 8.0),
+                        egui::pos2(c.x, c.y - 10.0),
                         20.0,
                         fg,
                     );
@@ -9429,10 +9622,16 @@ impl eframe::App for App {
                         egui::pos2(c.x, c.y + 12.0),
                         egui::Align2::CENTER_CENTER,
                         label,
-                        // `FS_MICRO` y no un `9.5` suelto, que no era ninguno de
-                        // los nueve tamaños del sistema — y el sistema empieza
-                        // justo medio punto por encima.
-                        egui::FontId::proportional(theme::FS_MICRO),
+                        // `FS_CAPTION` y no un `9.5` suelto, que no era ninguno de
+                        // los tamaños del sistema.
+                        //
+                        // Y EL ACTIVO, CON PESO: hasta la fuente del 13-nov lo único
+                        // que lo distinguía era el color de acento, que en la paleta
+                        // Grafito es un acero casi del tono del texto.
+                        theme::fuente(
+                            if active { theme::Peso::Medio } else { theme::Peso::Normal },
+                            theme::FS_CAPTION,
+                        ),
                         fg,
                     );
                 }
@@ -9581,8 +9780,8 @@ impl eframe::App for App {
             self.lucy_plegada,
         );
         if derecha == carril_lucy::Derecha::Workspace {
-            // Se puede arrastrar el borde, con los mismos topes que la V2 (280 a
-            // 560). No es capricho: el carril enseña comandos completos en
+            // Se puede arrastrar el borde, entre `WS_MIN` y `WS_MAX` (eran los de
+            // la V2, 280 a 560; el de abajo subió con la letra del 13-nov). No es capricho: el carril enseña comandos completos en
             // monoespaciada, y un `Get-WinEvent` con seis parámetros no cabe en
             // 340 px. Estrecharlo también sirve —cuando lo que importa es la
             // conversación y el plan es una línea— y por eso el tope de abajo
@@ -9781,7 +9980,10 @@ impl App {
         // Cuesta una línea en la vista más apretada de la aplicación, y a cambio
         // el interrogante está en el mismo sitio en las ocho: una ayuda que hay
         // que buscar en un sitio distinto cada vez no se busca.
-        row_align(ui, 26.0, egui::Align::Center, |ui| {
+        // `H_LG` y no 26: el titulo va a 20 y su renglon mide 28. En 26 sobresalia
+        // un pixel por arriba y otro por abajo, y el boton «Plan ▸» —18,2 de texto
+        // mas 12 de relleno— se salia cuatro.
+        row_align(ui, theme::H_LG, egui::Align::Center, |ui| {
             titulo_modulo(ui, View::TerminalIa);
             // LA VUELTA DEL CARRIL PLEGADO, y sin esto plegarlo sería una
             // trampa: el plan, la ejecución y el trace desaparecerían sin una
@@ -9800,7 +10002,7 @@ impl App {
                 let n = t.plan.len() + t.exec.len() + t.artifacts.len();
                 let corriendo = t.forks_running() > 0
                     || t.plan.iter().any(|p| p.status == lucy_core::agent::StepStatus::Running);
-                right(ui, 26.0, |ui| {
+                right(ui, theme::H_LG, |ui| {
                     let etiqueta = if n > 0 {
                         i18n::trf("Plan ▸ {n}", &[("n", &n.to_string())])
                     } else {
@@ -9808,7 +10010,7 @@ impl App {
                     };
                     let b = egui::Button::new(
                         egui::RichText::new(etiqueta)
-                            .size(theme::FS_FOOTNOTE)
+                            .size(theme::FS_BODY)
                             // Acento solo si hay algo EN MARCHA. Un número no es
                             // urgente —lleva ahí desde hace diez minutos— y
                             // teñirlo siempre enseñaría a no mirarlo.
@@ -9828,17 +10030,24 @@ impl App {
         self.tab_bar(ui);
         ui.add_space(6.0);
 
-        row_align(ui, 20.0, egui::Align::Center, |ui| {
+        // 26, que es lo que miden los dos selectores que lleva dentro. Decia 20 y la
+        // fila crecia sola hasta 26: el numero no era el alto de nada.
+        row_align(ui, 26.0, egui::Align::Center, |ui| {
             ui.spacing_mut().item_spacing.x = 7.0;
             ui.label(egui::RichText::new("●").size(7.0).color(theme::acc()));
-            ui.add(egui::Label::new(theme::instrument_label(
+            ui.add(egui::Label::new(theme::rotulo(
                 "Conversación",
                 theme::faint(),
             )));
             let mut w = ui.available_width();
             // El selector se ancla a la derecha con su ancho real, no con un
             // hueco a ojo: el nombre del modelo cambia de largo al elegir otro.
-            w = w.min(420.0);
+            // Y SIN CONTAR CON EL DIRECTORIO SE SALÍA. Al modelo se le dejaba todo
+            // lo que quedaba tras el rótulo y el directorio pedía hasta 226 más:
+            // a 900 de ventana con el plan abierto, los dos juntos pasaban por la
+            // izquierda por encima del rótulo. Lo vio la revisión de la fase 0.
+            // Se le descuenta lo del directorio y se le deja un suelo de 120.
+            w = (w - 226.0).clamp(120.0, 480.0);
             ui.allocate_ui_with_layout(
                 egui::vec2(ui.available_width(), 26.0),
                 egui::Layout::right_to_left(egui::Align::Center),
@@ -9855,7 +10064,7 @@ impl App {
                     // comerse el ancho del selector de modelo ni empujar la
                     // fila: la píldora recorta con un `clip_rect` y lo que no
                     // cabe se ve entero al pasar por encima.
-                    self.workdir_picker(ui, 190.0);
+                    self.workdir_picker(ui, 220.0);
                 },
             );
         });
@@ -9938,7 +10147,7 @@ impl App {
                 };
                 let b = egui::Button::new(
                     egui::RichText::new(label)
-                        .size(theme::FS_FOOTNOTE)
+                        .size(theme::FS_BODY)
                         .color(if on { theme::acc() } else { theme::txt3() }),
                 )
                 .fill(if on { theme::acc_bg() } else { theme::bg3() })
@@ -9961,7 +10170,7 @@ impl App {
                             ui.set_max_width(420.0);
                             ui.label(
                                 egui::RichText::new(orden)
-                                    .size(theme::FS_FOOTNOTE)
+                                    .size(theme::FS_BODY)
                                     .color(theme::txt2()),
                             );
                         });
@@ -10102,9 +10311,9 @@ impl App {
             &pill,
             egui::PopupCloseBehavior::CloseOnClickOutside,
             |ui| {
-                let w = 380.0_f32;
+                let w = 440.0_f32;
                 ui.set_min_width(w);
-                ui.add(egui::Label::new(theme::instrument_label(
+                ui.add(egui::Label::new(theme::rotulo(
                     &i18n::tr("Directorio de trabajo"),
                     theme::faint(),
                 )));
@@ -10117,7 +10326,7 @@ impl App {
                          los comandos que propone.",
                     ))
                     .color(theme::txt3())
-                    .size(theme::FS_CAPTION),
+                    .size(theme::FS_FOOTNOTE),
                 );
                 ui.add_space(8.0);
 
@@ -10189,7 +10398,7 @@ impl App {
                     ui.label(
                         egui::RichText::new(&self.workdir_msg)
                             .color(theme::red())
-                            .size(theme::FS_CAPTION),
+                            .size(theme::FS_FOOTNOTE),
                     );
                 }
             },
@@ -10226,7 +10435,7 @@ impl App {
             &pill,
             egui::PopupCloseBehavior::CloseOnClickOutside,
             |ui| {
-                let w = 330.0_f32;
+                let w = 400.0_f32;
                 ui.set_min_width(w);
                 ui.add(
                     egui::TextEdit::singleline(&mut self.model_query)
@@ -10242,9 +10451,9 @@ impl App {
                         ui.spacing_mut().item_spacing.y = 1.0;
                         for (g, opts) in &grupos {
                             ui.add_space(4.0);
-                            row_align(ui, 16.0, egui::Align::Center, |ui| {
+                            row_align(ui, theme::linea(theme::FS_FOOTNOTE), egui::Align::Center, |ui| {
                                 ui.spacing_mut().item_spacing.x = 6.0;
-                                ui.add(egui::Label::new(theme::instrument_label(
+                                ui.add(egui::Label::new(theme::rotulo(
                                     g.label,
                                     theme::faint(),
                                 )));
@@ -10255,7 +10464,7 @@ impl App {
                                 if !with_key(g.provider) {
                                     ui.label(
                                         egui::RichText::new(i18n::tr("sin clave"))
-                                            .size(theme::FS_CAPTION)
+                                            .size(theme::FS_FOOTNOTE)
                                             .color(theme::amber()),
                                     );
                                 }
@@ -10285,7 +10494,7 @@ impl App {
                             ui.add_space(6.0);
                             ui.label(
                                 egui::RichText::new(i18n::tr("Ningún modelo coincide"))
-                                    .size(theme::FS_CAPTION)
+                                    .size(theme::FS_FOOTNOTE)
                                     .color(theme::faint()),
                             );
                         }
@@ -10294,7 +10503,7 @@ impl App {
                 // Pie: estado de Ollama y redetección, igual que la V2.
                 ui.add_space(6.0);
                 ui.separator();
-                row_align(ui, 20.0, egui::Align::Center, |ui| {
+                row_align(ui, theme::H_LG, egui::Align::Center, |ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     let online = !self.models.is_empty();
                     ui.label(
@@ -10308,15 +10517,15 @@ impl App {
                         } else {
                             i18n::tr("Ollama offline").to_string()
                         })
-                        .size(theme::FS_CAPTION)
+                        .size(theme::FS_FOOTNOTE)
                         .color(theme::txt3()),
                     );
-                    right(ui, 20.0, |ui| {
+                    right(ui, theme::H_LG, |ui| {
                         if ui
                             .add(
                                 egui::Button::new(
                                     egui::RichText::new(i18n::tr("↻ redetectar"))
-                                        .size(theme::FS_CAPTION)
+                                        .size(theme::FS_FOOTNOTE)
                                         .color(theme::acc()),
                                 )
                                 .fill(egui::Color32::TRANSPARENT)
@@ -10364,7 +10573,7 @@ impl App {
             ui.add_space(14.0);
             ui.label(
                 egui::RichText::new(greeting(&user_name()))
-                    .size(theme::FS_DISPLAY)
+                    .font(theme::fuente(theme::Peso::Medio, theme::FS_DISPLAY))
                     .color(theme::txt()),
             );
             ui.add_space(8.0);
@@ -10557,9 +10766,9 @@ impl App {
                                 ui.set_max_width(bubble_w);
                                 egui::Frame::none()
                                     .fill(theme::bg3())
-                                    .stroke(egui::Stroke::new(1.0_f32, theme::bdr()))
+                                    .stroke(egui::Stroke::new(1.0_f32, theme::filete()))
                                     .rounding(egui::Rounding::same(theme::R_LG))
-                                    .inner_margin(egui::Margin::symmetric(12.0, 9.0))
+                                    .inner_margin(egui::Margin::symmetric(14.0, 10.0))
                                     .show(ui, |ui| {
                                         // LOS ADJUNTOS ARRIBA Y EL TEXTO DEBAJO,
                                         // que es el orden en que ocurrieron: se
@@ -10577,7 +10786,7 @@ impl App {
                                         if !text.trim().is_empty() {
                                             ui.label(
                                                 egui::RichText::new(&text)
-                                                    .size(theme::FS_BODY)
+                                                    .size(theme::FS_LECTURA)
                                                     .color(theme::txt()),
                                             );
                                         }
@@ -10635,22 +10844,24 @@ impl App {
                     // que la burbuja del operador— y no tocando el `max_width`
                     // del `horizontal`, que ya lleva el avatar dentro y quedaría
                     // a medio maquetar.
-                    let ancho_msg = (full - 34.0).max(200.0);
+                    let ancho_msg = ancho_de_mensaje(full);
                     ui.allocate_ui_with_layout(
                         egui::vec2(ancho_msg, 0.0),
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
                         ui.set_max_width(ancho_msg);
-                        row_align(ui, 18.0, egui::Align::Max, |ui| {
+                        row_align(ui, theme::linea(theme::FS_BODY), egui::Align::Max, |ui| {
                             ui.spacing_mut().item_spacing.x = 7.0;
                             ui.label(
                                 egui::RichText::new(i18n::tr("Lucy"))
-                                    .size(theme::FS_FOOTNOTE)
+                                    // QUIÉN HABLA, CON PESO: es lo que separa una
+                                    // respuesta de la anterior al recorrer el hilo.
+                                    .font(theme::fuente(theme::Peso::Fuerte, theme::FS_BODY))
                                     .color(theme::txt()),
                             );
                             ui.label(
                                 egui::RichText::new(&stamp)
-                                    .size(theme::FS_MICRO)
+                                    .size(theme::FS_CAPTION)
                                     .monospace()
                                     .color(theme::faint()),
                             );
@@ -10671,11 +10882,24 @@ impl App {
                         if shown.text.is_empty() && pulse {
                             ui.label(
                                 egui::RichText::new(i18n::tr("Pensando…"))
-                                    .size(theme::FS_FOOTNOTE)
+                                    .size(theme::FS_BODY)
                                     .color(theme::faint()),
                             );
                         } else {
-                            CommonMarkViewer::new().show(ui, &mut self.md_cache, &shown.text);
+                            // EL CUERPO DEL HILO, A `FS_LECTURA`. Es lo único de la
+                            // aplicación que se LEE —párrafos, no etiquetas—, y
+                            // salía al tamaño de un botón. El lector de Markdown
+                            // toma el estilo `Body` del `Ui` que le pasan, así
+                            // que se le cambia AHÍ y solo ahí: en un ámbito
+                            // propio, para que las acciones del mensaje y las
+                            // tarjetas que vienen debajo sigan a su tamaño.
+                            ui.scope(|ui| {
+                                ui.style_mut().text_styles.insert(
+                                    egui::TextStyle::Body,
+                                    egui::FontId::proportional(theme::FS_LECTURA),
+                                );
+                                CommonMarkViewer::new().show(ui, &mut self.md_cache, &shown.text);
+                            });
                         }
                         // A DÓNDE FUE EL COMANDO. Quitarlo en silencio deja la
                         // prosa colgando: Lucy escribe "usa esta sintaxis:" y
@@ -10699,7 +10923,7 @@ impl App {
                                             pausa.as_deref(),
                                             hay_plan,
                                         ))
-                                        .size(theme::FS_CAPTION)
+                                        .size(theme::FS_FOOTNOTE)
                                         // En ámbar cuando es una negativa: el
                                         // acento dice «esto está bien», y una
                                         // puerta que se cierra no lo está.
@@ -10723,14 +10947,14 @@ impl App {
                             // acabado.
                             egui::CollapsingHeader::new(
                                 egui::RichText::new(i18n::tr("Razonamiento"))
-                                    .size(theme::FS_CAPTION)
+                                    .size(theme::FS_FOOTNOTE)
                                     .color(theme::faint()),
                             )
                             .id_salt(("thought", i, k))
                             .show(ui, |ui| {
                                 ui.label(
                                     egui::RichText::new(th)
-                                        .size(theme::FS_CAPTION)
+                                        .size(theme::FS_FOOTNOTE)
                                         .color(theme::txt3()),
                                 );
                             });
@@ -10835,7 +11059,7 @@ impl App {
                         ui.add(
                             egui::Label::new(
                                 egui::RichText::new(&a)
-                                    .size(theme::FS_CAPTION)
+                                    .size(theme::FS_FOOTNOTE)
                                     .color(theme::txt2()),
                             )
                             .wrap(),
@@ -11612,7 +11836,7 @@ impl App {
                     // XML. `recorta_visual` conserva la cola.
                     ui.label(
                         egui::RichText::new(recorta_visual(&a.nombre, 38))
-                            .size(theme::FS_CAPTION)
+                            .size(theme::FS_FOOTNOTE)
                             .monospace()
                             .color(theme::txt2()),
                     )
@@ -13484,7 +13708,7 @@ impl App {
                 }
                 let b = egui::Button::new(
                     egui::RichText::new(label)
-                        .size(theme::FS_FOOTNOTE)
+                        .size(theme::FS_BODY)
                         .color(if on { theme::acc() } else { theme::txt3() }),
                 )
                 .fill(egui::Color32::TRANSPARENT)
@@ -13727,7 +13951,7 @@ impl App {
                     ui.add(
                         egui::Label::new(
                             egui::RichText::new(&self.lv_error)
-                                .size(theme::FS_CAPTION)
+                                .size(theme::FS_FOOTNOTE)
                                 .color(theme::txt2()),
                         )
                         .wrap(),
@@ -13926,7 +14150,7 @@ impl App {
                     ui.add(
                         egui::Label::new(
                             egui::RichText::new(trozos.join("  ·  "))
-                                .size(theme::FS_CAPTION)
+                                .size(theme::FS_FOOTNOTE)
                                 .monospace()
                                 .color(theme::txt3()),
                         )
@@ -14004,7 +14228,7 @@ impl App {
                         ("total", &total.to_string()),
                     ],
                 ))
-                .size(theme::FS_CAPTION)
+                .size(theme::FS_FOOTNOTE)
                 .color(theme::amber()),
             );
         }
@@ -14452,7 +14676,7 @@ impl App {
             row_align(ui, 18.0, egui::Align::Center, |ui| {
                 ui.spacing_mut().item_spacing.x = 7.0;
                 icons::show(ui, icons::Icon::Shield, 14.0, theme::acc());
-                ui.add(egui::Label::new(theme::instrument_label(
+                ui.add(egui::Label::new(theme::rotulo(
                     "Cumplimiento CIS",
                     theme::faint(),
                 )));
@@ -14471,7 +14695,7 @@ impl App {
                     egui::pos2(rect.left(), rect.center().y),
                     egui::Align2::LEFT_CENTER,
                     i18n::tr("Sin escanear todavía"),
-                    egui::FontId::proportional(theme::FS_FOOTNOTE),
+                    egui::FontId::proportional(theme::FS_BODY),
                     if resp.hovered() { theme::txt2() } else { theme::txt3() },
                 );
                 ir = resp.clicked();
@@ -14573,7 +14797,7 @@ impl App {
             row_align(ui, 18.0, egui::Align::Center, |ui| {
                 ui.spacing_mut().item_spacing.x = 7.0;
                 icons::show(ui, k.icon, 14.0, theme::acc());
-                ui.add(egui::Label::new(theme::instrument_label(k.title, theme::faint())));
+                ui.add(egui::Label::new(theme::rotulo(k.title, theme::faint())));
                 if !k.chip.is_empty() {
                     // Pegada al canto derecho, como en la referencia: el rótulo y el
                     // dato de contexto son los dos extremos de la misma línea.
@@ -14674,7 +14898,7 @@ impl App {
                     ui.add(
                         egui::Label::new(
                             egui::RichText::new(line)
-                                .size(theme::FS_CAPTION)
+                                .size(theme::FS_FOOTNOTE)
                                 .color(theme::faint()),
                         )
                         .truncate(),
@@ -14927,7 +15151,7 @@ impl App {
                     ui.add_space(2.0);
                     ui.label(
                         egui::RichText::new(i18n::tr("Sin equipos remotos dados de alta"))
-                            .size(theme::FS_CAPTION)
+                            .size(theme::FS_FOOTNOTE)
                             .color(theme::faint()),
                     );
                 }
@@ -14989,7 +15213,7 @@ impl App {
             ui.vertical_centered(|ui| {
                 ui.label(
                     egui::RichText::new(i18n::tr("(equipo no encontrado)"))
-                        .size(theme::FS_CAPTION)
+                        .size(theme::FS_FOOTNOTE)
                         .color(theme::faint()),
                 );
             });
@@ -15011,7 +15235,7 @@ impl App {
                     "{usuario}@{maquina} · {via}",
                     &[("usuario", &h.username), ("maquina", &h.host), ("via", h.transport())],
                 ))
-                .size(theme::FS_CAPTION)
+                .size(theme::FS_FOOTNOTE)
                 .monospace()
                 .color(theme::faint()),
             );
@@ -15036,7 +15260,7 @@ impl App {
                     egui::RichText::new(i18n::tr(
                         "Pulsa Sondear para pedirle su estado a este equipo.",
                     ))
-                    .size(theme::FS_CAPTION)
+                    .size(theme::FS_FOOTNOTE)
                     .color(theme::txt3()),
                 );
             });
@@ -15050,7 +15274,7 @@ impl App {
                     panel_title(ui, icons::Icon::Shield, "No se pudo sondear el equipo");
                     ui.add_space(8.0);
                     ui.label(
-                        egui::RichText::new(e).size(theme::FS_CAPTION).color(theme::txt2()),
+                        egui::RichText::new(e).size(theme::FS_FOOTNOTE).color(theme::txt2()),
                     );
                 });
             }
@@ -15089,7 +15313,7 @@ impl App {
                         "{n} núcleos",
                         &[("n", &s.cpu_cores.to_string())],
                     ))
-                    .size(theme::FS_CAPTION)
+                    .size(theme::FS_FOOTNOTE)
                     .color(theme::faint()),
                 );
             });
@@ -15123,7 +15347,7 @@ impl App {
                             ("total", &s.mem_total_mb.to_string()),
                         ],
                     ))
-                    .size(theme::FS_CAPTION)
+                    .size(theme::FS_FOOTNOTE)
                     .color(theme::faint()),
                 );
             });
@@ -15133,7 +15357,7 @@ impl App {
                 ui.add_space(6.0);
                 ui.add(
                     egui::Label::new(
-                        egui::RichText::new(&s.os).size(theme::FS_CAPTION).color(theme::txt2()),
+                        egui::RichText::new(&s.os).size(theme::FS_FOOTNOTE).color(theme::txt2()),
                     )
                     .truncate(),
                 );
@@ -15142,7 +15366,7 @@ impl App {
                         "{h} h encendido",
                         &[("h", &s.uptime_h.to_string())],
                     ))
-                    .size(theme::FS_CAPTION)
+                    .size(theme::FS_FOOTNOTE)
                     .color(theme::faint()),
                 );
             });
@@ -15159,7 +15383,7 @@ impl App {
                 if s.discos.is_empty() {
                     ui.label(
                         egui::RichText::new(i18n::tr("El equipo no informó de ningún disco."))
-                            .size(theme::FS_CAPTION)
+                            .size(theme::FS_FOOTNOTE)
                             .color(theme::faint()),
                     );
                 }
@@ -15169,7 +15393,7 @@ impl App {
                         ui.spacing_mut().item_spacing.x = 8.0;
                         ui.label(
                             egui::RichText::new(&d.nombre)
-                                .size(theme::FS_CAPTION)
+                                .size(theme::FS_FOOTNOTE)
                                 .monospace()
                                 .color(theme::txt2()),
                         );
@@ -15183,7 +15407,7 @@ impl App {
                                     ("total", &format!("{:.0}", d.total_gb)),
                                 ],
                             ))
-                            .size(theme::FS_CAPTION)
+                            .size(theme::FS_FOOTNOTE)
                             .color(theme::faint()),
                         );
                     });
@@ -15198,7 +15422,7 @@ impl App {
                         ui.add(
                             egui::Label::new(
                                 egui::RichText::new(&p.nombre)
-                                    .size(theme::FS_CAPTION)
+                                    .size(theme::FS_FOOTNOTE)
                                     .color(theme::txt2()),
                             )
                             .truncate(),
@@ -15209,7 +15433,7 @@ impl App {
                             |ui| {
                                 ui.label(
                                     egui::RichText::new(format!("{} MB", p.mem_mb))
-                                        .size(theme::FS_CAPTION)
+                                        .size(theme::FS_FOOTNOTE)
                                         .monospace()
                                         .color(theme::faint()),
                                 );
@@ -15360,7 +15584,7 @@ impl App {
                     ui.label(egui::RichText::new("●").size(7.0).color(sal_col));
                     ui.label(
                         egui::RichText::new(i18n::tr(sal_txt))
-                            .size(theme::FS_CAPTION)
+                            .size(theme::FS_FOOTNOTE)
                             .color(sal_col),
                     );
                     // DESDE CUÁNDO. «Atención» a secas no distingue un problema
@@ -15375,7 +15599,7 @@ impl App {
                                 "· desde hace {plazo}",
                                 &[("plazo", &dentro_de(secs as i64))],
                             ))
-                            .size(theme::FS_CAPTION)
+                            .size(theme::FS_FOOTNOTE)
                             .color(sal_col.gamma_multiply(0.75)),
                         );
                     }
@@ -15396,7 +15620,7 @@ impl App {
                     "act. {hora}",
                     &[("hora", &self.sys_stamp)],
                 ))
-                    .size(theme::FS_CAPTION)
+                    .size(theme::FS_FOOTNOTE)
                     .monospace()
                     .color(theme::faint()),
             )
@@ -15504,7 +15728,7 @@ impl App {
                                             r.left_center(),
                                             egui::Align2::LEFT_CENTER,
                                             &cabecera,
-                                            egui::FontId::proportional(theme::FS_FOOTNOTE),
+                                            egui::FontId::proportional(theme::FS_BODY),
                                             if criticas > 0 { theme::red() } else { theme::amber() },
                                         );
                                         // Sin desplegable cuando solo hay una:
@@ -15693,13 +15917,13 @@ impl App {
                                         // cuente es que no exista.
                                         ui.label(
                                             egui::RichText::new(glyph)
-                                                .size(theme::FS_CAPTION)
+                                                .size(theme::FS_FOOTNOTE)
                                                 .color(col),
                                         );
                                         ui.add_space(3.0);
                                         ui.label(
                                             egui::RichText::new(fmt_rate(rate))
-                                                .size(theme::FS_CAPTION)
+                                                .size(theme::FS_FOOTNOTE)
                                                 .monospace()
                                                 .color(col),
                                         );
@@ -15732,7 +15956,7 @@ impl App {
                                 right(ui, 16.0, |ui| {
                                     ui.label(
                                         egui::RichText::new(&svc_stamp)
-                                            .size(theme::FS_CAPTION)
+                                            .size(theme::FS_FOOTNOTE)
                                             .monospace()
                                             .color(theme::faint()),
                                     );
@@ -15744,7 +15968,7 @@ impl App {
                                     egui::RichText::new(i18n::tr(
                                         "✓ Todos los servicios automáticos en ejecución",
                                     ))
-                                    .size(theme::FS_CAPTION)
+                                    .size(theme::FS_FOOTNOTE)
                                     .color(theme::acc()),
                                 );
                                 return;
@@ -15792,7 +16016,7 @@ impl App {
                                     egui::pos2(rect.left(), rect.center().y),
                                     egui::Align2::LEFT_CENTER,
                                     &texto,
-                                    egui::FontId::proportional(theme::FS_CAPTION),
+                                    egui::FontId::proportional(theme::FS_FOOTNOTE),
                                     col,
                                 );
                                 if resp.clicked() {
@@ -15830,7 +16054,7 @@ impl App {
                     row(ui, alto, |ui| {
                         card(ui, egui::vec2(media, alto), 14.0, |ui| {
                             row_align(ui, 20.0, egui::Align::Center, |ui| {
-                                ui.add(egui::Label::new(theme::instrument_label(
+                                ui.add(egui::Label::new(theme::rotulo(
                                     "Top procesos",
                                     theme::faint(),
                                 )));
@@ -15856,11 +16080,11 @@ impl App {
                             ui.add_space(8.0);
                             let head = |t: &str| {
                                 egui::RichText::new(t.to_string())
-                                    .size(theme::FS_CAPTION)
+                                    .size(theme::FS_FOOTNOTE)
                                     .color(theme::faint())
                             };
                             row(ui, 18.0, |ui| {
-                                cell(ui, w_name, 18.0, false, head(i18n::tr("PROCESO")));
+                                cell(ui, w_name, 18.0, false, head(i18n::tr("Proceso")));
                                 cell(ui, w_cpu, 18.0, true, head("CPU"));
                                 cell(ui, w_ram, 18.0, true, head("RAM"));
                                 cell(ui, w_pid, 18.0, true, head("PID"));
@@ -15916,7 +16140,7 @@ impl App {
                                         PROC_ROW,
                                         true,
                                         egui::RichText::new(p.pid.to_string())
-                                            .size(theme::FS_CAPTION)
+                                            .size(theme::FS_FOOTNOTE)
                                             .monospace()
                                             .color(theme::faint()),
                                     );
@@ -15926,7 +16150,7 @@ impl App {
                         // ── LA TIRA DE AUDITORÍA ────────────────────────────────
                         card(ui, egui::vec2(media, alto), 14.0, |ui| {
                             row_align(ui, 20.0, egui::Align::Center, |ui| {
-                                ui.add(egui::Label::new(theme::instrument_label(
+                                ui.add(egui::Label::new(theme::rotulo(
                                     "Auditoría y eventos",
                                     theme::faint(),
                                 )));
@@ -15940,7 +16164,7 @@ impl App {
                                         ui.add(
                                             egui::Label::new(
                                                 egui::RichText::new(resumen_auditoria(r))
-                                                    .size(theme::FS_CAPTION)
+                                                    .size(theme::FS_FOOTNOTE)
                                                     .color(theme::faint()),
                                             )
                                             .truncate(),
@@ -16015,8 +16239,11 @@ impl App {
                                     egui::FontId::proportional(theme::FS_CAPTION),
                                     theme::faint(),
                                 );
-                                // Setenta y ocho: lo que mide «il y a 59 min», la más
-                                // larga de los cinco idiomas, a este tamaño.
+                                // Setenta y ocho: lo que mide «hace 59 min», la más
+                                // larga de los cinco idiomas, más ocho de aire.
+                                // Medido con `cuanto_mide_un_texto` a 12 con Inter:
+                                // 70 px. A la leyenda y no al secundario porque es
+                                // una hora: a 13 medía 78 y tocaba la cápsula.
                                 x += 78.0;
                                 let cap = egui::Rect::from_min_size(
                                     egui::pos2(x, y - 8.0),
@@ -16027,7 +16254,7 @@ impl App {
                                     cap.center(),
                                     egui::Align2::CENTER_CENTER,
                                     etiqueta,
-                                    egui::FontId::monospace(theme::FS_MICRO),
+                                    egui::FontId::monospace(theme::FS_CAPTION),
                                     col,
                                 );
                                 x += 52.0;
@@ -16049,7 +16276,7 @@ impl App {
                                 let ancho_libre = rect.right() - 8.0 - x;
                                 let mut job = egui::text::LayoutJob::simple_singleline(
                                     una_linea(&r.m),
-                                    egui::FontId::monospace(theme::FS_CAPTION),
+                                    egui::FontId::monospace(theme::FS_FOOTNOTE),
                                     theme::txt2(),
                                 );
                                 job.wrap.max_width = ancho_libre;
@@ -16235,7 +16462,9 @@ impl App {
         }
 
         // ── barra ────────────────────────────────────────────────────────────
-        row_align(ui, 26.0, egui::Align::Center, |ui| {
+        // `H_LG` y no 26: el título va a 20 y su renglón mide 28. Es el mismo
+        // arreglo que la cabecera de Terminal IA, y esta se quedó atrás.
+        row_align(ui, theme::H_LG, egui::Align::Center, |ui| {
             titulo_modulo(ui, View::NexShell);
         });
         ui.add_space(6.0);
@@ -16244,10 +16473,10 @@ impl App {
             icons::show(ui, icons::Icon::Terminal, 15.0, theme::acc());
             ui.label(
                 egui::RichText::new(&self.sys.snapshot().host)
-                    .size(theme::FS_FOOTNOTE)
+                    .size(theme::FS_BODY)
                     .color(theme::txt()),
             );
-            ui.label(theme::instrument_label("PowerShell", theme::faint()));
+            ui.label(theme::rotulo("PowerShell", theme::faint()));
             // LA MISMA FASE QUE EN EL REMOTO. Aqui ponia «traduciendo…» fijo,
             // que era cierto solo mientras traducia: durante la ejecucion en el
             // PTY seguia diciendo lo mismo. Una etiqueta que miente cuando el
@@ -16265,7 +16494,7 @@ impl App {
                             ("s", &desde.elapsed().as_secs().to_string()),
                         ],
                     ))
-                    .size(theme::FS_CAPTION)
+                    .size(theme::FS_FOOTNOTE)
                     .color(theme::acc()),
                 );
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(120));
@@ -16402,7 +16631,7 @@ impl App {
                                         "Escribe un comando, o dime qué quieres saber y lo \
                                          traduzco.",
                                     ))
-                                    .size(theme::FS_CAPTION)
+                                    .size(theme::FS_FOOTNOTE)
                                     .color(theme::faint()),
                                 );
                             });
@@ -16411,7 +16640,13 @@ impl App {
                                 egui::Label::new(
                                     egui::RichText::new(contents)
                                         .monospace()
-                                        .size(theme::FS_FOOTNOTE)
+                                        // A LA LEYENDA, 12, QUE ES LO QUE TENÍA: la pantalla VT tiene 140
+                                        // columnas fijas, y a 14 piden 1.148 px en vez de 984. Con el
+                                        // carril de Lucy abierto en una ventana de 1920, una tabla de
+                                        // `Format-Table` que llegara a la columna 140 se partía en dos.
+                                        // El terminal es una de las dos pantallas que viven de la
+                                        // densidad, y la auditoría lo dejó escrito: no quitársela.
+                                        .size(theme::FS_CAPTION)
                                         .color(theme::txt2()),
                                 )
                                 .wrap(),
@@ -16621,7 +16856,7 @@ mod layout {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 ui.label(
-                    egui::RichText::new("MemoryCore").size(theme::FS_MICRO).monospace(),
+                    egui::RichText::new("MemoryCore").size(theme::FS_CAPTION).monospace(),
                 );
                 let resto = ui.available_width();
                 ui.allocate_ui_with_layout(
@@ -16629,7 +16864,7 @@ mod layout {
                     egui::Layout::right_to_left(egui::Align::Center),
                     |ui| {
                         ui.set_max_width(resto);
-                        ui.label(egui::RichText::new("12.345").size(theme::FS_MICRO));
+                        ui.label(egui::RichText::new("12.345").size(theme::FS_CAPTION));
                         let ww = (ui.available_width() - 8.0).max(24.0);
                         meter(ui, ww, 4.0, 1.0, theme::acc(), "medida", 0.0);
                     },
@@ -16673,7 +16908,7 @@ mod layout {
                                     egui::RichText::new(
                                         "Disco casi lleno en el volumen del sistema",
                                     )
-                                    .strong(),
+                                    .strong().family(theme::familia(theme::Peso::Fuerte)),
                                 )
                                 .wrap(),
                             );
@@ -16724,11 +16959,11 @@ mod layout {
                 ui.label(egui::RichText::new("○").size(12.0));
                 ui.vertical(|ui| {
                     ui.label(egui::RichText::new("Ejecutar en SRV-DC01").size(theme::FS_FOOTNOTE));
-                    ui.label(egui::RichText::new(&porque).size(theme::FS_MICRO));
+                    ui.label(egui::RichText::new(&porque).size(theme::FS_CAPTION));
                     ui.label(
-                        egui::RichText::new(COMANDO_LARGO).size(theme::FS_CAPTION).monospace(),
+                        egui::RichText::new(COMANDO_LARGO).size(theme::FS_FOOTNOTE).monospace(),
                     );
-                    ui.label(egui::RichText::new(&frase).size(theme::FS_MICRO));
+                    ui.label(egui::RichText::new(&frase).size(theme::FS_CAPTION));
                 });
             });
         });
@@ -16767,13 +17002,13 @@ mod layout {
                 ui.vertical(|ui| {
                     ui.label(egui::RichText::new("Ejecutar en SRV-DC01").size(theme::FS_FOOTNOTE));
                     ui.label(
-                        egui::RichText::new(COMANDO_LARGO).size(theme::FS_CAPTION).monospace(),
+                        egui::RichText::new(COMANDO_LARGO).size(theme::FS_FOOTNOTE).monospace(),
                     );
                     row(ui, 20.0, |ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
                         ui.label(
                             egui::RichText::new("freigegeben — in Warteschlange")
-                                .size(theme::FS_MICRO),
+                                .size(theme::FS_CAPTION),
                         );
                         let _ = ui.small_button("Entfernen");
                     });
@@ -16802,9 +17037,9 @@ mod layout {
                 ui.set_max_width(w);
                 let _ = ui.button(
                     egui::RichText::new("▸ Diese 3 freigeben und anhalten")
-                        .size(theme::FS_CAPTION),
+                        .size(theme::FS_FOOTNOTE),
                 );
-                ui.label(egui::RichText::new(&motivo).size(theme::FS_MICRO));
+                ui.label(egui::RichText::new(&motivo).size(theme::FS_CAPTION));
             });
         });
         assert!(
@@ -16841,7 +17076,7 @@ mod layout {
                     ui.add(
                         egui::Label::new(
                             egui::RichText::new(COMANDO_LARGO)
-                                .size(theme::FS_CAPTION)
+                                .size(theme::FS_FOOTNOTE)
                                 .monospace(),
                         )
                         .wrap(),
@@ -16861,7 +17096,7 @@ mod layout {
         let t = measure(w, |ui| {
             ui.set_max_width(w);
             ui.horizontal_top(|ui| {
-                ui.label(egui::RichText::new("act").size(theme::FS_CAPTION).monospace());
+                ui.label(egui::RichText::new("act").size(theme::FS_FOOTNOTE).monospace());
                 ui.allocate_ui_with_layout(
                     egui::vec2(ancho, 0.0),
                     egui::Layout::top_down(egui::Align::Min),
@@ -16869,7 +17104,7 @@ mod layout {
                         ui.set_max_width(ancho);
                         ui.add(
                             egui::Label::new(
-                                egui::RichText::new(COMANDO_LARGO).size(theme::FS_CAPTION),
+                                egui::RichText::new(COMANDO_LARGO).size(theme::FS_FOOTNOTE),
                             )
                             .wrap(),
                         );
@@ -16922,8 +17157,12 @@ mod layout {
         //
         // Se mide con la conversación ESTRECHA —ventana mínima y carril ancho—,
         // que es cuando el hueco aprieta de verdad.
-        let w = VENTANA_MIN[0] - WS_MAX - 120.0; // menos el rail izquierdo y márgenes
-        let ancho_msg = (w - 34.0).max(200.0);
+        // El carril de módulos y los dos márgenes del panel central (18 + 18),
+        // DERIVADOS: aquí había un 120 escrito a mano que era «carril de 96 +
+        // márgenes», y al pasar el carril a 108 se quedó atrás sin que nada
+        // fallara — la prueba medía una conversación 24 px más ancha que la real.
+        let w = VENTANA_MIN[0] - WS_MAX - RAIL_W - 36.0;
+        let ancho_msg = ancho_de_mensaje(w);
         let r = measure(w, |ui| {
             ui.set_max_width(w);
             ui.horizontal(|ui| {
@@ -16992,7 +17231,7 @@ mod layout {
                                     |ui| {
                                         ui.add(
                                             egui::Label::new(
-                                                egui::RichText::new(n).strong(),
+                                                egui::RichText::new(n).strong().family(theme::familia(theme::Peso::Fuerte)),
                                             )
                                             .wrap(),
                                         );
@@ -17001,7 +17240,7 @@ mod layout {
                             } else {
                                 // La forma que estaba: un `Label` suelto en un
                                 // `horizontal`, sin nada que lo acote.
-                                ui.label(egui::RichText::new(n).strong());
+                                ui.label(egui::RichText::new(n).strong().family(theme::familia(theme::Peso::Fuerte)));
                             }
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
@@ -17051,7 +17290,7 @@ mod layout {
     fn el_peor_caso_de_la_fila_de_servicios_sigue_siendo_el_de_antes() {
         // LA ASERCIÓN QUE AUTORIZA HABER QUITADO LA CONSTANTE DEL CAMINO.
         //
-        // `NET_H` = 124 se calculó midiendo: tres filas de servicios más la
+        // `NET_H` —124 hasta la escala del 13-nov, 129,7 desde entonces— se calculó midiendo: tres filas de servicios más la
         // línea de «+N más» son 123 px de contenido, y una caja de 106 los
         // recortaba — eso ya pasó una vez y está escrito en su comentario. Lo
         // que cambia ahora es que ese alto se pide solo cuando hace falta.
@@ -17531,6 +17770,56 @@ mod layout {
         theme::turno_del_tema()
     }
 
+    #[test]
+    fn el_rotulo_de_cada_modulo_cabe_en_su_pastilla_en_los_cinco_idiomas() {
+        // EL CARRIL PASÓ DE 96 A 108 POR LA LETRA NUEVA, y nada lo vigilaba: la
+        // mutación que lo devolvía a 96 sobrevivía a la batería entera. El rótulo
+        // se pinta con `painter.text` sin recorte, así que el arnés de recortes no
+        // lo ve salirse — se monta encima del borde de la pastilla y ya.
+        //
+        // Se mide lo que pinta producción: la pastilla es el carril menos 8 por
+        // lado (`shrink2(vec2(8.0, 3.0))` en el carril), el rótulo va a
+        // `FS_CAPTION` y el del módulo activo en peso Medio, que es el más ancho.
+        // Y en los cinco idiomas, porque el más largo no es el español:
+        // «Einstellungen», «Configuração».
+        let _t = turno_del_acento();
+        let _i = i18n::turno_del_idioma();
+        let previo = i18n::lang();
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let pastilla = RAIL_W - 16.0;
+        let mut malos = Vec::new();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                for l in i18n::Lang::ALL {
+                    i18n::set(l);
+                    for v in View::ALL {
+                        let ancho = ui.fonts(|f| {
+                            f.layout_no_wrap(
+                                v.label().to_string(),
+                                theme::fuente(theme::Peso::Medio, theme::FS_CAPTION),
+                                egui::Color32::WHITE,
+                            )
+                            .size()
+                            .x
+                        });
+                        // Dos píxeles de aire por lado como mínimo: menos, y la
+                        // primera y la última letra tocan la curva del radio.
+                        if ancho + 4.0 > pastilla {
+                            malos.push(format!("{l:?} «{}» {ancho:.0} px", v.label()));
+                        }
+                    }
+                }
+            });
+        });
+        i18n::set(previo);
+        assert!(
+            malos.is_empty(),
+            "rótulos que no caben en la pastilla de {pastilla:.0} px: {}",
+            malos.join(", ")
+        );
+    }
+
     pub(super) fn pintura(
         ancho: f32,
         add: impl Fn(&mut egui::Ui),
@@ -17678,7 +17967,7 @@ mod layout {
             }
             (alto, recortado, saltos)
         };
-        let linea = theme::linea(theme::FS_FOOTNOTE);
+        let linea = theme::linea(theme::FS_BODY);
         let (a, _, saltos) = medir(pdf);
         let (b, _, _) = medir(corta);
         assert!(a <= 2.0 * linea + 2.0, "el adelanto del PDF ocupa {a} px, más de dos renglones");
@@ -17773,7 +18062,7 @@ mod layout {
         let etiqueta = COL - FILA_CONTROL_MIN.max(COL * (1.0 - FILA_ETIQUETA)) - GAP;
         for (ancho, ops) in [
             (180.0, vec!["Activado", "Apagado"]),
-            (300.0, vec!["Oscuro", "Claro", "Del sistema"]),
+            (300.0, vec!["Gris", "Claro", "Del sistema"]),
             (360.0, vec!["Esmeralda", "Cian", "Violeta", "Magenta", "Grafito"]),
         ] {
             let (ultima, _) = pintura_en_fila(COL, ancho, &ops, ops.len() - 1);
@@ -17816,7 +18105,7 @@ mod layout {
             for (ancho, opciones) in [
                 (180.0_f32, &["Activado", "Apagado"][..]),
                 (270.0, &["Conciso", "Equilibrado", "Detallado"][..]),
-                (240.0, &["Oscuro", "Claro", "Del sistema"][..]),
+                (240.0, &["Gris", "Claro", "Del sistema"][..]),
             ] {
                 for activo in 0..opciones.len() {
                     let (p, textos) = pintura_en_fila(col, ancho, opciones, activo);
@@ -18029,7 +18318,7 @@ mod layout {
             for (ancho, opciones) in [
                 (360.0_f32, &["Español", "English", "Português", "Français", "Deutsch"][..]),
                 (300.0, &["Esmeralda", "Cian", "Violeta", "Magenta"][..]),
-                (240.0, &["Oscuro", "Claro", "Del sistema"][..]),
+                (240.0, &["Gris", "Claro", "Del sistema"][..]),
             ] {
                 let (p, textos) = pintura_en_fila(col, ancho, opciones, opciones.len() - 1);
                 let derecha = textos
@@ -18119,14 +18408,14 @@ mod layout {
                     segmentado(ui, "tono", 270.0, &["Conciso", "Equilibrado", "Detallado"], 1);
                 });
                 fila(ui, "Tema", None, true, |ui| {
-                    segmentado(ui, "tema", 240.0, &["Oscuro", "Claro", "Del sistema"], 0);
+                    segmentado(ui, "tema", 240.0, &["Gris", "Claro", "Del sistema"], 0);
                 });
             });
         });
         assert_eq!(pildoras.len(), 2, "tienen que pintarse dos píldoras, una por control");
         // Cada píldora tiene que cubrir el texto de SU opción puesta. Se emparejan
         // por altura: la de Tema es la de abajo.
-        for (etiqueta, buscar) in [("Personalidad", "Equilibrado"), ("Tema", "Oscuro")] {
+        for (etiqueta, buscar) in [("Personalidad", "Equilibrado"), ("Tema", "Gris")] {
             let (_, t) = textos
                 .iter()
                 .find(|(s, _)| s == buscar)
@@ -18157,7 +18446,7 @@ mod layout {
         for (ancho, opciones) in [
             (180.0_f32, &["Activado", "Apagado"][..]),
             (270.0, &["Conciso", "Equilibrado", "Detallado"][..]),
-            (240.0, &["Oscuro", "Claro", "Del sistema"][..]),
+            (240.0, &["Gris", "Claro", "Del sistema"][..]),
         ] {
             for activo in 0..opciones.len() {
                 let (p, textos) = pintura_segmentado(ancho, opciones, activo);
@@ -18189,7 +18478,7 @@ mod layout {
         for (ancho, opciones) in [
             (180.0_f32, &["Activado", "Apagado"][..]),
             (270.0, &["Conciso", "Equilibrado", "Detallado"][..]),
-            (240.0, &["Oscuro", "Claro", "Del sistema"][..]),
+            (240.0, &["Gris", "Claro", "Del sistema"][..]),
             (300.0, &["Esmeralda", "Cian", "Violeta", "Magenta"][..]),
         ] {
             for activo in 0..opciones.len() {
@@ -18515,7 +18804,7 @@ mod layout {
         };
         let explicacion = rect(sub);
         // Que el caso sea el de verdad: si no envuelve a tres, no prueba nada.
-        let linea = theme::linea(theme::FS_CAPTION);
+        let linea = theme::linea(theme::FS_FOOTNOTE);
         assert!(explicacion.height() > 2.5 * linea, "no envolvió a tres líneas: {}", explicacion.height());
         let siguiente = rect("Fila siguiente");
         // El separador de la primera fila: la línea horizontal que pasa entre
@@ -18581,17 +18870,72 @@ mod layout {
         // Tres opciones en el mismo ancho que dos: cada una más estrecha, pero el
         // grupo entero ocupa lo mismo — que es lo que hace que dos filas
         // consecutivas con segmentados distintos queden alineadas.
+        //
+        // 300 Y NO 240, QUE ES LO QUE PEDÍA ESTA PRUEBA: desde la escala del
+        // 13-nov «Equilibrado» mide 70 px y pide 90 con su aire, así que tres
+        // opciones no caben en 240 y el control crece hasta que caben —ver
+        // abajo—. La igualdad vale mientras lo pedido alcance, y 300 alcanza.
         let dos = measure(400.0, |ui| {
-            segmentado(ui, "dos", 240.0, &["Activado", "Apagado"], 0);
+            segmentado(ui, "dos", 300.0, &["Activado", "Apagado"], 0);
         });
         let tres = measure(400.0, |ui| {
-            segmentado(ui, "tres", 240.0, &["Conciso", "Equilibrado", "Detallado"], 1);
+            segmentado(ui, "tres", 300.0, &["Conciso", "Equilibrado", "Detallado"], 1);
         });
         assert!(
             (dos.width() - tres.width()).abs() < 4.0,
             "no ocupan lo mismo: {} vs {}",
             dos.width(),
             tres.width()
+        );
+    }
+
+    #[test]
+    fn el_segmentado_crece_hasta_que_cabe_su_rotulo_mas_ancho() {
+        // LO QUE EL ANCHO PEDIDO YA NO DECIDE SOLO. Cada sitio de llamada pasaba un
+        // número afinado a ojo para sus rótulos en español; con otra letra, otro
+        // tamaño u otro idioma se quedaba corto y el texto se cortaba dentro de
+        // su opción. Ahora el control mide: pidiéndole 120 para tres opciones
+        // —40 por cabeza, donde no cabe ni «Conciso»— tiene que salir más ancho
+        // que lo pedido, y cada rótulo ENTERO dentro de su opción.
+        let opciones = ["Conciso", "Equilibrado", "Detallado"];
+        // EN UN ÁMBITO DE ANCHO FIJO, que es lo único que el arnés acota de verdad:
+        // `pintura(ancho, ..)` abre una pantalla 400 px más ancha y su
+        // `set_max_width` no baja lo que `available_width` contesta. Medido al
+        // escribir esto: pidiendo 150, el control veía 550 disponibles y la prueba
+        // pasaba sin haber estrechado nada.
+        let ancho_de = |sitio: f32, pedido: f32, o: &str| {
+            let (_, textos) = pintura(sitio, |ui| {
+                ui.scope(|ui| {
+                    ui.set_width(sitio);
+                    segmentado(ui, "crece", pedido, &opciones, 0);
+                });
+            });
+            textos
+                .iter()
+                .find(|(s, _)| s == o)
+                .map(|(_, r)| r.width())
+                .unwrap_or_else(|| panic!("no se pinta «{o}»"))
+        };
+        // Lo que mide cada rótulo cuando le sobra sitio por todas partes, contra
+        // lo que mide pidiéndole al control menos de lo que necesita.
+        for o in opciones {
+            let natural = ancho_de(900.0, 600.0, o);
+            let justo = ancho_de(900.0, 120.0, o);
+            assert!(
+                (natural - justo).abs() < 0.5,
+                "«{o}» mide {natural} con sitio y {justo} pidiendo 120: se corta aunque hay 900"
+            );
+        }
+        // Y CUANDO NO HAY SITIO, SE ACORTA DENTRO DE SU OPCIÓN, no se pinta encima
+        // de la de al lado: en 150 px tres opciones tocan a menos de 50, y
+        // «Equilibrado» mide 70. (El texto de la forma sigue siendo el entero —egui
+        // guarda lo que se pidió, no lo que cupo—, así que se mide el ancho.)
+        let entero = ancho_de(900.0, 600.0, "Equilibrado");
+        let cortado = ancho_de(150.0, 120.0, "Equilibrado");
+        assert!(
+            cortado < 50.0 && cortado < entero,
+            "en una opción de menos de 50 px «Equilibrado» ocupa {cortado} y entero mide {entero}: \
+             se está pintando encima de la de al lado"
         );
     }
 
@@ -20821,7 +21165,7 @@ mod maquetado {
             // Se cuentan los caracteres DE VERDAD pintados, puntos suspensivos
             // incluidos: olvidarlos fue exactamente el error de la primera
             // versión de esta cuenta, y son los dos píxeles que desbordaban.
-            let pintado = cortado.chars().count() as f32 * theme::FS_CAPTION * 0.62 + 56.0;
+            let pintado = cortado.chars().count() as f32 * theme::FS_FOOTNOTE * 0.62 + 56.0;
             assert!(
                 pintado <= ancho + 1.0,
                 "con un carril de {ancho} px se pintarían {pintado:.0}: vuelve a desbordar"
@@ -21435,7 +21779,7 @@ mod presupuesto {
         // de encima. Tampoco se sale del final: `take` se para solo.
         let cuerpo: String = v[i..].chars().take(4000).collect();
         assert!(
-            cuerpo.contains("i18n::tr(label).to_uppercase()"),
+            cuerpo.contains("i18n::tr(label),"),
             "la baldosa de Inventario vuelve a pintar su rotulo sin traducir"
         );
     }
@@ -23785,10 +24129,18 @@ mod las_ocho_vistas {
     ///
     /// SIN NOMBRARLOS, que es lo que permite que un panel se vaya de la
     /// pantalla sin tirar las guardias de los demás. Un rótulo de panel se
-    /// reconoce por dos cosas que se pueden medir: está a la misma x que los
-    /// otros de su columna —el icono de delante lo sangra, y las etiquetas de
-    /// las filas van más a la izquierda— y va entero en versalitas, que es lo
-    /// que hace `theme::instrument_label`.
+    /// reconoce por dónde está: a la misma x que los otros de su columna —el
+    /// icono de delante lo sangra 23 px, y las etiquetas de las filas van más a
+    /// la izquierda—.
+    ///
+    /// ANTES SE PEDÍA ADEMÁS QUE FUERA ENTERO EN MAYÚSCULAS, que era lo que
+    /// hacía `theme::rotulo` cuando se llamaba `instrument_label`. Desde la
+    /// auditoría del 13-nov los rótulos van en minúscula y esa segunda seña
+    /// dejó de existir: con ella puesta esta función devolvía la lista vacía y
+    /// la guardia de «Profundidad del fondo» fallaba diciendo que «el arnés no
+    /// ve la columna entera», que no era lo que pasaba. Queda la x, que es la
+    /// que de verdad los distingue: comprobado imprimiendo la lista, salen los
+    /// cinco paneles de la columna y nada más.
     fn rotulos_de_su_columna(
         t: &[(String, egui::Rect, egui::Rect)],
         titulo: egui::Rect,
@@ -23796,9 +24148,7 @@ mod las_ocho_vistas {
         let mut r: Vec<(String, egui::Rect)> = t
             .iter()
             .filter(|(s, r, _)| {
-                (r.left() - titulo.left()).abs() < 1.0
-                    && s.chars().any(|c| c.is_alphabetic())
-                    && *s == s.to_uppercase()
+                (r.left() - titulo.left()).abs() < 1.0 && s.chars().any(|c| c.is_alphabetic())
             })
             .map(|(s, r, _)| (s.clone(), *r))
             .collect();
@@ -23846,12 +24196,12 @@ mod las_ocho_vistas {
         let t = pinta(View::Configuracion, 1136.0, ALTO_ENTERO);
         println!();
         println!("  {:<28} {:>7} {:>7} {:>7}", "panel", "formas", "desde", "hasta");
-        for cabeza in ["MODELO Y COMPORTAMIENTO", "CLAVES API"] {
+        for cabeza in ["Modelo y comportamiento", "Claves API"] {
             let rotulos = rotulos_de_su_columna(&t, donde(&t, cabeza));
             // El borde entre las dos columnas: lo que empieza a la izquierda
             // del primer rótulo de la derecha, menos su sangría, es de la otra.
-            let corte = donde(&t, "CLAVES API").left() - 40.0;
-            let izquierda = cabeza != "CLAVES API";
+            let corte = donde(&t, "Claves API").left() - 40.0;
+            let izquierda = cabeza != "Claves API";
             for (i, (nombre, r)) in rotulos.iter().enumerate() {
                 let hasta = rotulos.get(i + 1).map(|(_, s)| s.top()).unwrap_or(f32::INFINITY);
                 // Seis píxeles de margen hacia arriba: lo que el panel lleva en
@@ -23923,7 +24273,7 @@ mod las_ocho_vistas {
         //
         // Y se pinta ALTO: a 820 esta fila cae bajo el pliegue y no existe.
         let t = pinta(View::Configuracion, 1136.0, ALTO_ENTERO);
-        let interfaz = donde(&t, "INTERFAZ");
+        let interfaz = donde(&t, "Interfaz");
         let cristal = donde(&t, "Profundidad del fondo");
         let rotulos = rotulos_de_su_columna(&t, interfaz);
         let siguiente = rotulos
@@ -23940,6 +24290,39 @@ mod las_ocho_vistas {
             siguiente,
             rotulos.iter().map(|(s, r)| format!("{s}@{:.0}", r.top())).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn el_tema_y_el_acento_se_leen_enteros_en_configuracion() {
+        // LA FILA DE VERDAD, NO UNA COPIA. Las pruebas de `layout` que miden el
+        // segmentado del tema pintan su propia fila —`fila` con tres opciones a
+        // 240 px— y producción pinta `doble_fila` con cuatro. Si la fila real
+        // truncara, aquellas seguirían en verde midiendo la suya: lo señaló la
+        // revisión de la fase 0, y es exactamente la trampa de «la prueba de
+        // maquetación mide su propia copia».
+        //
+        // CÓMO SE SABE QUE UN RÓTULO SALE ENTERO sin preguntarle a la fuente: el
+        // texto de la forma es siempre el pedido —egui guarda lo que se pidió, no
+        // lo que cupo—, así que se compara su ANCHO a 1136 de ventana, que es la
+        // más estrecha en la que Configuración va a dos columnas en este arnés,
+        // con el que tiene a 2400, donde sobra sitio. Si a 1136 mide menos, es
+        // que se ha truncado.
+        let estrecha = pinta(View::Configuracion, 1136.0, ALTO_ENTERO);
+        let ancha = pinta(View::Configuracion, 2400.0, ALTO_ENTERO);
+        let etiquetas: Vec<&str> = theme::Mode::ALL
+            .iter()
+            .map(|m| m.label())
+            .chain(theme::PALETAS.iter().map(|p| p.nombre))
+            .collect();
+        assert_eq!(etiquetas.len(), 9, "cuatro temas y cinco acentos");
+        for e in etiquetas {
+            let (a, b) = (donde(&estrecha, e).width(), donde(&ancha, e).width());
+            assert!(
+                (a - b).abs() < 0.5,
+                "«{e}» mide {a:.0} px a 1136 de ventana y {b:.0} con sitio de sobra: \
+                 en Configuración sale truncado"
+            );
+        }
     }
 }
 
