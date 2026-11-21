@@ -481,6 +481,7 @@ pub const FRASES: &[Frase] = &[
         "Ouvre Lucy au moins une fois pour créer la DB, ou lance-la depuis le même utilisateur.",
         "Öffne Lucy mindestens einmal, um die DB anzulegen, oder starte als derselbe Benutzer.",
     ),
+    f!("Acción", "Action", "Ação", "Action", "Aktion"),
     f!("Activadas", "On", "Ativadas", "Activées", "Ein"),
     f!("Activado", "On", "Ativado", "Activé", "Ein"),
     f!("Activo", "On", "Ativo", "Actif", "Ein"),
@@ -593,6 +594,13 @@ pub const FRASES: &[Frase] = &[
         "Los geht’s",
     ),
     f!("Artefactos", "Artifacts", "Artefactos", "Artefacts", "Artefakte"),
+    f!(
+        "Atajos de teclado",
+        "Keyboard shortcuts",
+        "Atalhos de teclado",
+        "Raccourcis clavier",
+        "Tastenkürzel",
+    ),
     f!("Atención", "Warning", "Atenção", "Attention", "Achtung"),
     f!("Auditoría", "Audit", "Auditoria", "Audit", "Audit"),
     f!(
@@ -730,7 +738,22 @@ pub const FRASES: &[Frase] = &[
         "Guten Tag",
     ),
     f!("Buenos días", "Good morning", "Bom dia", "Bonjour", "Guten Morgen"),
+    f!(
+        "Busca una conversación, una pantalla o una acción…",
+        "Search a conversation, a screen or an action…",
+        "Pesquise uma conversa, um ecrã ou uma ação…",
+        "Rechercher une conversation, un écran ou une action…",
+        "Ein Gespräch, eine Ansicht oder eine Aktion suchen…",
+    ),
     f!("Buscando…", "Searching…", "A procurar…", "Recherche…", "Suche läuft…"),
+    f!("Buscar", "Search", "Pesquisar", "Rechercher", "Suchen"),
+    f!(
+        "Buscar conversaciones, pantallas y acciones",
+        "Search conversations, screens and actions",
+        "Pesquisar conversas, ecrãs e ações",
+        "Rechercher des conversations, des écrans et des actions",
+        "Gespräche, Ansichten und Aktionen suchen",
+    ),
     f!(
         "Buscar duplicados",
         "Find duplicates",
@@ -865,6 +888,13 @@ pub const FRASES: &[Frase] = &[
     ),
     f!("Cerrar", "Close", "Fechar", "Fermer", "Schließen"),
     f!(
+        "Cerrar la conversación — queda en el historial",
+        "Close the conversation — it stays in the history",
+        "Fechar a conversa — fica no histórico",
+        "Fermer la conversation — elle reste dans l'historique",
+        "Gespräch schließen — es bleibt im Verlauf",
+    ),
+    f!(
         "Cerrar terminal",
         "Close terminal",
         "Fechar terminal",
@@ -946,6 +976,13 @@ pub const FRASES: &[Frase] = &[
         "Verificar se responde e com que sistema",
         "Vérifier qu'elle répond et avec quel système",
         "Erreichbarkeit und System prüfen",
+    ),
+    f!(
+        "Con la caja vacía, ejecutar el paso que espera (si no lo marcó el guardarraíl)",
+        "With the box empty, run the waiting step (unless the guardrail flagged it)",
+        "Com a caixa vazia, executar o passo pendente (se o guarda-corpos não o marcou)",
+        "Avec la zone vide, exécuter l'étape en attente (sauf si le garde-fou l'a signalée)",
+        "Bei leerem Feld den wartenden Schritt ausführen (sofern die Leitplanke ihn nicht markiert hat)",
     ),
     f!("Conciso", "Concise", "Conciso", "Concis", "Knapp"),
     f!("Conectado", "Connected", "Ligado", "Connecté", "Verbunden"),
@@ -1172,6 +1209,13 @@ pub const FRASES: &[Frase] = &[
         "Desde a análise anterior",
         "Depuis l'analyse précédente",
         "Seit dem letzten Scan",
+    ),
+    f!(
+        "Desde la caja, rechazar el paso que espera",
+        "From the box, reject the waiting step",
+        "A partir da caixa, rejeitar o passo pendente",
+        "Depuis la zone de saisie, refuser l'étape en attente",
+        "Im Eingabefeld den wartenden Schritt ablehnen",
     ),
     f!(
         "Desinstalar: borra la carpeta del skill",
@@ -1682,6 +1726,13 @@ pub const FRASES: &[Frase] = &[
         "Cet instantané devient la nouvelle ligne de base",
         "Diese Aufnahme wird die neue Baseline",
     ),
+    f!(
+        "Esta hoja de atajos",
+        "This shortcut sheet",
+        "Esta folha de atalhos",
+        "Cette fiche de raccourcis",
+        "Diese Kürzelübersicht",
+    ),
     f!("Estado", "Status", "Estado", "État", "Status"),
     f!(
         "Este comando no admite respuestas: WinRM no deja escribirle una vez lanzado. Detenlo y vuelve a lanzarlo sin la parte interactiva.",
@@ -1979,6 +2030,7 @@ pub const FRASES: &[Frase] = &[
     ),
     f!("Instalar…", "Install…", "Instalar…", "Installer…", "Installieren…"),
     f!("Interfaz", "Interface", "Interface", "Interface", "Oberfläche"),
+    f!("Intro", "Enter", "Enter", "Entrée", "Eingabe"),
     f!("Inventario", "Inventory", "Inventário", "Inventaire", "Bestand"),
     f!(
         "La búsqueda semántica necesita Ollama con un modelo de embeddings (ollama pull nomic-embed-text).",
@@ -2440,6 +2492,13 @@ pub const FRASES: &[Frase] = &[
         "Seitenleiste einblenden",
     ),
     f!(
+        "Mostrar u ocultar el lateral",
+        "Show or hide the sidebar",
+        "Mostrar ou ocultar a barra lateral",
+        "Afficher ou masquer le panneau latéral",
+        "Seitenleiste ein- oder ausblenden",
+    ),
+    f!(
         "N/S {serie}",
         "S/N {serie}",
         "N/S {serie}",
@@ -2448,6 +2507,13 @@ pub const FRASES: &[Frase] = &[
     ),
     f!("NVIDIA Flagship", "NVIDIA Flagship", "NVIDIA de Topo", "NVIDIA Flagship", "NVIDIA Flagship"),
     f!("NVIDIA Máximo", "NVIDIA Max", "NVIDIA Máximo", "NVIDIA Maximum", "NVIDIA Maximum"),
+    f!(
+        "Nada coincide.",
+        "Nothing matches.",
+        "Nada corresponde.",
+        "Aucun résultat.",
+        "Keine Treffer.",
+    ),
     f!(
         "Nada ejecutado aún",
         "Nothing run yet",
@@ -2843,6 +2909,7 @@ pub const FRASES: &[Frase] = &[
         "Trier par cette colonne",
         "Nach dieser Spalte sortieren",
     ),
+    f!("Pantalla", "Screen", "Ecrã", "Écran", "Ansicht"),
     f!(
         "Para antes del siguiente: {motivo}",
         "Stops before the next one: {motivo}",
@@ -5214,6 +5281,7 @@ mod tests {
         include_str!("vista_workspace.rs"),
         include_str!("carril_lucy.rs"),
         include_str!("lateral.rs"),
+        include_str!("atajos.rs"),
     ];
 
     /// Los fuentes SIN los módulos de test, pegados.

@@ -144,6 +144,8 @@ pub enum Icon {
     Network,
     /// `help-circle` — la ayuda de cada módulo.
     Help,
+    /// `search` — el buscador de Ctrl+K.
+    Search,
 }
 
 impl Icon {
@@ -420,6 +422,7 @@ impl Icon {
                 Seg::Curve(&[(12.0, 13.5), (12.0, 12.8), (12.3, 12.0), (13.0, 12.0)]),
                 Seg::Arc((12.07, 9.57), 2.6, 69.0, -142.8),
             ],
+            Self::Search => &[Seg::Circle((10.0, 10.0), 7.0), Seg::Path(&[(21.0, 21.0), (15.0, 15.0)])],
         }
     }
 
@@ -439,7 +442,7 @@ impl Icon {
         Self::ChevronDown, Self::ChevronRight, Self::Clip, Self::Mic, Self::ArrowUp, Self::Plus,
         Self::Close, Self::Copy, Self::Desktop, Self::Server, Self::Pencil,
         Self::Minimize, Self::Maximize, Self::Restore, Self::Pause, Self::Play,
-        Self::Cpu, Self::Ram, Self::Disk, Self::Network, Self::Help,
+        Self::Cpu, Self::Ram, Self::Disk, Self::Network, Self::Help, Self::Search,
     ];
 }
 

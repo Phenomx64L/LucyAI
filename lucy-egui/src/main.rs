@@ -31,6 +31,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod archivo;
+mod atajos;
 mod avatar;
 mod drain;
 mod i18n;
@@ -6731,6 +6732,10 @@ struct App {
     /// El lateral, plegado. Se guarda: es una preferencia de quien mira, como el
     /// panel del plan plegado.
     lateral_plegado: bool,
+    /// El buscador de Ctrl+K. Ver `atajos.rs`.
+    buscador: atajos::Buscador,
+    /// La hoja de atajos de Ctrl+/, abierta.
+    hoja_abierta: bool,
     /// Por donde vuelven los adjuntos que se leyeron en otro hilo, con el UID de
     /// la pestaña a la que pertenecen.
     ///
@@ -8076,6 +8081,8 @@ impl App {
                 _ => archivo::Archivo::en_memoria(),
             },
             borrar_pendiente: None,
+            buscador: atajos::Buscador::default(),
+            hoja_abierta: false,
             lateral_plegado: storage
                 .and_then(|s| s.get_string(K_LATERAL_PLEGADO))
                 .and_then(|v| v.parse().ok())
@@ -9230,6 +9237,10 @@ impl App {
     pub(crate) fn fotograma(&mut self, ctx: &egui::Context) {
         let now = Instant::now();
         self.last = now;
+        // LOS ATAJOS, LO PRIMERO: un campo de texto con el foco borra con Ctrl+K y
+        // Ctrl+W, y el Intro de la caja manda el mensaje. Lo que es de los atajos
+        // se quita de la cola antes de que se pinte ningún campo. Ver `atajos.rs`.
+        self.atajos(ctx);
 
         // ── La ventana se vigila su propio tamaño ────────────────────────────
         //
@@ -9831,6 +9842,8 @@ impl App {
                 View::Configuracion => self.configuracion(ui),
             }
         });
+        self.pinta_buscador(ctx);
+        self.pinta_hoja_de_atajos(ctx);
     }
 }
 

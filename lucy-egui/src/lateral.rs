@@ -261,6 +261,19 @@ impl App {
         if self.fila_lateral(ui, icons::Icon::Plus, i18n::tr("Nueva conversación"), false, theme::txt()).clicked() {
             self.nueva_conversacion();
         }
+        // EL BUSCADOR TIENE FILA, y no solo atajo: un atajo que no se ve en ningún
+        // sitio no lo descubre nadie. La tecla va a la derecha, en tenue.
+        let r = self.fila_lateral(ui, icons::Icon::Search, i18n::tr("Buscar"), self.buscador.abierto, theme::txt2());
+        ui.painter().text(
+            egui::pos2(r.rect.right() - 12.0, r.rect.center().y),
+            egui::Align2::RIGHT_CENTER,
+            atajos::Atajo::Buscar.tecla(),
+            theme::fuente(theme::Peso::Normal, theme::FS_CAPTION),
+            theme::faint(),
+        );
+        if r.clicked() {
+            self.abre_el_buscador();
+        }
         ui.add_space(10.0);
 
         let ahora = ahora_epoch();
@@ -769,7 +782,7 @@ mod tests {
         };
         // Arriba «nueva», luego las conversaciones con su grupo, la cerrada en
         // el suyo, y debajo de todo el equipo y Configuración.
-        assert!(y("Nueva conversación") < y("Hoy"));
+        assert!(y("Nueva conversación") < y("Buscar") && y("Buscar") < y("Hoy"), "falta la fila del buscador");
         assert!(y("Hoy") < y("los servicios"));
         assert!(y("los servicios") < y("Antes") && y("Antes") < y("la vieja"));
         assert!(y("la vieja") < y("Este equipo"), "las herramientas no van debajo");
