@@ -93,11 +93,21 @@ pub(crate) enum Derecha {
 /// tiene el mismo agujero latente y hoy se libra solo porque nadie abre Terminal
 /// IA en el primer fotograma. Un fotograma sin carril no se ve —la ventana se
 /// está curando en ese mismo frame— y es lo que impide que el ancho malo nazca.
+///
+/// ── EL PANEL DE TRABAJO, SOLO CON ALGO DENTRO ───────────────────────────────
+///
+/// `ws_con_algo` es si alguna de sus pestañas tiene qué enseñar (ver
+/// `App::pestanas_del_panel`). Sin nada, el panel no se abre: eran 373 px que
+/// decían «Sin plan todavía» desde el primer segundo, al lado de una
+/// conversación que todavía no había pedido nada (hallazgo de la auditoría
+/// UI/UX: «Plan, Ejecución, Trace, Artefactos y Prompt, abiertos desde el
+/// primer segundo»).
 pub(crate) fn carril_derecho(
     v: View,
     ancho_ventana: f32,
     alto_ventana: f32,
     ws_plegado: bool,
+    ws_con_algo: bool,
     lucy_plegada: bool,
 ) -> Derecha {
     if ventana_enana(ancho_ventana, alto_ventana) {
@@ -106,7 +116,7 @@ pub(crate) fn carril_derecho(
     // Terminal IA se queda con su workspace, plegado o no: la conversación ya
     // está en el centro de esa vista y Lucy al lado sería Lucy junto a Lucy.
     if v == View::TerminalIa {
-        return if ws_plegado { Derecha::Nada } else { Derecha::Workspace };
+        return if ws_plegado || !ws_con_algo { Derecha::Nada } else { Derecha::Workspace };
     }
     if lucy_plegada {
         Derecha::LucyPlegada

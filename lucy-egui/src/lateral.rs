@@ -880,6 +880,81 @@ mod tests {
     }
 
     #[test]
+    fn el_panel_de_trabajo_solo_se_abre_con_algo_y_solo_con_lo_que_tiene() {
+        let _t = crate::layout::turno_del_acento();
+        let _i = i18n::turno_del_idioma();
+        let previo = i18n::lang();
+        i18n::set(i18n::Lang::Es);
+        let con = |preparar: &dyn Fn(&mut App)| {
+            let mut app = app_con_dos();
+            app.view = View::TerminalIa;
+            app.tab = 0;
+            preparar(&mut app);
+            ventana(&mut app).into_iter().map(|(s, _)| s).collect::<Vec<_>>()
+        };
+        let empieza = |t: &[String], p: &str| t.iter().any(|s| s.starts_with(p));
+        let traza = |app: &mut App| {
+            let _ = app.tabs[0].ws.trace_push(lucy_core::agent::TraceEntry {
+                phase: "info".into(),
+                label: "Respuesta completa".into(),
+                ..Default::default()
+            });
+        };
+
+        // SIN NADA, NO HAY PANEL: ni su estado vacío ni sus pestañas.
+        let vacio = con(&|_| {});
+        assert!(!empieza(&vacio, "Sin plan todavía"), "el panel se abre vacío");
+        assert!(!empieza(&vacio, "Ejecución"), "el panel se abre vacío");
+
+        // UN PASO: sale el panel, con la pestaña del plan y sin las vacías.
+        let con_plan = con(&|app| {
+            let _ = app.tabs[0].ws.plan_append(lucy_core::agent::PlanStep {
+                label: "Ejecutar (EXECUTE)".into(),
+                detail: "Get-Service".into(),
+                ..Default::default()
+            });
+        });
+        assert!(empieza(&con_plan, "Plan  1"), "con un paso no sale la pestaña del plan");
+        for vacia in ["Ejecución", "Artefactos", "Trace", "Prompt"] {
+            assert!(!empieza(&con_plan, vacia), "se pinta «{vacia}», que está vacía");
+        }
+
+        // LA TRAZA ES DETALLE: sola, no abre el panel; con el detalle, sí.
+        assert!(!empieza(&con(&traza), "Trace"), "la traza abre el panel sin pedir el detalle");
+        let con_detalle = con(&|app| {
+            traza(app);
+            app.detalle = true;
+        });
+        assert!(empieza(&con_detalle, "Trace  1"), "con el detalle encendido no sale la traza");
+        // Y LO QUE SE VE ES LA TRAZA, no el estado vacío de la pestaña que estaba
+        // elegida —el plan, que no tiene nada—.
+        assert!(!empieza(&con_detalle, "Sin plan todavía"), "la pestaña elegida se quedó en una vacía");
+
+        // PLEGADO, el botón de la barra solo si hay algo detrás.
+        let plegado_vacio = con(&|app| app.ws_plegado = true);
+        assert!(!empieza(&plegado_vacio, "Plan ▸"), "el botón del plan abre un panel que no tiene nada");
+        let plegado_con_plan = con(&|app| {
+            app.ws_plegado = true;
+            let _ = app.tabs[0].ws.plan_append(lucy_core::agent::PlanStep {
+                label: "Ejecutar (EXECUTE)".into(),
+                detail: "Get-Service".into(),
+                ..Default::default()
+            });
+        });
+        assert!(empieza(&plegado_con_plan, "Plan ▸ 1"), "plegado con un plan, no hay cómo volver a abrirlo");
+        i18n::set(previo);
+    }
+
+    #[test]
+    fn el_detalle_sigue_como_estaba_al_reiniciar() {
+        let mut app = app_con_dos();
+        app.detalle = true;
+        let mut almacen = Almacen::default();
+        eframe::App::save(&mut app, &mut almacen);
+        assert!(App::new_con(Some(&almacen), false).detalle);
+    }
+
+    #[test]
     fn el_lateral_plegado_sigue_plegado_al_reiniciar() {
         let mut app = app_con_dos();
         app.lateral_plegado = true;

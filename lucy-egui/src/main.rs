@@ -7029,6 +7029,9 @@ struct App {
     /// no se están usando — y el mínimo existe porque por debajo el panel deja
     /// de servir, no porque nadie quiera menos.
     ws_plegado: bool,
+    /// El nivel de detalle del agente: con él, el panel de trabajo enseña además
+    /// «Trace» y «Prompt». Ctrl+O. Ver `pestanas_del_panel`.
+    detalle: bool,
     /// Si la caja de escribir tenía el foco al terminar el fotograma anterior.
     ///
     /// Lo lee la tarjeta de aprobación para decidir si un Esc era para ella, y
@@ -7665,6 +7668,8 @@ const K_SPEND: &str = "lucy.spend_limit";
 const K_REDACTA: &str = "lucy.redacta_avisos";
 /// Si el carril de la derecha está plegado.
 const K_WS_PLEGADO: &str = "lucy.ws_plegado";
+/// Si el panel de trabajo enseña el detalle del agente (Trace y Prompt).
+const K_DETALLE: &str = "lucy.detalle";
 /// Si el carril de Lucy está plegado, y cuánto mide.
 ///
 /// APARTE DE LAS DEL WORKSPACE aunque los dos sean «el carril de la derecha»:
@@ -8280,6 +8285,10 @@ impl App {
             caja_con_foco: false,
             ws_plegado: storage
                 .and_then(|s| s.get_string(K_WS_PLEGADO))
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(false),
+            detalle: storage
+                .and_then(|s| s.get_string(K_DETALLE))
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(false),
             // ABIERTO DE SERIE. Un copiloto que hay que ir a buscar la primera
@@ -9173,6 +9182,7 @@ impl eframe::App for App {
         storage.set_string(K_SPEND, self.spend_limit.to_string());
         storage.set_string(K_REDACTA, lucy_core::redacta::activa().to_string());
         storage.set_string(K_WS_PLEGADO, self.ws_plegado.to_string());
+        storage.set_string(K_DETALLE, self.detalle.to_string());
         storage.set_string(K_LUCY_PLEGADA, self.lucy_plegada.to_string());
         storage.set_string(K_LUCY_WIDTH, self.lucy_width.to_string());
         storage.set_string(K_LANG, i18n::lang().clave().to_string());
@@ -9553,7 +9563,7 @@ impl App {
                         // EL PLAN PLEGADO SE VUELVE A ABRIR DESDE AQUÍ. Vivía en una fila
                         // propia encima del hilo, junto al título «Terminal IA», y esa
                         // fila ya no existe. Ver `boton_del_plan`.
-                        if self.view == View::TerminalIa && self.ws_plegado {
+                        if self.view == View::TerminalIa && self.ws_plegado && !self.pestanas_del_panel().is_empty() {
                             ui.add_space(8.0);
                             self.boton_del_plan(ui);
                         }
@@ -9651,6 +9661,7 @@ impl App {
             pantalla.width(),
             pantalla.height(),
             self.ws_plegado,
+            !self.pestanas_del_panel().is_empty(),
             self.lucy_plegada,
         );
         if derecha == carril_lucy::Derecha::Workspace {
@@ -14033,7 +14044,41 @@ impl App {
     }
 
 
+    /// Las pestañas del panel de trabajo que tienen algo que enseñar, en su orden.
+    ///
+    /// ── LAS VACÍAS NO SE PINTAN ─────────────────────────────────────────────
+    ///
+    /// Eran cinco pestañas abiertas siempre, y cuatro de ellas casi siempre con
+    /// su estado vacío. Ahora sale la que tiene algo; si no tiene ninguna, el
+    /// panel no se abre (`carril_derecho`).
+    ///
+    /// «Trace» y «Prompt» SON DETALLE, no trabajo: qué pensó el agente y qué se
+    /// le mandó. Salen solo con el nivel de detalle encendido (Ctrl+O), como en
+    /// las aplicaciones con las que se comparó Lucy, donde cuánto del trabajo
+    /// del agente se ve es un ajuste de densidad y no dos pestañas fijas.
+    fn pestanas_del_panel(&self) -> Vec<WsTab> {
+        let t = &self.tabs[self.tab];
+        WsTab::ALL
+            .into_iter()
+            .filter(|w| match w {
+                WsTab::Plan => !t.ws.plan.is_empty() || !t.ws.forks.is_empty(),
+                WsTab::Exec => !t.ws.exec.is_empty(),
+                WsTab::Artifacts => !t.ws.artifacts.is_empty(),
+                WsTab::Trace => self.detalle && !t.ws.trace.is_empty(),
+                WsTab::Prompt => self.detalle && t.prompt.is_some(),
+            })
+            .collect()
+    }
+
     fn workspace(&mut self, ui: &mut egui::Ui) {
+        let visibles = self.pestanas_del_panel();
+        // La elegida ya no tiene nada —se limpió el panel, o se apagó el
+        // detalle—: se pasa a la primera que sí.
+        if !visibles.contains(&self.ws_tab) {
+            if let Some(p) = visibles.first() {
+                self.ws_tab = *p;
+            }
+        }
         let counts = [
             self.tabs[self.tab].ws.plan.len(),
             self.tabs[self.tab].ws.exec.len(),
@@ -14048,7 +14093,8 @@ impl App {
         // ── pestañas ─────────────────────────────────────────────────────────
         row_align(ui, 30.0, egui::Align::Center, |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            for (i, t) in WsTab::ALL.iter().enumerate() {
+            for t in &visibles {
+                let i = WsTab::ALL.iter().position(|x| x == t).unwrap_or(0);
                 let on = self.ws_tab == *t;
                 let mut label = i18n::tr(t.label()).to_string();
                 if counts[i] > 0 {
@@ -14083,6 +14129,26 @@ impl App {
                     self.ws_tab = *t;
                 }
             }
+            // EL INTERRUPTOR DEL DETALLE, a la vista además de en Ctrl+O: un nivel
+            // que solo se cambia con una tecla no lo descubre nadie.
+            right(ui, 26.0, |ui| {
+                let b = egui::Button::new(
+                    egui::RichText::new(i18n::tr("Detalle"))
+                        .size(theme::FS_CAPTION)
+                        .color(if self.detalle { theme::acc() } else { theme::faint() }),
+                )
+                .fill(egui::Color32::TRANSPARENT)
+                .stroke(egui::Stroke::NONE);
+                if ui
+                    .add(b)
+                    .on_hover_text(i18n::tr(
+                        "Enseñar también qué pensó el agente y qué se le mandó: Trace y Prompt (Ctrl+O)",
+                    ))
+                    .clicked()
+                {
+                    self.detalle = !self.detalle;
+                }
+            });
         });
         ui.add_space(4.0);
         ui.separator();
@@ -20604,7 +20670,7 @@ mod bucle {
                 for ws in [false, true] {
                     for lu in [false, true] {
                         assert_eq!(
-                            carril_lucy::carril_derecho(v, an, al, ws, lu),
+                            carril_lucy::carril_derecho(v, an, al, ws, true, lu),
                             Derecha::Nada,
                             "{} ({an}×{al}, {que}) estrena un carril que nacerá estrangulado",
                             v.label()
@@ -20617,7 +20683,7 @@ mod bucle {
         // Y EN CUANTO LA VENTANA ES LEGAL, el carril vuelve. Sin esta mitad, la
         // prueba la pasaría un `carril_derecho` que no abriera nunca nada.
         assert_eq!(
-            carril_lucy::carril_derecho(View::Dashboard, VENTANA_MIN[0], VENTANA_MIN[1], false, false),
+            carril_lucy::carril_derecho(View::Dashboard, VENTANA_MIN[0], VENTANA_MIN[1], false, true, false),
             Derecha::Lucy,
             "en el tamaño mínimo declarado de la ventana el carril tendría que caber"
         );
@@ -20641,7 +20707,15 @@ mod bucle {
         for v in View::ALL {
             for ws in [false, true] {
                 for lu in [false, true] {
-                    let d = carril_lucy::carril_derecho(v, ANCHA, ALTA, ws, lu);
+                    let d = carril_lucy::carril_derecho(v, ANCHA, ALTA, ws, true, lu);
+                    // SIN NADA DENTRO, el panel de trabajo no se abre, plegado o no;
+                    // y fuera de Terminal IA eso no cambia nada.
+                    let vacio = carril_lucy::carril_derecho(v, ANCHA, ALTA, ws, false, lu);
+                    if v == View::TerminalIa {
+                        assert_eq!(vacio, Derecha::Nada, "el panel de trabajo se abre vacío");
+                    } else {
+                        assert_eq!(vacio, d, "{}: el panel de trabajo manda fuera de su vista", v.label());
+                    }
                     if v == View::TerminalIa {
                         assert!(
                             d == Derecha::Workspace || d == Derecha::Nada,

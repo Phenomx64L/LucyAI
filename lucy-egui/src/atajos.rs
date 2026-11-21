@@ -30,15 +30,17 @@ pub(crate) enum Atajo {
     Ajustes,
     Cerrar,
     Hoja,
+    Detalle,
 }
 
 impl Atajo {
     /// Todos, con su tecla y lo que hacen, para la hoja de atajos.
-    pub(crate) const TODOS: [(Atajo, &'static str, &'static str); 6] = [
+    pub(crate) const TODOS: [(Atajo, &'static str, &'static str); 7] = [
         (Atajo::Nueva, "Ctrl+N", "Conversación nueva"),
         (Atajo::Buscar, "Ctrl+K", "Buscar conversaciones, pantallas y acciones"),
         (Atajo::Cerrar, "Ctrl+W", "Cerrar la conversación — queda en el historial"),
         (Atajo::Lateral, "Ctrl+B", "Mostrar u ocultar el lateral"),
+        (Atajo::Detalle, "Ctrl+O", "Mostrar u ocultar el detalle del agente: Trace y Prompt"),
         (Atajo::Ajustes, "Ctrl+,", "Configuración"),
         (Atajo::Hoja, "Ctrl+/", "Esta hoja de atajos"),
     ];
@@ -57,6 +59,7 @@ impl Atajo {
             egui::Key::Comma => Atajo::Ajustes,
             egui::Key::W => Atajo::Cerrar,
             egui::Key::Slash => Atajo::Hoja,
+            egui::Key::O => Atajo::Detalle,
             _ => return None,
         })
     }
@@ -123,6 +126,7 @@ pub(crate) enum Destino {
     Nueva,
     Lateral,
     Hoja,
+    Detalle,
 }
 
 /// El buscador de Ctrl+K: abierto o no, lo escrito, y la fila elegida.
@@ -171,6 +175,7 @@ impl App {
                         self.cerrar_conversacion(self.tab);
                     }
                 }
+                Atajo::Detalle => self.detalle = !self.detalle,
                 // UNA HOJA FLOTANTE CADA VEZ: con el buscador y la hoja abiertos a la
                 // vez, el Esc cerraba el de debajo.
                 Atajo::Hoja => {
@@ -262,6 +267,14 @@ impl App {
                 if self.lateral_plegado { i18n::tr("Mostrar el lateral") } else { i18n::tr("Ocultar el lateral") },
             ),
             (Destino::Hoja, i18n::tr("Atajos de teclado")),
+            (
+                Destino::Detalle,
+                if self.detalle {
+                    i18n::tr("Ocultar el detalle del agente")
+                } else {
+                    i18n::tr("Mostrar el detalle del agente")
+                },
+            ),
         ] {
             if casa(t, busqueda) {
                 v.push((d, t.to_string()));
@@ -287,6 +300,7 @@ impl App {
             Destino::Nueva => self.nueva_conversacion(),
             Destino::Lateral => self.lateral_plegado = !self.lateral_plegado,
             Destino::Hoja => self.hoja_abierta = true,
+            Destino::Detalle => self.detalle = !self.detalle,
         }
     }
 
@@ -479,6 +493,8 @@ mod tests {
         assert_eq!(app.tab, 1);
         pulsa(&mut app, vec![tecla(egui::Key::B, true, false)]);
         assert!(app.lateral_plegado, "Ctrl+B no pliega el lateral");
+        pulsa(&mut app, vec![tecla(egui::Key::O, true, false)]);
+        assert!(app.detalle, "Ctrl+O no enciende el detalle");
         pulsa(&mut app, vec![tecla(egui::Key::Comma, true, false)]);
         assert!(app.view == View::Configuracion, "Ctrl+, no lleva a Configuración");
         pulsa(&mut app, vec![tecla(egui::Key::K, true, false)]);

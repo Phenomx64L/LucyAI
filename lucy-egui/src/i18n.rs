@@ -1232,6 +1232,7 @@ pub const FRASES: &[Frase] = &[
         "Sitzung zu einem Crystal destillieren",
     ),
     f!("Detallado", "Detailed", "Detalhado", "Détaillé", "Ausführlich"),
+    f!("Detalle", "Detail", "Detalhe", "Détail", "Details"),
     f!("Detener", "Stop", "Parar", "Arrêter", "Stoppen"),
     f!(
         "Detener el dictado",
@@ -1588,6 +1589,13 @@ pub const FRASES: &[Frase] = &[
         "Im letzten Zug haben {n} Züge dieses Gesprächs nicht gepasst: wenn du das Frühere brauchst, fasse zusammen oder öffne einen weiteren Tab.",
     ),
     f!("Encendido hace {t}", "Uptime {t}", "Ligado há {t}", "Allumé depuis {t}", "Läuft seit {t}"),
+    f!(
+        "Enseñar también qué pensó el agente y qué se le mandó: Trace y Prompt (Ctrl+O)",
+        "Also show what the agent thought and what it was sent: Trace and Prompt (Ctrl+O)",
+        "Mostrar também o que o agente pensou e o que lhe foi enviado: Trace e Prompt (Ctrl+O)",
+        "Afficher aussi ce que l'agent a pensé et ce qui lui a été envoyé : Trace et Prompt (Ctrl+O)",
+        "Auch zeigen, was der Agent gedacht hat und was ihm gesendet wurde: Trace und Prompt (Strg+O)",
+    ),
     f!("Enviar", "Send", "Enviar", "Envoyer", "Senden"),
     f!("Equilibrado", "Balanced", "Equilibrado", "Équilibré", "Ausgewogen"),
     f!(
@@ -2485,11 +2493,25 @@ pub const FRASES: &[Frase] = &[
         "Datenschutzmodus: Nichts verlässt diesen Rechner. Nur lokale Ollama-Modelle. Aus mit /privacy.",
     ),
     f!(
+        "Mostrar el detalle del agente",
+        "Show the agent's detail",
+        "Mostrar o detalhe do agente",
+        "Afficher le détail de l'agent",
+        "Details des Agenten einblenden",
+    ),
+    f!(
         "Mostrar el lateral",
         "Show the sidebar",
         "Mostrar a barra lateral",
         "Afficher le panneau latéral",
         "Seitenleiste einblenden",
+    ),
+    f!(
+        "Mostrar u ocultar el detalle del agente: Trace y Prompt",
+        "Show or hide the agent's detail: Trace and Prompt",
+        "Mostrar ou ocultar o detalhe do agente: Trace e Prompt",
+        "Afficher ou masquer le détail de l'agent : Trace et Prompt",
+        "Details des Agenten ein- oder ausblenden: Trace und Prompt",
     ),
     f!(
         "Mostrar u ocultar el lateral",
@@ -2870,6 +2892,13 @@ pub const FRASES: &[Frase] = &[
         "Ocultar detalhe",
         "Masquer le détail",
         "Details ausblenden",
+    ),
+    f!(
+        "Ocultar el detalle del agente",
+        "Hide the agent's detail",
+        "Ocultar o detalhe do agente",
+        "Masquer le détail de l'agent",
+        "Details des Agenten ausblenden",
     ),
     f!(
         "Ocultar el lateral",
