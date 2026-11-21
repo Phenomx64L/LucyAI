@@ -1,0 +1,698 @@
+//! El lateral: las conversaciones arriba y las herramientas del equipo debajo.
+//!
+//! ── LO QUE SUSTITUYE ─────────────────────────────────────────────────────────
+//!
+//! Un carril de 108 px con ocho módulos del mismo rango —Dashboard, Terminal IA,
+//! NexShell, Visor de logs, Inventario, Compliance, Memoria, Configuración—, y en
+//! Terminal IA una fila de pestañas encima del hilo. La conversación, que es el
+//! producto, era el segundo de ocho destinos (hallazgo A1 de la auditoría UI/UX
+//! del 13-nov-2026), y cerrar una pestaña la borraba (A3).
+//!
+//! Las cuatro aplicaciones con las que se comparó Lucy listan conversaciones en
+//! el lateral, con «nueva» arriba. La decisión del dueño del producto fue «el
+//! agente es la casa», con las herramientas del equipo a un clic: van debajo,
+//! bajo «Este equipo», y no desaparecen.
+//!
+//! ── LOS NOMBRES DE LAS PANTALLAS NO CAMBIAN AQUÍ ─────────────────────────────
+//!
+//! La auditoría proponía renombrarlas (Tablero, Terminal, Registro, Cumplimiento)
+//! y esa decisión sigue sin tomar. El lateral usa los de siempre — `View::label`.
+
+use super::*;
+use crate::archivo::Ficha;
+
+/// El ancho del lateral. 248: el título de una conversación son, como mucho, los
+/// 32 caracteres que deja `titles::recorta`, que a 13 px con Inter caben en unos
+/// 200 px con el punto de estado y el aire.
+pub(crate) const LATERAL_W: f32 = 248.0;
+
+/// El alto de una fila del lateral: la de una conversación y la de una pantalla.
+const FILA_W: f32 = 30.0;
+
+/// En qué grupo de fecha cae una conversación.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Grupo {
+    Hoy,
+    Ayer,
+    Semana,
+    Antes,
+}
+
+impl Grupo {
+    pub(crate) fn rotulo(self) -> &'static str {
+        match self {
+            Grupo::Hoy => i18n::tr("Hoy"),
+            Grupo::Ayer => i18n::tr("Ayer"),
+            Grupo::Semana => i18n::tr("Últimos 7 días"),
+            Grupo::Antes => i18n::tr("Antes"),
+        }
+    }
+}
+
+/// El grupo de `usada` visto desde `ahora`, los dos en segundos desde 1970.
+///
+/// POR DÍA DEL CALENDARIO Y NO POR HORAS: algo de anoche a las once es «Ayer»
+/// aunque sean las nueve de la mañana, que son diez horas. El calendario es el
+/// LOCAL —el de la barra de tareas del operador—, y `desfase` son los segundos que
+/// el huso añade a UTC; se pasa por argumento para que la cuenta sea pura.
+pub(crate) fn grupo_de(usada: i64, ahora: i64, desfase: i64) -> Grupo {
+    let dia = |t: i64| (t + desfase).div_euclid(86_400);
+    match dia(ahora) - dia(usada) {
+        d if d <= 0 => Grupo::Hoy,
+        1 => Grupo::Ayer,
+        2..=6 => Grupo::Semana,
+        _ => Grupo::Antes,
+    }
+}
+
+/// Los segundos que el huso horario local suma a UTC. Si el sistema no lo dice,
+/// cero: los grupos saldrían por el día UTC, que se equivoca en unas horas y no
+/// en lo que importa.
+fn desfase_local() -> i64 {
+    time::UtcOffset::current_local_offset()
+        .map(|o| o.whole_seconds() as i64)
+        .unwrap_or(0)
+}
+
+/// Una fila de la lista: abierta (en `tabs`) o cerrada (en el archivo).
+pub(crate) struct Entrada {
+    /// Índice en `tabs` si está abierta.
+    pub abierta: Option<usize>,
+    pub id: String,
+    pub titulo: String,
+    pub usada: i64,
+}
+
+/// Abiertas y cerradas, juntas, de la más reciente a la más antigua.
+///
+/// LAS ABIERTAS NO VAN APARTE: el lateral es una lista de conversaciones, no de
+/// pestañas. Que una esté cargada en memoria es un detalle de cómo funciona Lucy,
+/// no algo que el operador tenga que pensar; lo que sí se ve es si trabaja o si
+/// espera una aprobación.
+pub(crate) fn entradas(tabs: &[ChatTab], cerradas: &[Ficha]) -> Vec<Entrada> {
+    let mut v: Vec<Entrada> = tabs
+        .iter()
+        .enumerate()
+        .map(|(i, t)| Entrada {
+            abierta: Some(i),
+            id: t.sesion.clone(),
+            titulo: if t.log.is_empty() {
+                i18n::tr("Conversación nueva").to_string()
+            } else {
+                t.title.clone()
+            },
+            usada: t.usada,
+        })
+        .collect();
+    // Una cerrada que por lo que sea también está abierta —se reabrió y el índice
+    // todavía no se ha reescrito— sale una vez, la abierta.
+    v.extend(cerradas.iter().filter(|f| !tabs.iter().any(|t| t.sesion == f.id)).map(|f| Entrada {
+        abierta: None,
+        id: f.id.clone(),
+        titulo: f.titulo.clone(),
+        usada: f.usada,
+    }));
+    v.sort_by_key(|e| std::cmp::Reverse(e.usada));
+    v
+}
+
+impl App {
+    /// La conversación en disco: lo que se guarda al cerrarla.
+    fn ficha_de(t: &ChatTab) -> (Ficha, lucy_core::session::SavedTab) {
+        // POR `Session::new`, Y NO A MANO: es ahí donde se aplican los topes —120
+        // mensajes, 20.000 caracteres por campo—, «para que lo que se prueba sea lo
+        // que se guarda». Una conversación cerrada no puede pesar más que una
+        // abierta.
+        let guardada = lucy_core::session::Session::new(
+            vec![lucy_core::session::SavedTab {
+                title: t.title.clone(),
+                msgs: t.log.iter().map(|m| m.to_saved()).collect(),
+            }],
+            0,
+        )
+        .tabs
+        .remove(0);
+        let ficha = Ficha {
+            id: t.sesion.clone(),
+            titulo: t.title.clone(),
+            creada: t.creada,
+            usada: t.usada,
+            mensajes: guardada.msgs.len(),
+        };
+        (ficha, guardada)
+    }
+
+    /// Archiva la conversación `i` antes de cerrarla. `Err` si no se pudo
+    /// guardar: entonces NO se cierra (ver `cerrar_conversacion`).
+    pub(crate) fn archiva(&mut self, i: usize) -> Result<(), String> {
+        let Some(t) = self.tabs.get(i) else { return Ok(()) };
+        // UNA CONVERSACIÓN SIN MENSAJES NO SE ARCHIVA: no hay nada que volver a
+        // encontrar, y el historial se llenaría de «Conversación nueva».
+        if t.log.is_empty() {
+            return Ok(());
+        }
+        let (ficha, guardada) = Self::ficha_de(t);
+        self.archivo.guarda(ficha, &guardada)
+    }
+
+    /// Vuelve a abrir una conversación cerrada y la pone delante.
+    ///
+    /// LO QUE VUELVE ES LO QUE SE GUARDÓ: título y mensajes. El plan no —es de
+    /// aquel turno— y el automático tampoco: `ChatTab::new` lo deja apagado, y
+    /// «un modo que ejecuta comandos sin que nadie los apruebe no puede volver
+    /// encendido solo». El gasto empieza en cero: el de entonces ya está en el
+    /// total de la sesión en la que se gastó.
+    ///
+    /// CON SU MISMO `sesion`: es el id con el que se apuntaron sus memorias y su
+    /// cristal, así que lo que aprenda ahora cuelga de la misma conversación, y no
+    /// se destila dos veces.
+    pub(crate) fn reabre(&mut self, id: &str) {
+        let Some(guardada) = self.archivo.carga(id) else {
+            let m = i18n::tr("No se pudo abrir esa conversación: su fichero falta o no se entiende.");
+            self.di(m);
+            return;
+        };
+        let creada = self
+            .archivo
+            .fichas()
+            .iter()
+            .find(|f| f.id == id)
+            .map(|f| f.creada)
+            .unwrap_or_else(ahora_epoch);
+        let mut c = ChatTab::new(self.tabs_opened);
+        self.tabs_opened += 1;
+        c.sesion = id.to_string();
+        c.creada = creada;
+        c.usada = ahora_epoch();
+        if !guardada.title.trim().is_empty() {
+            c.title = guardada.title.clone();
+        }
+        c.log = guardada.msgs.iter().map(ChatMsg::from_saved).collect();
+        self.tabs.push(c);
+        self.tab = self.tabs.len() - 1;
+        self.view = View::TerminalIa;
+        let _ = self.archivo.saca(id);
+    }
+
+    /// Una conversación nueva. Si ya hay una abierta sin mensajes, se va a esa: no
+    /// tiene sentido acumular «Conversación nueva» en la lista.
+    pub(crate) fn nueva_conversacion(&mut self) {
+        self.view = View::TerminalIa;
+        if let Some(i) = self.tabs.iter().position(|t| t.log.is_empty() && !t.busy()) {
+            self.tab = i;
+            return;
+        }
+        self.tabs.push(ChatTab::new(self.tabs_opened));
+        self.tabs_opened += 1;
+        self.tab = self.tabs.len() - 1;
+    }
+
+    /// El lateral entero. Lo pinta `update` en un `SidePanel` de `LATERAL_W`.
+    pub(crate) fn lateral(&mut self, ui: &mut egui::Ui) {
+        ui.spacing_mut().item_spacing.y = 2.0;
+
+        // ── LO DE ABAJO SE RESERVA PRIMERO ──────────────────────────────────────
+        //
+        // Las herramientas del equipo y Configuración tienen alto fijo; la lista
+        // de conversaciones se lleva lo que quede y se desplaza. Al revés, cien
+        // conversaciones empujarían las herramientas fuera de la ventana.
+        egui::TopBottomPanel::bottom("lateral-equipo")
+            .frame(egui::Frame::none().inner_margin(egui::Margin { top: 8.0, ..Default::default() }))
+            .show_separator_line(false)
+            .show_inside(ui, |ui| self.lateral_equipo(ui));
+
+        ui.add_space(2.0);
+        if self.fila_lateral(ui, icons::Icon::Plus, i18n::tr("Nueva conversación"), false, theme::txt()).clicked() {
+            self.nueva_conversacion();
+        }
+        ui.add_space(10.0);
+
+        let ahora = ahora_epoch();
+        let desfase = desfase_local();
+        let lista = entradas(&self.tabs, self.archivo.fichas());
+        let mut accion: Option<Accion> = None;
+        egui::ScrollArea::vertical()
+            .id_salt("lateral-conversaciones")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let mut grupo: Option<Grupo> = None;
+                for e in &lista {
+                    let g = grupo_de(e.usada, ahora, desfase);
+                    if grupo != Some(g) {
+                        if grupo.is_some() {
+                            ui.add_space(8.0);
+                        }
+                        ui.add_space(2.0);
+                        ui.horizontal(|ui| {
+                            ui.add_space(10.0);
+                            ui.label(
+                                egui::RichText::new(g.rotulo())
+                                    .size(theme::FS_CAPTION)
+                                    .color(theme::faint()),
+                            );
+                        });
+                        ui.add_space(2.0);
+                        grupo = Some(g);
+                    }
+                    if let Some(a) = self.fila_conversacion(ui, e) {
+                        accion = Some(a);
+                    }
+                }
+            });
+
+        match accion {
+            Some(Accion::Ir(i)) => {
+                self.tab = i;
+                self.view = View::TerminalIa;
+                self.borrar_pendiente = None;
+            }
+            Some(Accion::Cerrar(i)) => self.cerrar_conversacion(i),
+            Some(Accion::Reabrir(id)) => {
+                self.borrar_pendiente = None;
+                self.reabre(&id);
+            }
+            Some(Accion::PedirBorrar(id)) => self.borrar_pendiente = Some(id),
+            Some(Accion::Borrar(id)) => {
+                self.borrar_pendiente = None;
+                if let Err(e) = self.archivo.borra(&id) {
+                    let m = i18n::trf("No se pudo borrar la conversación: {e}", &[("e", &e)]);
+                    self.di(&m);
+                }
+            }
+            Some(Accion::NoBorrar) => self.borrar_pendiente = None,
+            None => {}
+        }
+    }
+
+    /// Una fila del lateral con icono y texto. Devuelve su respuesta.
+    fn fila_lateral(
+        &self,
+        ui: &mut egui::Ui,
+        icono: icons::Icon,
+        texto: &str,
+        activa: bool,
+        color: egui::Color32,
+    ) -> egui::Response {
+        let (rect, resp) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), FILA_W), egui::Sense::click());
+        let r = rect.shrink2(egui::vec2(4.0, 1.0));
+        if activa {
+            ui.painter().rect_filled(r, egui::Rounding::same(theme::R_SM), theme::bg4());
+        } else {
+            superficie(ui, &resp, r, egui::Rounding::same(theme::R_SM), theme::bg4());
+        }
+        anillo(ui, &resp, r, egui::Rounding::same(theme::R_SM));
+        icons::draw(ui.painter(), icono, egui::pos2(r.left() + 16.0, r.center().y), 15.0, if activa { theme::acc() } else { theme::txt3() });
+        ui.painter().text(
+            egui::pos2(r.left() + 32.0, r.center().y),
+            egui::Align2::LEFT_CENTER,
+            texto,
+            theme::fuente(if activa { theme::Peso::Medio } else { theme::Peso::Normal }, theme::FS_BODY),
+            if activa { theme::txt() } else { color },
+        );
+        resp
+    }
+
+    /// La fila de una conversación. Devuelve lo que el operador pidió con ella.
+    fn fila_conversacion(&self, ui: &mut egui::Ui, e: &Entrada) -> Option<Accion> {
+        let activa = e.abierta == Some(self.tab) && self.view == View::TerminalIa;
+        let (rect, resp) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), FILA_W), egui::Sense::click());
+        let r = rect.shrink2(egui::vec2(4.0, 1.0));
+
+        // ¿Confirmando un borrado? Entonces la fila es la pregunta.
+        if e.abierta.is_none() && self.borrar_pendiente.as_deref() == Some(e.id.as_str()) {
+            ui.painter().rect_filled(r, egui::Rounding::same(theme::R_SM), theme::red_bg());
+            let mut accion = None;
+            let mut hijo = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(r.shrink2(egui::vec2(8.0, 0.0)))
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            );
+            hijo.label(
+                egui::RichText::new(i18n::tr("¿Borrar para siempre?"))
+                    .size(theme::FS_FOOTNOTE)
+                    .color(theme::red()),
+            );
+            hijo.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button(i18n::tr("No")).clicked() {
+                    accion = Some(Accion::NoBorrar);
+                }
+                if ui
+                    .small_button(egui::RichText::new(i18n::tr("Borrar")).color(theme::red()))
+                    .clicked()
+                {
+                    accion = Some(Accion::Borrar(e.id.clone()));
+                }
+            });
+            return accion;
+        }
+
+        if activa {
+            ui.painter().rect_filled(r, egui::Rounding::same(theme::R_SM), theme::bg4());
+        } else {
+            superficie(ui, &resp, r, egui::Rounding::same(theme::R_SM), theme::bg4());
+        }
+        anillo(ui, &resp, r, egui::Rounding::same(theme::R_SM));
+
+        // EL ESTADO, EN UN PUNTO A LA IZQUIERDA: trabajando —el acento— o esperando
+        // una aprobación —ámbar—. Es lo que hacía el «●» de la pestaña («sin él,
+        // lanzar una tarea y cambiar de pestaña deja al operador sin saber si sigue
+        // viva»), y ahora dice además si alguien tiene que decidir algo.
+        let estado = e.abierta.and_then(|i| self.tabs.get(i)).and_then(|t| {
+            if t.busy() {
+                Some((theme::acc(), i18n::tr("Trabajando")))
+            } else if paso_que_espera(&t.ws.plan, t.auto).is_some() {
+                Some((theme::amber(), i18n::tr("Espera tu aprobación")))
+            } else {
+                None
+            }
+        });
+        if let Some((c, _)) = estado {
+            ui.painter().circle_filled(egui::pos2(r.left() + 10.0, r.center().y), 3.5, c);
+        }
+
+        // La acción de la derecha, solo con el ratón encima: cerrar una abierta
+        // —queda en el historial— o borrar una cerrada.
+        let encima = resp.hovered() || ui.rect_contains_pointer(r);
+        let ancho_accion = if encima { 24.0 } else { 0.0 };
+        let mut accion = None;
+        if encima {
+            let x = egui::Rect::from_center_size(
+                egui::pos2(r.right() - 14.0, r.center().y),
+                egui::vec2(20.0, 20.0),
+            );
+            let rx = ui.interact(x, ui.id().with(("lateral-x", &e.id)), egui::Sense::click());
+            if rx.hovered() {
+                ui.painter().rect_filled(x, egui::Rounding::same(theme::R_XS), theme::bg3());
+            }
+            icons::draw(ui.painter(), icons::Icon::Close, x.center(), 11.0, theme::txt3());
+            let puede_cerrar = e.abierta.is_some() && self.tabs.len() > 1;
+            if e.abierta.is_none() || puede_cerrar {
+                let rx = rx.on_hover_text(if e.abierta.is_some() {
+                    i18n::tr("Cerrar — queda en el historial")
+                } else {
+                    i18n::tr("Borrar para siempre")
+                });
+                if rx.clicked() {
+                    accion = Some(match e.abierta {
+                        Some(i) => Accion::Cerrar(i),
+                        None => Accion::PedirBorrar(e.id.clone()),
+                    });
+                }
+            }
+        }
+
+        // El título, truncado con «…» antes de la acción.
+        let x0 = r.left() + 20.0;
+        let ancho = (r.right() - 8.0 - ancho_accion - x0).max(0.0);
+        let color = if activa {
+            theme::txt()
+        } else if e.abierta.is_some() {
+            theme::txt2()
+        } else {
+            theme::txt3()
+        };
+        let mut job = egui::text::LayoutJob::simple_singleline(
+            e.titulo.clone(),
+            theme::fuente(if activa { theme::Peso::Medio } else { theme::Peso::Normal }, theme::FS_FOOTNOTE),
+            color,
+        );
+        job.wrap = egui::text::TextWrapping::truncate_at_width(ancho);
+        let galera = ui.fonts(|f| f.layout_job(job));
+        let y = r.center().y - galera.size().y / 2.0;
+        ui.painter().galley(egui::pos2(x0, y), galera, color);
+
+        let resp = match estado {
+            Some((_, que)) => resp.on_hover_text(format!("{} — {}", e.titulo, que)),
+            None => resp.on_hover_text(&e.titulo),
+        };
+        if accion.is_none() && resp.clicked() {
+            accion = Some(match e.abierta {
+                Some(i) => Accion::Ir(i),
+                None => Accion::Reabrir(e.id.clone()),
+            });
+        }
+        accion
+    }
+
+    /// Las herramientas del equipo y Configuración, al pie del lateral.
+    fn lateral_equipo(&mut self, ui: &mut egui::Ui) {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.horizontal(|ui| {
+            ui.add_space(10.0);
+            ui.label(
+                egui::RichText::new(i18n::tr("Este equipo"))
+                    .size(theme::FS_CAPTION)
+                    .color(theme::faint()),
+            );
+        });
+        ui.add_space(2.0);
+        let mut ir: Option<View> = None;
+        for v in View::ALL {
+            if matches!(v, View::TerminalIa | View::Configuracion) {
+                continue;
+            }
+            if self.fila_lateral(ui, v.icon(), v.label(), self.view == v, theme::txt2()).clicked() {
+                ir = Some(v);
+            }
+        }
+        ui.add_space(6.0);
+        let r = ui.available_rect_before_wrap();
+        ui.painter().hline(r.left() + 8.0..=r.right() - 8.0, r.top(), egui::Stroke::new(1.0_f32, theme::filete()));
+        ui.add_space(6.0);
+        let v = View::Configuracion;
+        if self.fila_lateral(ui, v.icon(), v.label(), self.view == v, theme::txt2()).clicked() {
+            ir = Some(v);
+        }
+        ui.add_space(6.0);
+        if let Some(v) = ir {
+            self.view = v;
+            // Lo que hacía el carril al cambiar de pantalla: el histórico de
+            // gasto se vuelve a pedir al entrar.
+            self.gasto_hist = None;
+        }
+    }
+}
+
+/// Lo que el operador pidió desde el lateral en este fotograma. Se aplica al
+/// final, fuera del pintado: dentro, `self` está prestado.
+enum Accion {
+    Ir(usize),
+    Cerrar(usize),
+    Reabrir(String),
+    PedirBorrar(String),
+    Borrar(String),
+    NoBorrar,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn los_grupos_van_por_dia_del_calendario_y_no_por_horas() {
+        // 9-nov-2026 a las 09:00 en México central (UTC-6), o sea 15:00 UTC.
+        let ahora = 1_794_236_400_i64;
+        let mx = -6 * 3600;
+        // Anoche a las 23:00 locales son diez horas, y es «Ayer», no «Hoy». EN UTC
+        // ES EL MISMO DÍA —las 05:00 del 9—: si el huso no se aplicara, saldría
+        // «Hoy». La primera versión de esta prueba escogió una hora que daba «Ayer»
+        // en los dos calendarios y sobrevivía a quitar el huso.
+        let anoche = ahora - 10 * 3600;
+        assert_eq!(grupo_de(anoche, ahora, mx), Grupo::Ayer);
+        assert_eq!(grupo_de(anoche, ahora, 0), Grupo::Hoy, "el caso no distingue el huso");
+        // Esta mañana, «Hoy».
+        assert_eq!(grupo_de(ahora - 3600, ahora, mx), Grupo::Hoy);
+        assert_eq!(grupo_de(ahora - 3 * 86_400, ahora, mx), Grupo::Semana);
+        assert_eq!(grupo_de(ahora - 30 * 86_400, ahora, mx), Grupo::Antes);
+        // Y una fecha del futuro —un reloj que se movió— no rompe nada: es de hoy.
+        assert_eq!(grupo_de(ahora + 86_400, ahora, mx), Grupo::Hoy);
+    }
+
+    /// Una `App` de prueba con dos conversaciones abiertas, la primera con algo
+    /// dentro. `vivo = false`: el archivo va en memoria y nada toca el disco.
+    fn app_con_dos() -> App {
+        let mut app = App::new_con(None, false);
+        app.tabs[0].log.push(ChatMsg::new(true, "mira los servicios".into()));
+        app.tabs[0].log.push(ChatMsg::new(false, "Los he mirado.".into()));
+        app.tabs[0].title = "los servicios".into();
+        app.tabs.push(ChatTab::new(1));
+        app.tabs_opened = 2;
+        app
+    }
+
+    #[test]
+    fn cerrar_archiva_y_reabrir_devuelve_la_conversacion_sin_plan_ni_automatico() {
+        let mut app = app_con_dos();
+        let id = app.tabs[0].sesion.clone();
+        // Lo que NO tiene que volver: el automático encendido y un paso esperando.
+        app.tabs[0].auto = true;
+        app.tabs[0].ws.plan_append(lucy_core::agent::PlanStep {
+            detail: "Stop-Service Spooler".into(),
+            ..Default::default()
+        });
+        app.cerrar_conversacion(0);
+        assert_eq!(app.tabs.len(), 1, "no se ha cerrado");
+        assert_eq!(app.archivo.fichas().len(), 1, "cerrar no la ha archivado: se ha perdido");
+        assert_eq!(app.archivo.fichas()[0].id, id);
+
+        app.reabre(&id);
+        let t = app.tabs.last().unwrap();
+        assert_eq!(app.tab, app.tabs.len() - 1, "la reabierta no se pone delante");
+        assert_eq!(t.sesion, id, "vuelve con otro id: sus memorias quedarían huérfanas");
+        assert_eq!(t.title, "los servicios");
+        assert_eq!(t.log.len(), 2);
+        assert!(!t.auto, "una conversación reabierta vuelve con el automático encendido");
+        assert!(t.ws.plan.is_empty(), "una conversación reabierta trae su plan de entonces");
+        assert!(app.archivo.fichas().is_empty(), "abierta y en el historial a la vez");
+    }
+
+    #[test]
+    fn nunca_se_queda_sin_ninguna_abierta_y_una_vacia_no_se_archiva() {
+        let mut app = App::new_con(None, false);
+        app.tabs[0].log.push(ChatMsg::new(true, "hola".into()));
+        app.cerrar_conversacion(0);
+        assert_eq!(app.tabs.len(), 1, "se ha cerrado la única: no queda dónde escribir");
+        // Con dos, cerrar la VACÍA no llena el historial de «Conversación nueva».
+        app.tabs.push(ChatTab::new(1));
+        app.cerrar_conversacion(1);
+        assert_eq!(app.tabs.len(), 1);
+        assert!(app.archivo.fichas().is_empty(), "una conversación vacía se ha archivado");
+    }
+
+    #[test]
+    fn nueva_conversacion_reutiliza_la_vacia_en_vez_de_apilar() {
+        let mut app = app_con_dos();
+        app.tab = 0;
+        app.nueva_conversacion();
+        assert_eq!(app.tabs.len(), 2, "abre otra teniendo una vacía");
+        assert_eq!(app.tab, 1, "no se va a la vacía");
+        // Sin ninguna vacía, sí abre una.
+        app.tabs[1].log.push(ChatMsg::new(true, "otra".into()));
+        app.nueva_conversacion();
+        assert_eq!(app.tabs.len(), 3);
+        assert_eq!(app.tab, 2);
+        assert!(app.view == View::TerminalIa, "nueva conversación no lleva a la conversación");
+    }
+
+    /// Un almacén de eframe en memoria: lo que `save` escribe y `new_con` lee.
+    #[derive(Default)]
+    struct Almacen(std::collections::HashMap<String, String>);
+    impl eframe::Storage for Almacen {
+        fn get_string(&self, k: &str) -> Option<String> {
+            self.0.get(k).cloned()
+        }
+        fn set_string(&mut self, k: &str, v: String) {
+            self.0.insert(k.to_string(), v);
+        }
+        fn flush(&mut self) {}
+    }
+
+    #[test]
+    fn una_conversacion_abierta_conserva_su_id_y_sus_fechas_al_reiniciar() {
+        // EL FALLO QUE ESTO CIERRA: cada arranque le daba a la misma conversación
+        // otro `sesion` —el id de sus memorias y su cristal— y la fecha del
+        // arranque. Con el id cambiado, una conversación que ya tenía cristal se
+        // podía destilar otra vez; con la fecha cambiada, el lateral la ponía en
+        // «Hoy» aunque fuera de la semana pasada.
+        let mut app = app_con_dos();
+        app.tabs[0].sesion = "egui-1794214800-0".into();
+        app.tabs[0].creada = 1_000;
+        app.tabs[0].usada = 2_000;
+        let mut almacen = Almacen::default();
+        eframe::App::save(&mut app, &mut almacen);
+        let otra = App::new_con(Some(&almacen), false);
+        assert_eq!(otra.tabs.len(), 2);
+        assert_eq!(otra.tabs[0].sesion, "egui-1794214800-0", "el id no sobrevive al reinicio");
+        assert_eq!((otra.tabs[0].creada, otra.tabs[0].usada), (1_000, 2_000));
+        assert_eq!(otra.tabs[0].log.len(), 2);
+    }
+
+    #[test]
+    fn el_id_y_las_fechas_de_las_abiertas_hacen_el_viaje_de_ida_y_vuelta() {
+        let mut a = ChatTab::new(0);
+        a.sesion = "egui-1794214800-0".into();
+        a.creada = 100;
+        a.usada = 200;
+        let j = escribe_abiertas(std::slice::from_ref(&a));
+        assert_eq!(lee_abiertas(&j), vec![("egui-1794214800-0".to_string(), 100, 200)]);
+        // Lo que no se entiende no tumba nada: sale vacío, y entonces no casa.
+        assert!(lee_abiertas("{roto").is_empty());
+        assert!(lee_abiertas("[{\"id\":3}]").is_empty());
+    }
+
+    #[test]
+    fn el_lateral_pinta_conversaciones_arriba_y_el_equipo_debajo() {
+        let _t = crate::layout::turno_del_acento();
+        let _i = i18n::turno_del_idioma();
+        let previo = i18n::lang();
+        i18n::set(i18n::Lang::Es);
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let mut app = app_con_dos();
+        // Una cerrada de hace un mes, en el historial.
+        let (ficha, tab) = App::ficha_de(&app.tabs[0]);
+        app.archivo
+            .guarda(Ficha { id: "egui-1-9".into(), titulo: "la vieja".into(), usada: 1, ..ficha }, &tab)
+            .unwrap();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(LATERAL_W, 800.0))),
+            ..Default::default()
+        };
+        let mut textos: Vec<(String, egui::Rect)> = Vec::new();
+        for _ in 0..2 {
+            textos.clear();
+            let salida = ctx.run(input.clone(), |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.lateral(ui));
+            });
+            fn recorre(s: &egui::Shape, t: &mut Vec<(String, egui::Rect)>) {
+                match s {
+                    egui::Shape::Text(x) => t.push((x.galley.text().to_string(), x.galley.rect.translate(x.pos.to_vec2()))),
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| recorre(s, t)),
+                    _ => {}
+                }
+            }
+            for cs in &salida.shapes {
+                recorre(&cs.shape, &mut textos);
+            }
+        }
+        i18n::set(previo);
+        let y = |aguja: &str| {
+            textos
+                .iter()
+                .find(|(s, _)| s == aguja)
+                .unwrap_or_else(|| panic!("el lateral no pinta «{aguja}»: {:?}", textos.iter().map(|(s, _)| s).collect::<Vec<_>>()))
+                .1
+                .top()
+        };
+        // Arriba «nueva», luego las conversaciones con su grupo, la cerrada en
+        // el suyo, y debajo de todo el equipo y Configuración.
+        assert!(y("Nueva conversación") < y("Hoy"));
+        assert!(y("Hoy") < y("los servicios"));
+        assert!(y("los servicios") < y("Antes") && y("Antes") < y("la vieja"));
+        assert!(y("la vieja") < y("Este equipo"), "las herramientas no van debajo");
+        assert!(y("Este equipo") < y("Dashboard") && y("Dashboard") < y("Configuración"));
+        // La vacía sale como lo que es, no como «Terminal 2».
+        assert!(textos.iter().any(|(s, _)| s == "Conversación nueva"));
+        assert!(!textos.iter().any(|(s, _)| s.starts_with("Terminal 2")));
+    }
+
+    #[test]
+    fn abiertas_y_cerradas_van_juntas_por_fecha_y_sin_repetirse() {
+        let mut a = ChatTab::new(0);
+        a.sesion = "egui-1-0".into();
+        a.usada = 50;
+        a.log.push(ChatMsg::new(true, "hola".into()));
+        a.title = "hola".into();
+        let cerradas = [
+            Ficha { id: "egui-0-9".into(), titulo: "vieja".into(), creada: 1, usada: 10, mensajes: 2 },
+            Ficha { id: "egui-0-8".into(), titulo: "reciente".into(), creada: 1, usada: 90, mensajes: 2 },
+            // La misma que está abierta: se reabrió y el índice aún la lista.
+            Ficha { id: "egui-1-0".into(), titulo: "hola".into(), creada: 1, usada: 5, mensajes: 2 },
+        ];
+        let e = entradas(std::slice::from_ref(&a), &cerradas);
+        let t: Vec<(&str, bool)> = e.iter().map(|e| (e.titulo.as_str(), e.abierta.is_some())).collect();
+        assert_eq!(t, [("reciente", false), ("hola", true), ("vieja", false)]);
+    }
+}

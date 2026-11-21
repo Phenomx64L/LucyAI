@@ -564,6 +564,7 @@ pub const FRASES: &[Frase] = &[
         "Hohe Leistung",
     ),
     f!("Animaciones", "Animations", "Animações", "Animations", "Animationen"),
+    f!("Antes", "Earlier", "Antes", "Plus ancien", "Früher"),
     f!("Apagadas", "Off", "Desligadas", "Désactivées", "Aus"),
     f!("Apagado", "Off", "Desligado", "Désactivé", "Aus"),
     f!("Aplicar", "Apply", "Aplicar", "Appliquer", "Übernehmen"),
@@ -646,6 +647,7 @@ pub const FRASES: &[Frase] = &[
         "Hinweise des Wächters, die du nicht als gelesen markiert hast. Verwaltet in den Einstellungen.",
     ),
     f!("Avisos sin leer", "Unread alerts", "Avisos por ler", "Alertes non lues", "Ungelesene Hinweise"),
+    f!("Ayer", "Yesterday", "Ontem", "Hier", "Gestern"),
     f!("Azul", "Blue", "Azul", "Bleu", "Blau"),
     f!(
         "Añadir el primero",
@@ -689,6 +691,14 @@ pub const FRASES: &[Frase] = &[
         "Bloqueado pelo guardrail: {motivo}",
         "Bloqué par le guardrail : {motivo}",
         "Vom Guardrail blockiert: {motivo}",
+    ),
+    f!("Borrar", "Delete", "Apagar", "Supprimer", "Löschen"),
+    f!(
+        "Borrar para siempre",
+        "Delete for good",
+        "Apagar para sempre",
+        "Supprimer définitivement",
+        "Endgültig löschen",
     ),
     f!("Buen día", "Good day", "Boa tarde", "Bonne journée", "Guten Tag"),
     f!(
@@ -861,6 +871,13 @@ pub const FRASES: &[Frase] = &[
         "Fermer le terminal",
         "Terminal schließen",
     ),
+    f!(
+        "Cerrar — queda en el historial",
+        "Close — it stays in the history",
+        "Fechar — fica no histórico",
+        "Fermer — elle reste dans l'historique",
+        "Schließen — bleibt im Verlauf",
+    ),
     f!("Certificados", "Certificates", "Certificados", "Certificats", "Zertifikate"),
     f!("Claro", "Light", "Claro", "Clair", "Hell"),
     f!("Clave privada", "Private key", "Chave privada", "Clé privée", "Privater Schlüssel"),
@@ -967,6 +984,13 @@ pub const FRASES: &[Frase] = &[
     ),
     f!("Contraseña", "Password", "Palavra-passe", "Mot de passe", "Passwort"),
     f!("Conversación", "Conversation", "Conversa", "Conversation", "Gespräch"),
+    f!(
+        "Conversación nueva",
+        "New conversation",
+        "Conversa nova",
+        "Nouvelle conversation",
+        "Neue Unterhaltung",
+    ),
     f!("Copia de seguridad", "Backup", "Cópia de segurança", "Sauvegarde", "Sicherung"),
     f!("Copiado", "Copied", "Copiado", "Copié", "Kopiert"),
     f!("Copiar", "Copy", "Copiar", "Copier", "Kopieren"),
@@ -1631,6 +1655,13 @@ pub const FRASES: &[Frase] = &[
         "Mittlerer Aufwand (ausgewogen)",
     ),
     f!(
+        "Espera tu aprobación",
+        "Waiting for your approval",
+        "À espera da tua aprovação",
+        "Attend votre approbation",
+        "Wartet auf deine Freigabe",
+    ),
+    f!(
         "Esta categoría no tiene nada en este equipo.",
         "This category is empty on this machine.",
         "Esta categoria não tem nada nesta máquina.",
@@ -1908,6 +1939,7 @@ pub const FRASES: &[Frase] = &[
     ),
     f!("Hilos", "Threads", "Fios", "Threads", "Threads"),
     f!("Historial", "History", "Histórico", "Historique", "Verlauf"),
+    f!("Hoy", "Today", "Hoje", "Aujourd'hui", "Heute"),
     f!("Idioma", "Language", "Idioma", "Langue", "Sprache"),
     f!(
         "Importancia alta · se recuerda antes que las demás",
@@ -2579,6 +2611,20 @@ pub const FRASES: &[Frase] = &[
     ),
     f!("No se pudo", "Not measured", "Não foi possível", "Non mesuré", "Nicht messbar"),
     f!(
+        "No se pudo abrir esa conversación: su fichero falta o no se entiende.",
+        "That conversation could not be opened: its file is missing or unreadable.",
+        "Não foi possível abrir essa conversa: o ficheiro falta ou não se entende.",
+        "Impossible d'ouvrir cette conversation : son fichier manque ou est illisible.",
+        "Diese Unterhaltung ließ sich nicht öffnen: Ihre Datei fehlt oder ist unlesbar.",
+    ),
+    f!(
+        "No se pudo borrar la conversación: {e}",
+        "The conversation could not be deleted: {e}",
+        "Não foi possível apagar a conversa: {e}",
+        "Impossible de supprimer la conversation : {e}",
+        "Die Unterhaltung ließ sich nicht löschen: {e}",
+    ),
+    f!(
         "No se pudo consultar esta categoría — el motivo está arriba.",
         "Couldn't query this category — the reason is above.",
         "Não foi possível consultar esta categoria — o motivo está acima.",
@@ -2619,6 +2665,13 @@ pub const FRASES: &[Frase] = &[
         "Não foi possível guardar",
         "Échec de l'enregistrement",
         "Speichern fehlgeschlagen",
+    ),
+    f!(
+        "No se pudo guardar la conversación al cerrarla ({e}). Sigue abierta.",
+        "The conversation could not be saved when closing it ({e}). It stays open.",
+        "Não foi possível guardar a conversa ao fechá-la ({e}). Continua aberta.",
+        "Impossible d'enregistrer la conversation à sa fermeture ({e}). Elle reste ouverte.",
+        "Die Unterhaltung ließ sich beim Schließen nicht speichern ({e}). Sie bleibt offen.",
     ),
     f!(
         "No se pudo leer «{ruta}» en {equipo}: {e}",
@@ -2699,6 +2752,13 @@ pub const FRASES: &[Frase] = &[
     ),
     f!("Nombre", "Name", "Nome", "Nom", "Name"),
     f!("Nueva Terminal", "New Terminal", "Novo Terminal", "Nouveau terminal", "Neues Terminal"),
+    f!(
+        "Nueva conversación",
+        "New conversation",
+        "Nova conversa",
+        "Nouvelle conversation",
+        "Neue Unterhaltung",
+    ),
     f!("Nueva terminal", "New terminal", "Novo terminal", "Nouveau terminal", "Neues Terminal"),
     f!(
         "Nuevo equipo remoto",
@@ -3444,6 +3504,7 @@ pub const FRASES: &[Frase] = &[
         "Limite de tours d'outil",
         "Limit für Tool-Runden",
     ),
+    f!("Trabajando", "Working", "A trabalhar", "En cours", "Arbeitet"),
     f!("Trace vacío", "Empty trace", "Trace vazio", "Trace vide", "Trace leer"),
     f!(
         "Traduciendo a un comando",
@@ -4779,6 +4840,13 @@ pub const FRASES: &[Frase] = &[
         "· {n} dynamische ignoriert",
     ),
     f!(
+        "¿Borrar para siempre?",
+        "Delete for good?",
+        "Apagar para sempre?",
+        "Supprimer définitivement ?",
+        "Endgültig löschen?",
+    ),
+    f!(
         "¿Borrar {nombre}?",
         "Delete {nombre}?",
         "Eliminar {nombre}?",
@@ -4822,6 +4890,7 @@ pub const FRASES: &[Frase] = &[
         "30 derniers jours : {apr} commandes ont été approuvées par une personne, {solos} lancées par le mode automatique, {desc} proposées et jamais exécutées.",
         "Letzte 30 Tage: {apr} Befehle hat eine Person freigegeben, {solos} hat der Automatikmodus gestartet, {desc} wurden vorgeschlagen und liefen nie.",
     ),
+    f!("Últimos 7 días", "Last 7 days", "Últimos 7 dias", "7 derniers jours", "Letzte 7 Tage"),
     f!(
         "— aviso del vigilante de Lucy",
         "— alert from Lucy’s watchdog",
@@ -5122,6 +5191,8 @@ mod tests {
         include_str!("vista_nexshell.rs"),
         include_str!("vista_paleta.rs"),
         include_str!("vista_workspace.rs"),
+        include_str!("carril_lucy.rs"),
+        include_str!("lateral.rs"),
     ];
 
     /// Los fuentes SIN los módulos de test, pegados.

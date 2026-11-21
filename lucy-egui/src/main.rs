@@ -30,6 +30,7 @@
 //! OpenGL y solamente por OpenGL, que es justamente por lo que funciona ahí.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod archivo;
 mod avatar;
 mod drain;
 mod i18n;
@@ -47,6 +48,7 @@ mod whisper;
 // sin logica nueva. Lo que lo permite es que `App` se declara AQUI, en la raiz, y
 // en Rust un campo privado de un modulo se ve desde todos sus descendientes.
 mod carril_lucy;
+mod lateral;
 mod vista_compliance;
 mod vista_memoria;
 mod vista_nexshell;
@@ -2162,6 +2164,16 @@ struct ChatTab {
     /// sea una pausa, al mandar una orden nueva y al tocar el interruptor del
     /// automatico, y solo se pinta bajo el ULTIMO mensaje de Lucy.
     auto_pausa: Option<String>,
+    /// Cuándo nació la conversación y cuándo se usó por última vez, en segundos
+    /// desde 1970. Los pide el lateral para agrupar por fecha («Hoy», «Ayer») y
+    /// ordenar por uso; hasta la fase 2 no había ninguna fecha en una conversación
+    /// —la hora de cada mensaje es `HH:MM`, sin día—.
+    ///
+    /// Se guardan con la conversación (`K_ABIERTAS` para las abiertas, el archivo
+    /// para las cerradas). Una restaurada de antes de que existieran nace con la
+    /// fecha del arranque: no hay de dónde sacar la de verdad.
+    creada: i64,
+    usada: i64,
     /// Transcripción en vuelo: el canal por el que llegará el texto.
     tr_rx: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     /// Grabación de voz en curso, si la hay. Vive en la pestaña porque el
@@ -2252,6 +2264,8 @@ impl ChatTab {
             turn_start: None,
             turno_ms: 0,
             sesion: format!("egui-{}-{n}", ahora_epoch()),
+            creada: ahora_epoch(),
+            usada: ahora_epoch(),
             send_al_terminar: false,
             pending_raw: None,
             drain: drain::Drain::default(),
@@ -6200,6 +6214,32 @@ fn recorta_sel(sel: usize, n: usize) -> usize {
 }
 
 /// Ahora, en epoch de segundos.
+/// `K_ABIERTAS` en disco: `[{"id","creada","usada"}]`. Lo que no se entienda se
+/// queda fuera, y entonces no casa y se ignora entero.
+fn escribe_abiertas(tabs: &[ChatTab]) -> String {
+    serde_json::Value::Array(
+        tabs.iter()
+            .map(|t| serde_json::json!({ "id": t.sesion, "creada": t.creada, "usada": t.usada }))
+            .collect(),
+    )
+    .to_string()
+}
+
+fn lee_abiertas(j: &str) -> Vec<(String, i64, i64)> {
+    let Ok(serde_json::Value::Array(v)) = serde_json::from_str::<serde_json::Value>(j) else {
+        return Vec::new();
+    };
+    v.iter()
+        .filter_map(|e| {
+            Some((
+                e.get("id")?.as_str()?.to_string(),
+                e.get("creada")?.as_i64()?,
+                e.get("usada")?.as_i64()?,
+            ))
+        })
+        .collect()
+}
+
 fn ahora_epoch() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -6683,6 +6723,11 @@ struct App {
     /// Cuántas se han abierto en total — numera las nuevas sin reutilizar el
     /// nombre de una que se cerró.
     tabs_opened: usize,
+    /// Las conversaciones cerradas, que se pueden volver a abrir. Ver `archivo`.
+    archivo: archivo::Archivo,
+    /// La conversación cerrada cuyo borrado está pidiendo confirmación en el
+    /// lateral. Borrar es para siempre: se pregunta una vez, en la misma fila.
+    borrar_pendiente: Option<String>,
     /// Por donde vuelven los adjuntos que se leyeron en otro hilo, con el UID de
     /// la pestaña a la que pertenecen.
     ///
@@ -7587,6 +7632,14 @@ const K_NAME: &str = "lucy.user_name";
 const K_LOOPS: &str = "lucy.max_loops";
 /// Clave de las conversaciones abiertas. Ver `lucy_core::session`.
 const K_SESSION: &str = "lucy.session";
+/// El id estable y las fechas de cada conversación abierta, en el mismo orden que
+/// las pestañas de `K_SESSION`.
+///
+/// APARTE Y NO DENTRO DE `lucy.session`: ese formato es de `lucy_core::session`,
+/// otro repositorio, y no lleva ni id ni fecha. Esto lo completa sin tocarlo. Si
+/// los dos no casan —distinto número de conversaciones—, se ignora y las
+/// conversaciones nacen con id y fecha nuevos, que es lo que pasaba antes.
+const K_ABIERTAS: &str = "lucy.abiertas";
 /// Clave del ancho del carril del workspace.
 const K_WS_WIDTH: &str = "lucy.ws_width";
 /// Clave del modo privacidad.
@@ -7682,20 +7735,16 @@ const WS_MIN: f32 = 340.0;
 const WS_MAX: f32 = 560.0;
 const WS_DEF: f32 = 380.0;
 
-/// El ancho del carril de módulos.
-///
-/// ── 108, Y ERAN 96 ESCRITOS EN EL SITIO ─────────────────────────────────────
-///
-/// El rótulo de cada módulo va a `FS_CAPTION`, que con la escala del 13-nov son
-/// 12 y no 10. Medido con `cuanto_mide_un_texto`, en Inter a 12: «Configuración»
-/// 82 px, «Configuração» 79, «Einstellungen» 77, «Visor de logs» 77. La
-/// pastilla del módulo activo es el carril menos 8 por lado: en 96 quedaban 80,
-/// y «Configuración» se salía de su propia pastilla. En 108 son 92: 5 px de aire
-/// por lado para el más largo de los cinco idiomas.
-///
-/// Es provisional a sabiendas: la fase 2 de la auditoría sustituye este carril de
-/// iconos por un lateral con el historial, y este número se va con él.
-const RAIL_W: f32 = 108.0;
+/// Lo menos que se le deja a la conversación cuando un panel de la derecha se
+/// ensancha. Con el lateral de la fase 2, a la ventana mínima (900) y el panel en
+/// su máximo (560) quedaban 56 px para leer: el tope del panel baja hasta que
+/// quedan estos, y nunca por debajo de su propio mínimo.
+const CENTRO_MIN: f32 = 360.0;
+
+/// El ancho máximo de un panel de la derecha en una pantalla de `pantalla` px.
+fn tope_de_panel(pantalla: f32, min: f32, max: f32) -> f32 {
+    (pantalla - lateral::LATERAL_W - 36.0 - CENTRO_MIN).clamp(min, max)
+}
 
 /// Cada cuánto mira el vigilante, en segundos.
 ///
@@ -7972,6 +8021,22 @@ impl App {
                         c
                     })
                     .collect();
+                // SU ID Y SUS FECHAS, si se guardaron y casan. Sin esto, cada
+                // arranque le daba a la misma conversación otro `sesion` —el id con
+                // el que se apuntan sus memorias y su cristal—, y una conversación
+                // que ya tenía cristal podía destilarse otra vez.
+                let mut tabs = tabs;
+                let ids = storage
+                    .and_then(|s| s.get_string(K_ABIERTAS))
+                    .map(|j| lee_abiertas(&j))
+                    .unwrap_or_default();
+                if ids.len() == tabs.len() {
+                    for (c, (id, creada, usada)) in tabs.iter_mut().zip(ids) {
+                        c.sesion = id;
+                        c.creada = creada;
+                        c.usada = usada;
+                    }
+                }
                 (tabs, activa, n)
             }
             None => (vec![ChatTab::new(0)], 0, 1),
@@ -7994,6 +8059,14 @@ impl App {
             tabs,
             tab,
             tabs_opened: abiertas,
+            // EL DE VERDAD SOLO CON LA APLICACIÓN VIVA. El arnés de pruebas construye
+            // una `App` con `vivo = false`, y una prueba que cierra una conversación
+            // no puede escribir en el archivo del operador.
+            archivo: match (vivo, archivo::Archivo::dir_por_defecto()) {
+                (true, Some(d)) => archivo::Archivo::abre(d),
+                _ => archivo::Archivo::en_memoria(),
+            },
+            borrar_pendiente: None,
             att_tx,
             att_rx,
             chat_model,
@@ -9106,6 +9179,7 @@ impl eframe::App for App {
         // restauración no lo toca. Un modo que ejecuta comandos sin que nadie
         // los apruebe no puede volver encendido solo, y menos tras un cierre que
         // a lo mejor fue justo un cuelgue.
+        storage.set_string(K_ABIERTAS, escribe_abiertas(&self.tabs));
         storage.set_string(
             K_SESSION,
             lucy_core::session::Session::new(
@@ -9636,176 +9710,20 @@ impl eframe::App for App {
                 });
             });
 
-        // ── rail izquierdo ───────────────────────────────────────────────────
-        egui::SidePanel::left("rail")
-            .exact_width(RAIL_W)
+        // ── el lateral ───────────────────────────────────────────────────────
+        //
+        // Sustituye al carril de ocho módulos y a la fila de pestañas de Terminal
+        // IA: las conversaciones arriba, las herramientas del equipo debajo. Ver
+        // `lateral.rs`.
+        egui::SidePanel::left("lateral")
+            .exact_width(lateral::LATERAL_W)
             .resizable(false)
             .frame(
                 egui::Frame::none()
                     .fill(theme::relleno_cromo())
-                    .inner_margin(egui::Margin::symmetric(0.0, 10.0)),
+                    .inner_margin(egui::Margin { left: 6.0, right: 6.0, top: 10.0, bottom: 4.0 }),
             )
-            .show(ctx, |ui| {
-                // EL HUECO DE LA PÍLDORA, RESERVADO ANTES DEL BUCLE.
-                //
-                // Va aquí y no dentro por dos razones a la vez. Tiene que
-                // quedar POR DEBAJO de los iconos y los rótulos, y en modo
-                // inmediato eso significa pintarla antes — pero su posición no
-                // se sabe hasta haber recorrido las ocho entradas. Reservar el
-                // sitio y rellenarlo al final resuelve las dos: es el mismo
-                // truco que usa `marco_continuo`.
-                let hueco = ui.painter().add(egui::Shape::Noop);
-                // El rect de la entrada ACTIVA, tal y como haya quedado.
-                let mut activa: Option<egui::Rect> = None;
-                for v in View::ALL {
-                    let label = v.label();
-                    let active = self.view == v;
-                    // Dos estados: activa y disponible. Había un tercero —atenuado,
-                    // «pendiente de migrar»— y sobra: ya no queda ninguna vista
-                    // sin migrar, y Inventario y Compliance salían apagados un
-                    // día después de estar terminados. El menú decía que no
-                    // mientras la vista funcionaba.
-                    let fg = if active { theme::acc() } else { theme::txt2() };
-
-                    // 52 DE ALTO, Y ERAN 46: icono de 20 arriba y rótulo debajo. El
-                    // rótulo va a 12 desde la escala del 13-nov y su renglón mide
-                    // 16,8 y no 13,3; en 46 su borde de abajo tocaba el de la
-                    // pastilla (20,4 contra 20). Con 52 quedan 2,6 px por abajo y
-                    // el icono sube dos para repartir el aire.
-                    let resp = ui.allocate_response(
-                        egui::vec2(ui.available_width(), 52.0),
-                        egui::Sense::click(),
-                    );
-                    if resp.clicked() {
-                        self.view = v;
-                        // El gasto histórico se recarga al ENTRAR en una vista y
-                        // no en cada fotograma: son tres consultas de agregación
-                        // y el panel se repinta sesenta veces por segundo. Se
-                        // invalida aquí para que volver a Configuración enseñe
-                        // cifras de ahora y no las de la visita anterior.
-                        self.gasto_hist = None;
-                    }
-                    // LA PÍLDORA ES UNA PIEZA, y antes eran dos.
-                    //
-                    // Lo activo se marcaba con una franja de acento de 2,5 px
-                    // pegada al borde izquierdo —radio 0.0, la ÚNICA esquina viva
-                    // de toda la aplicación— más una baldosa de radio 4 sobre 42
-                    // px de alto, que es menos del diez por ciento: un
-                    // rectángulo. Esa franja es el marcador de selección de
-                    // Fluent y de VS Code, o sea la señal que dice «aplicación de
-                    // Windows» a cualquiera que la haya visto mil veces, y estaba
-                    // en el elemento fijo que más se mira de la ventana.
-                    //
-                    // No se pierde nada al quitarla: el acento ya lo llevan el
-                    // icono y el rótulo, que se pintan con `fg` unas líneas más
-                    // abajo. Lo que se gana es que la selección sea UNA forma en
-                    // vez de un rectángulo con una marca al lado.
-                    //
-                    // Ocho píxeles de inserción horizontal, y no un margen en el
-                    // panel: el rótulo se pinta con `painter().text()`, que ni
-                    // envuelve ni recorta, así que estrechar el panel dejaría
-                    // «Configuración» saliéndose por los lados. Insertando solo
-                    // la píldora, el texto conserva los 96 px enteros.
-                    let pastilla = resp.rect.shrink2(egui::vec2(8.0, 3.0));
-                    // La entrada activa solo se APUNTA; su píldora se pinta al
-                    // salir del bucle, en el hueco reservado arriba.
-                    if active {
-                        activa = Some(pastilla);
-                    } else {
-                        // `bg4` Y NO `bg3`, QUE EN CLARO ERA INVISIBLE. El rail se
-                        // rellena con `bg2()`, y en el tema claro `bg2` y `bg3`
-                        // son los dos `#FFFFFF` exacto: blanco sobre blanco. O sea
-                        // que pasar el ratón por los ocho módulos no hacía nada,
-                        // y el único de los once hover de la aplicación que no se
-                        // veía era el del elemento que más se usa.
-                        //
-                        // En oscuro también gana: `bg4` (#18202A) sube cinco
-                        // unidades más que `bg3` (#131A22) sobre el rail.
-                        superficie(
-                            ui,
-                            &resp,
-                            pastilla,
-                            egui::Rounding::same(theme::R_MD),
-                            theme::bg4(),
-                        );
-                    }
-                    anillo(ui, &resp, pastilla, egui::Rounding::same(theme::R_MD));
-                    let c = resp.rect.center();
-                    icons::draw(
-                        ui.painter(),
-                        v.icon(),
-                        egui::pos2(c.x, c.y - 10.0),
-                        20.0,
-                        fg,
-                    );
-                    ui.painter().text(
-                        egui::pos2(c.x, c.y + 12.0),
-                        egui::Align2::CENTER_CENTER,
-                        label,
-                        // `FS_CAPTION` y no un `9.5` suelto, que no era ninguno de
-                        // los tamaños del sistema.
-                        //
-                        // Y EL ACTIVO, CON PESO: hasta la fuente del 13-nov lo único
-                        // que lo distinguía era el color de acento, que en la paleta
-                        // Grafito es un acero casi del tono del texto.
-                        theme::fuente(
-                            if active { theme::Peso::Medio } else { theme::Peso::Normal },
-                            theme::FS_CAPTION,
-                        ),
-                        fg,
-                    );
-                }
-
-                // ── LA PÍLDORA, YA CON LAS OCHO ENTRADAS COLOCADAS ───────────
-                //
-                // Se desliza de un módulo a otro en vez de saltar, por el mismo
-                // motivo que la del segmentado y que ya está escrito allí: el
-                // movimiento CONECTA el sitio donde estaba con el sitio donde
-                // está, así que el ojo sigue el cambio en vez de tener que
-                // volver a buscarlo. Cambiar de módulo es la transición más
-                // frecuente de toda la aplicación.
-                //
-                // SE INTERPOLA LA Y REAL DE LA ENTRADA ACTIVA, y no un índice
-                // multiplicado por una altura. Eso último fue el fallo: la
-                // píldora avanzaba `índice · 46` mientras las entradas avanzaban
-                // 46 MÁS los 8 de `item_spacing.y` que pone el tema. El desvío
-                // crecía con el índice —8 px en la segunda, 48 en la séptima— así
-                // que los dos primeros módulos parecían correctos y los de abajo
-                // marcaban el de encima. Preguntándole a la entrada dónde ha
-                // quedado no hay separación que se pueda olvidar.
-                if let Some(p) = activa {
-                    let y = if motion() {
-                        ui.ctx().animate_value_with_time(
-                            egui::Id::new("rail-y"),
-                            p.top(),
-                            theme::DUR_FAST,
-                        )
-                    } else {
-                        p.top()
-                    };
-                    let desliz = egui::Rect::from_min_size(egui::pos2(p.left(), y), p.size());
-                    // TRES CAPAS Y NO UNA: la píldora, y dos aros más anchos y casi
-                    // transparentes por fuera. Lo que pedía el encargo —«el activo
-                    // brilla sutilmente»— y lo que hace falta desde que el rail no
-                    // tiene color propio: sin relleno detrás, una píldora al 10 % se
-                    // quedaba en una mancha sobre el degradado.
-                    //
-                    // Los alfas caen a la mitad en cada aro porque el resplandor que
-                    // se nota es el que no se ve: en cuanto el segundo aro pasa del
-                    // 5 % deja de parecer luz y empieza a parecer un borde gordo.
-                    let halo = |e: f32, a: f32| {
-                        egui::Shape::rect_filled(
-                            desliz.expand(e),
-                            egui::Rounding::same(theme::R_MD + e),
-                            theme::acc().linear_multiply(a),
-                        )
-                    };
-                    ui.painter().set(
-                        hueco,
-                        egui::Shape::Vec(vec![halo(7.0, 0.025), halo(3.5, 0.045), halo(0.0, 0.10)]),
-                    );
-                }
-            });
+            .show(ctx, |ui| self.lateral(ui));
 
         // ── ficheros soltados en la ventana ──────────────────────────────────
         //
@@ -9911,7 +9829,7 @@ impl eframe::App for App {
             let mut plegar = false;
             egui::SidePanel::right("workspace")
                 .default_width(ancho)
-                .width_range(WS_MIN..=WS_MAX)
+                .width_range(WS_MIN..=tope_de_panel(ctx.screen_rect().width(), WS_MIN, WS_MAX))
                 .resizable(true)
                 .frame(
                     egui::Frame::none()
@@ -9981,7 +9899,10 @@ impl eframe::App for App {
                 let mut plegar = false;
                 egui::SidePanel::right("lucy")
                     .default_width(ancho)
-                    .width_range(carril_lucy::LUCY_MIN..=carril_lucy::LUCY_MAX)
+                    .width_range(
+                        carril_lucy::LUCY_MIN
+                            ..=tope_de_panel(ctx.screen_rect().width(), carril_lucy::LUCY_MIN, carril_lucy::LUCY_MAX),
+                    )
                     .resizable(true)
                     .frame(
                         egui::Frame::none()
@@ -10147,9 +10068,9 @@ impl App {
                 });
             }
         });
-        ui.add_space(6.0);
-        self.tab_bar(ui);
-        ui.add_space(6.0);
+        // SIN FILA DE PESTAÑAS desde la fase 2: las conversaciones están en el
+        // lateral, abiertas y cerradas.
+        ui.add_space(8.0);
 
         // ── LA FILA «CONVERSACIÓN» SE FUE ──────────────────────────────────────
         //
@@ -10230,121 +10151,31 @@ impl App {
             });
     }
 
-    /// La barra de pestañas: una por conversación, más el botón de abrir otra.
-    fn tab_bar(&mut self, ui: &mut egui::Ui) {
-        let mut activar: Option<usize> = None;
-        let mut cerrar: Option<usize> = None;
-        let mut abrir = false;
-
-        // EL BOTÓN DE ABRIR SE RESERVA PRIMERO, Y LAS PESTAÑAS SE DESPLAZAN.
-        //
-        // Esto era una fila recta sin desplazamiento: con siete conversaciones
-        // abiertas, las pestañas seguían dibujándose más allá del borde y se
-        // llevaban por delante lo único que permitía salir del atasco — el «+»
-        // quedaba fuera de la ventana y la ✕ de la última también. O sea que al
-        // llegar a ese punto no se podía ni abrir otra ni cerrar ninguna: la
-        // barra se cerraba sobre sí misma.
-        //
-        // Ahora el «+» se coloca a la derecha ANTES que nada, así que existe
-        // pase lo que pase, y las pestañas viven en un carril que se desplaza en
-        // horizontal. Sin barra visible: se arrastra o se usa la rueda, y una
-        // barra de desplazamiento en una tira de 26 px de alto ocupa más de lo
-        // que ayuda.
-        row_align(ui, 30.0, egui::Align::Center, |ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            let ancho_tiras = (ui.available_width() - 36.0).max(80.0);
-            egui::ScrollArea::horizontal()
-                .id_salt("tiras")
-                .max_width(ancho_tiras)
-                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-                .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            for (i, t) in self.tabs.iter().enumerate() {
-                let on = i == self.tab;
-                // Un punto de acento marca la pestaña donde Lucy está
-                // escribiendo. Sin él, lanzar una tarea y cambiar de pestaña
-                // deja al operador sin saber si sigue viva.
-                let label = if t.busy() {
-                    format!("● {}", t.title)
-                } else {
-                    format!("▭ {}", t.title)
-                };
-                let b = egui::Button::new(
-                    egui::RichText::new(label)
-                        .size(theme::FS_BODY)
-                        .color(if on { theme::acc() } else { theme::txt3() }),
-                )
-                .fill(if on { theme::acc_bg() } else { theme::bg3() })
-                .stroke(egui::Stroke::new(
-                    1.0_f32,
-                    if on { theme::acc_line() } else { theme::bdr() },
-                ))
-                .rounding(egui::Rounding::same(theme::R_SM))
-                .min_size(egui::vec2(0.0, 26.0));
-                let mut r = ui.add(b);
-                // LA ORDEN ENTERA AL PASAR EL RATÓN. El título son treinta
-                // caracteres —los pone un modelo, o el recorte— y eso basta para
-                // distinguir tres pestañas de un vistazo pero no para recordar
-                // qué se pidió exactamente. Sin esto, acortar el título habría
-                // sido cambiar un problema por otro.
-                if let Some(primera) = t.log.iter().find(|m| m.role == Role::User) {
-                    let orden = primera.text.trim();
-                    if !orden.is_empty() && orden != t.title {
-                        r = r.on_hover_ui(|ui| {
-                            ui.set_max_width(420.0);
-                            ui.label(
-                                egui::RichText::new(orden)
-                                    .size(theme::FS_BODY)
-                                    .color(theme::txt2()),
-                            );
-                        });
-                    }
-                }
-                if r.clicked() {
-                    activar = Some(i);
-                }
-                // La ✕ es VISIBLE, no solo clic central. El atajo estaba y no
-                // lo sabía nadie: una acción que solo existe en un gesto que no
-                // se ve es una acción que no existe.
-                //
-                // Solo con más de una abierta: quedarse sin ninguna dejaría la
-                // vista sin nada donde escribir.
-                if self.tabs.len() > 1 {
-                    ui.add_space(-4.0);
-                    let (xr, xresp) =
-                        ui.allocate_exact_size(egui::vec2(18.0, 26.0), egui::Sense::click());
-                    let c = if xresp.hovered() { theme::red() } else { theme::faint() };
-                    icons::draw(ui.painter(), icons::Icon::Close, xr.center(), 11.0, c);
-                    if xresp.on_hover_text(i18n::tr("Cerrar terminal")).clicked() || r.middle_clicked() {
-                        cerrar = Some(i);
-                    }
-                }
-            }
-            });
-            let (pr, presp) =
-                ui.allocate_exact_size(egui::vec2(28.0, 26.0), egui::Sense::click());
-            ui.painter().rect(
-                pr,
-                egui::Rounding::same(theme::R_SM),
-                if presp.hovered() { theme::bg4() } else { egui::Color32::TRANSPARENT },
-                egui::Stroke::new(1.0_f32, theme::bdr()),
-            );
-            icons::draw(
-                ui.painter(),
-                icons::Icon::Plus,
-                pr.center(),
-                15.0,
-                if presp.hovered() { theme::txt() } else { theme::txt3() },
-            );
-            if presp.on_hover_text(i18n::tr("Nueva terminal")).clicked() {
-                abrir = true;
-            }
-        });
-
-        if let Some(i) = activar {
-            self.tab = i;
+    /// Cierra la conversación `i`: la archiva —se puede volver a abrir desde el
+    /// lateral— y deja de pagar lo que tuviera en vuelo.
+    ///
+    /// ── ARCHIVAR PRIMERO, Y SI NO SE PUEDE, NO SE CIERRA ────────────────────
+    ///
+    /// Hasta la fase 2, cerrar era borrar. Ahora la conversación va al archivo
+    /// antes de salir de `tabs`, y si el disco falla se queda abierta y se dice:
+    /// cerrar no puede volver a ser la forma de perder una conversación sin
+    /// querer.
+    ///
+    /// Siempre queda al menos una abierta: «quedarse sin ninguna dejaría la vista
+    /// sin nada donde escribir».
+    fn cerrar_conversacion(&mut self, i: usize) {
+        if self.tabs.len() <= 1 || i >= self.tabs.len() {
+            return;
         }
-        if let Some(i) = cerrar {
+        if let Err(e) = self.archiva(i) {
+            let m = i18n::trf(
+                "No se pudo guardar la conversación al cerrarla ({e}). Sigue abierta.",
+                &[("e", &e)],
+            );
+            self.di(&m);
+            return;
+        }
+        if i < self.tabs.len() {
             // CERRAR TAMBIÉN TIENE QUE DEJAR DE PAGAR. Aquí solo estaba el
             // `remove`, y quitar la pestaña del vector no para nada: el hilo del
             // proveedor tiene su propia copia del `Arc`, así que sigue pidiendo
@@ -10382,11 +10213,6 @@ impl App {
             }
             self.tabs.remove(i);
             self.tab = self.tab.min(self.tabs.len().saturating_sub(1));
-        }
-        if abrir {
-            self.tabs.push(ChatTab::new(self.tabs_opened));
-            self.tabs_opened += 1;
-            self.tab = self.tabs.len() - 1;
         }
     }
 
@@ -12666,6 +12492,8 @@ impl App {
         if self.tabs[self.tab].busy() {
             return;
         }
+        // Lo que ordena el lateral: la última vez que se le habló.
+        self.tabs[self.tab].usada = ahora_epoch();
         // UN COMANDO CON ARGUMENTOS SE ENVÍA, no se elige de la paleta: en
         // cuanto escribes `/recall disco` la lista deja de casar y se cierra, y
         // el Enter vuelve a ser de enviar. Si la ejecución viviera solo en la
@@ -17778,7 +17606,13 @@ mod layout {
         // DERIVADOS: aquí había un 120 escrito a mano que era «carril de 96 +
         // márgenes», y al pasar el carril a 108 se quedó atrás sin que nada
         // fallara — la prueba medía una conversación 24 px más ancha que la real.
-        let w = VENTANA_MIN[0] - WS_MAX - RAIL_W - 36.0;
+        // CON EL LATERAL DE LA FASE 2 y el panel en el tope que le deja la
+        // ventana mínima (`tope_de_panel`), no en `WS_MAX`: con `WS_MAX` quedaban 56
+        // px, y es justo lo que el tope impide.
+        let w = VENTANA_MIN[0]
+            - tope_de_panel(VENTANA_MIN[0], WS_MIN, WS_MAX)
+            - lateral::LATERAL_W
+            - 36.0;
         let ancho_msg = ancho_de_mensaje(w);
         let r = measure(w, |ui| {
             ui.set_max_width(w);
@@ -18422,7 +18256,8 @@ mod layout {
         let previo = i18n::lang();
         let ctx = egui::Context::default();
         theme::apply(&ctx);
-        let pastilla = RAIL_W - 16.0;
+        // La fila del lateral: 4 de margen a cada lado, 32 de icono y 8 de aire.
+        let pastilla = lateral::LATERAL_W - 4.0 * 2.0 - 32.0 - 8.0;
         let mut malos = Vec::new();
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
@@ -18432,7 +18267,7 @@ mod layout {
                         let ancho = ui.fonts(|f| {
                             f.layout_no_wrap(
                                 v.label().to_string(),
-                                theme::fuente(theme::Peso::Medio, theme::FS_CAPTION),
+                                theme::fuente(theme::Peso::Medio, theme::FS_BODY),
                                 egui::Color32::WHITE,
                             )
                             .size()
