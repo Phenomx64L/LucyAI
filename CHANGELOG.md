@@ -62,6 +62,129 @@ rótulos fuera de las versalitas, y tres temas —Gris, Azul y Claro— en los q
 no lo pone el color de acento. Es la primera de las cinco fases de la auditoría del 13 de
 noviembre; las otras cuatro cambian dónde está cada cosa, y ésta, de qué está hecha.
 
+Y **la fase 1 de la cara**, la de la conversación: la aprobación de un comando sale
+del panel de Plan y se ancla encima de la caja de escribir —también con Lucy acoplada
+en las demás pantallas, donde hasta ahora no había dónde aprobar—, con Rechazar, Intro
+y Esc; el hilo en una columna de 760 px; la caja con el modelo y la carpeta dentro; y
+la caja en el centro al abrir una conversación nueva.
+
+### Feat — la cara, fase 1: la conversación, y la aprobación encima de la caja
+
+La segunda fase del plan de
+[`docs/AUDITORIA_UI_UX_2026-11-13.md`](docs/AUDITORIA_UI_UX_2026-11-13.md). La
+fase 0 cambió de qué estaba hecha la interfaz; ésta cambia la pantalla que más se
+usa, que es la conversación.
+
+**La aprobación sale del panel y se ancla encima de la caja.** Hasta ahora, cuando
+Lucy proponía un comando, el botón para ejecutarlo vivía en el panel de Plan, a la
+derecha, y en el hilo quedaba un aviso sin botones: «apruébalo en el panel de
+Plan». Dos sitios donde mirar, y el del botón era el que no se estaba leyendo. Al
+preparar este cambio salieron dos cosas más, que no estaban en la auditoría:
+
+- **Con Lucy acoplada en cualquier otra pantalla no había dónde aprobar.** El
+  panel de Plan solo se pinta en Terminal IA, así que un paso propuesto desde el
+  tablero se quedaba esperando sin un botón en ninguna parte.
+- **Pulsar Intro con un paso esperando lo descartaba sin decirlo.** Intro
+  mandaba la caja, una orden nueva caduca lo pendiente, y el paso desaparecía.
+
+Ahora el paso que espera a una persona sale en una tarjeta **encima de la caja de
+escribir**, y la caja es la misma en Terminal IA y en Lucy acoplada, así que sale
+en las dos. Lleva lo que llevaba el panel y en el mismo orden: por qué, el
+comando **entero** —con desplazamiento si es largo, nunca recortado—, lo que dijo
+el guardarraíl, si ese comando ya falló aquí, y debajo de todo eso los botones.
+Y dice lo que antes no se decía: «Si le mandas otra cosa a Lucy, este paso se
+descarta».
+
+- **Ejecutar** es exactamente el clic del panel: mismo origen en la auditoría
+  («ai»), sin elevar, uno cada vez.
+- **Rechazar** no existía. Decir «este no» era escribir otra cosa y dejar que
+  caducara, que se auditaba como «llegó una orden nueva». Ahora el paso queda en
+  el plan como rechazado y en la auditoría como descartado, con su motivo.
+- **Intro y Esc.** Esc rechaza, pero solo si la mano estaba en la caja —en
+  NexShell, con Lucy acoplada al lado, un Esc en su terminal no es para Lucy— y
+  nunca con un menú o la paleta de mandatos abiertos. Intro, con la caja vacía,
+  ejecuta **solo lo que el automático podría correr sin preguntar**: local y sin
+  aviso del guardarraíl. Cuando aparece un paso, la caja recupera el foco si no
+  lo tiene nadie, para que Intro y Esc funcionen sin un clic antes. Lo que el
+  guardarraíl marcó y lo que va a otro equipo pide el clic; un atajo para
+  saltarse ese aviso lo convertiría en un trámite. Esto es una decisión de este
+  cambio, más estricta que lo que pedía el plan («Ejecutar / Rechazar con Intro y
+  Esc»).
+- **Editar no está.** El plan lo pedía; hacerlo bien es que lo editado lo vuelva a
+  juzgar el guardarraíl y se audite como del operador, y eso es más que una
+  tarjeta. Queda pendiente.
+
+El panel de Plan sigue ahí con todo lo que tenía —el tramo, la cola, reintentar
+como administrador—, y el aviso del hilo ahora manda «abajo, encima de la caja».
+
+**Una columna para leer.** El hilo crecía con la ventana: una respuesta llegaba a
+1.170 px de línea, unos 190 caracteres, y entre la orden del operador —pegada a la
+derecha— y la respuesta —pegada a la izquierda— había más de mil píxeles. Ahora
+el hilo y la caja van en una columna centrada de **760 px** como máximo, medida
+pintada en una ventana de 2.400.
+
+**La caja de escribir.** Tres líneas de alto desde el principio, a 15 px, y debajo
+una fila con adjuntar, dictar, el automático —que ahora además dice «automático»
+cuando está encendido—, la carpeta y el modelo. La carpeta y el modelo vivían en
+una fila aparte arriba a la derecha, a setecientos píxeles de donde se escribe;
+esa fila, con su rótulo «Conversación», ya no existe, y son 26 px menos de cromo
+antes del primer mensaje. Sus menús se abren hacia arriba.
+
+**El vacío.** Al abrir una conversación nueva, la caja va **centrada bajo el
+saludo**, con los atajos debajo; antes el saludo ocupaba el tercio de arriba y la
+caja el borde de abajo, con medio metro de nada en medio. Con el primer mensaje
+vuelve abajo. Centrarla es una decisión de este plan: no se pudo verificar que lo
+hagan las cuatro referencias.
+
+**Menos cromo por mensaje.** La orden del operador va en su burbuja sin las
+iniciales al lado; la respuesta de Lucy, sin la fila «Lucy · 23:08» encima —la
+marca de la izquierda se queda, es la que late mientras trabaja—. Copiar,
+reenviar y la hora salen al pasar el ratón por el mensaje, y siempre en el
+último. Y **un turno que no trajo nada lo dice** —«El turno terminó sin respuesta.
+Puedes pedirla otra vez.»— en vez de pintarse como una respuesta sin texto.
+
+**Lo que encontró la revisión, ya arreglado.** Dos revisores leyeron el cambio
+antes de comprometerlo, uno solo con la seguridad de la aprobación. Lo que
+salió era mío y algo era serio:
+
+- **Esc podía rechazar desde otro campo.** egui suelta el foco al recibir un
+  Escape antes de que se pinte nada, así que la comprobación de «la mano está en
+  la caja» siempre daba que sí: un Esc en el terminal de NexShell rechazaba el
+  paso de Lucy. La guardia de fuente que lo vigilaba casaba con su propio texto.
+  Ahora se usa el foco del fotograma anterior, y hay una prueba que pinta el Esc
+  con el foco en otro campo y comprueba que el paso sigue esperando.
+- **La tarjeta podía enseñar un paso que no era el siguiente.** Con uno en cola
+  delante, enseñaba el de detrás y Ejecutar lo corría antes. Ahora mira solo el
+  primero, como el automático.
+- **Encender el automático con un paso esperando lo escondía sin correrlo**, y
+  con Lucy acoplada no quedaba forma de lanzarlo. Ahora encenderlo lo arranca, y
+  rechazar uno deja pasar al siguiente.
+- **El Intro anunciado no funcionaba** después de un turno: mientras Lucy
+  escribe la caja pierde el foco y nadie se lo devolvía.
+- La tarjeta podía echar la caja de la ventana con un comando largo en una
+  ventana baja; un turno que solo usó una herramienta se tomaba por vacío; el
+  aviso del hilo mandaba a aprobar pasos ya resueltos; la fila de la caja se
+  desbordaba en ventanas estrechas —ahora, con poco sitio, la carpeta se va y
+  queda el modelo—; el título de la tarjeta salía sin traducir; y cuatro
+  comentarios quedaron diciendo lo de antes.
+
+**Dos cosas pequeñas que se vieron al capturar:** el nombre del modelo en su
+píldora se cortaba a media letra («Rendimiento de fronte»), ahora acaba en «…»;
+y el texto de una orden de varias líneas salía alineado a la derecha dentro de su
+burbuja.
+
+**Qué garantía tiene.** 384 pruebas en el shell, doce más que la fase 0. Hay pruebas nuevas que pintan la pantalla con un paso
+pendiente y miden dónde cae cada cosa —el porqué encima del comando, el aviso
+antes de los botones, la tarjeta encima de la caja, también con Lucy acoplada—,
+y otras para qué paso enseña la tarjeta, qué se aprueba con Intro, Rechazar, la
+columna, el turno vacío y las acciones. Diecinueve mutaciones —la tarjeta lanzando
+elevado, Intro aprobando lo que el guardarraíl marcó, Esc leyendo el foco donde
+egui ya lo ha soltado, la tarjeta saltando al siguiente pendiente, la columna
+creciendo otra vez— y cada una tira su prueba. La tarjeta no se ha visto
+con un paso de verdad en la aplicación: provocarlo escribe una memoria y una fila
+de auditoría en la base del operador, y no hay forma de apuntar Lucy a otra base.
+Lo demás sí se capturó con la aplicación delante.
+
 ### Feat — la cara, fase 0: otra letra, otra escala, y el fondo deja de colgar del acento
 
 Es la primera de las cinco fases del plan de
