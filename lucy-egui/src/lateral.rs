@@ -221,7 +221,43 @@ impl App {
             .show_separator_line(false)
             .show_inside(ui, |ui| self.lateral_equipo(ui));
 
-        ui.add_space(2.0);
+        // ── LA CABECERA DEL LATERAL, A LA ALTURA DE LA BARRA DE TÍTULO ─────────
+        //
+        // El lateral llega de arriba abajo, así que su franja de arriba es también
+        // barra de título: se arrastra la ventana desde ella y el doble clic
+        // maximiza, como en el resto de la barra. Lleva la marca y el botón de
+        // plegar.
+        let (r, resp) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), BARRA_TITULO),
+            egui::Sense::click_and_drag(),
+        );
+        if resp.double_clicked() {
+            let max = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
+        } else if resp.is_pointer_button_down_on() {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
+        ui.painter().text(
+            egui::pos2(r.left() + 10.0, r.center().y),
+            egui::Align2::LEFT_CENTER,
+            i18n::tr("✦ Lucy"),
+            theme::fuente(theme::Peso::Fuerte, theme::FS_BODY),
+            theme::acc(),
+        );
+        let b = egui::Rect::from_center_size(egui::pos2(r.right() - 16.0, r.center().y), egui::vec2(26.0, 26.0));
+        let rb = ui.interact(b, egui::Id::new("lateral-plegar"), egui::Sense::click());
+        superficie(ui, &rb, b, theme::capsule(26.0), theme::bg4());
+        ui.painter().text(
+            b.center(),
+            egui::Align2::CENTER_CENTER,
+            "«",
+            theme::fuente(theme::Peso::Normal, theme::FS_BODY),
+            if rb.hovered() { theme::txt() } else { theme::txt3() },
+        );
+        if rb.on_hover_text(i18n::tr("Ocultar el lateral")).clicked() {
+            self.lateral_plegado = true;
+        }
+        ui.add_space(6.0);
         if self.fila_lateral(ui, icons::Icon::Plus, i18n::tr("Nueva conversación"), false, theme::txt()).clicked() {
             self.nueva_conversacion();
         }
@@ -465,13 +501,78 @@ impl App {
         if self.fila_lateral(ui, v.icon(), v.label(), self.view == v, theme::txt2()).clicked() {
             ir = Some(v);
         }
-        ui.add_space(6.0);
+        ui.add_space(4.0);
+        self.lateral_pie(ui);
+        ui.add_space(4.0);
         if let Some(v) = ir {
             self.view = v;
             // Lo que hacía el carril al cambiar de pantalla: el histórico de
             // gasto se vuelve a pedir al entrar.
             self.gasto_hist = None;
         }
+    }
+}
+
+impl App {
+    /// El pie del lateral: los avisos sin leer, y el equipo con su estado.
+    ///
+    /// ── LO QUE ERA DE LA BARRA DE ESTADO Y DE LA CABECERA ──────────────────────
+    ///
+    /// El nombre del equipo salía DOS veces —en la cabecera y en la barra de
+    /// estado, en mayúsculas—, su estado en la cabecera, «Encendido hace 23m» al
+    /// lado, el PTY y los avisos sin leer en la barra (hallazgo A5: el mismo dato en
+    /// tres y cuatro sitios). Aquí va una vez: un punto del color del estado, el
+    /// nombre y la palabra; lo de cuánto lleva encendido, al pasar el ratón; y el
+    /// PTY solo si NO arrancó, que es cuando hay algo que decir.
+    fn lateral_pie(&mut self, ui: &mut egui::Ui) {
+        if self.avisos_sin_ver > 0 {
+            let texto = i18n::trf("◆ {n} sin leer", &[("n", &self.avisos_sin_ver.to_string())]);
+            let r = ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                ui.add(
+                    egui::Label::new(egui::RichText::new(texto).size(theme::FS_FOOTNOTE).color(theme::amber()))
+                        .sense(egui::Sense::click()),
+                )
+            });
+            if r.inner
+                .on_hover_text(i18n::tr(
+                    "Avisos del vigilante que no has marcado como leídos. Se gestionan en Configuración.",
+                ))
+                .clicked()
+            {
+                self.view = View::Configuracion;
+                self.avisos_abiertos = true;
+                self.avisos_l = None;
+            }
+        }
+        use lucy_core::thresholds::Nivel;
+        let (color, _) = color_nivel(self.salud.nivel);
+        let estado = match self.salud.nivel {
+            Nivel::Critico => "Crítico",
+            Nivel::Aviso => "Atención",
+            Nivel::Ok => "Saludable",
+        };
+        let encendido = self.sys.snapshot().uptime_secs;
+        let r = ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.add_space(10.0);
+            let (p, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+            ui.painter().circle_filled(p.center(), 3.5, color);
+            ui.label(
+                egui::RichText::new(lucy_core::system::hostname())
+                    .size(theme::FS_FOOTNOTE)
+                    .color(theme::txt3()),
+            );
+            ui.label(egui::RichText::new(i18n::tr(estado)).size(theme::FS_FOOTNOTE).color(color));
+            if self.pty.is_none() {
+                ui.label(egui::RichText::new("✕ PTY").size(theme::FS_CAPTION).color(theme::amber()))
+                    .on_hover_text(i18n::tr(
+                        "El terminal de este equipo no arrancó: NexShell local no está disponible.",
+                    ));
+            }
+        });
+        r.response
+            .on_hover_text(i18n::trf("Encendido hace {t}", &[("t", &fmt_uptime(encendido))]));
     }
 }
 
@@ -676,6 +777,102 @@ mod tests {
         // La vacía sale como lo que es, no como «Terminal 2».
         assert!(textos.iter().any(|(s, _)| s == "Conversación nueva"));
         assert!(!textos.iter().any(|(s, _)| s.starts_with("Terminal 2")));
+    }
+
+    /// La ventana entera, pintada con `fotograma` como la pinta `update`, a
+    /// 1280×800: cada texto con su rectángulo.
+    fn ventana(app: &mut App) -> Vec<(String, egui::Rect)> {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))),
+            ..Default::default()
+        };
+        let mut textos: Vec<(String, egui::Rect)> = Vec::new();
+        for _ in 0..3 {
+            textos.clear();
+            let salida = ctx.run(input.clone(), |ctx| app.fotograma(ctx));
+            fn recorre(s: &egui::Shape, t: &mut Vec<(String, egui::Rect)>) {
+                match s {
+                    egui::Shape::Text(x) => t.push((x.galley.text().to_string(), x.galley.rect.translate(x.pos.to_vec2()))),
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| recorre(s, t)),
+                    _ => {}
+                }
+            }
+            for cs in &salida.shapes {
+                recorre(&cs.shape, &mut textos);
+            }
+        }
+        textos
+    }
+
+    #[test]
+    fn la_ventana_lleva_una_sola_barra_arriba_y_ninguna_abajo() {
+        let _t = crate::layout::turno_del_acento();
+        let _i = i18n::turno_del_idioma();
+        let previo = i18n::lang();
+        i18n::set(i18n::Lang::Es);
+        let mut app = app_con_dos();
+        app.view = View::TerminalIa;
+        app.tab = 0;
+        let textos = ventana(&mut app);
+        let plegado = {
+            let mut otra = app_con_dos();
+            otra.view = View::TerminalIa;
+            otra.lateral_plegado = true;
+            ventana(&mut otra)
+        };
+        i18n::set(previo);
+        let busca = |t: &[(String, egui::Rect)], aguja: &str| -> Vec<egui::Rect> {
+            t.iter().filter(|(s, _)| s == aguja).map(|(_, r)| *r).collect()
+        };
+        let todos = |t: &[(String, egui::Rect)]| t.iter().map(|(s, _)| s.clone()).collect::<Vec<_>>();
+
+        // LA BARRA DE TÍTULO MIDE 36 y lleva el título de la conversación,
+        // centrado en ella. Eran 44 de cabecera más 26 de barra de estado.
+        let titulo = busca(&textos, "los servicios");
+        let en_barra = titulo.iter().find(|r| r.top() < BARRA_TITULO);
+        let r = en_barra.unwrap_or_else(|| panic!("el título no está en la barra: {titulo:?}"));
+        assert!((r.center().y - BARRA_TITULO / 2.0).abs() < 1.0, "la barra no mide {BARRA_TITULO}: el título está en {r:?}");
+
+        // EL LATERAL LLEGA DE ARRIBA ABAJO: su marca está a la altura de la barra.
+        let marca = busca(&textos, "✦ Lucy");
+        assert!(
+            marca.iter().any(|r| r.top() < BARRA_TITULO && r.right() < LATERAL_W),
+            "la marca del lateral no está arriba a la izquierda: {marca:?}"
+        );
+
+        // EL EQUIPO SALE UNA VEZ, al pie del lateral, y no en una barra abajo a lo
+        // ancho de la ventana —que lo ponía en mayúsculas—.
+        let equipo = lucy_core::system::hostname();
+        let veces: Vec<&egui::Rect> =
+            textos.iter().filter(|(s, _)| s.eq_ignore_ascii_case(&equipo)).map(|(_, r)| r).collect();
+        assert_eq!(veces.len(), 1, "el nombre del equipo sale {} veces: {veces:?}", veces.len());
+        assert!(veces[0].right() < LATERAL_W && veces[0].top() > 600.0, "el equipo no está al pie del lateral: {:?}", veces[0]);
+
+        // LO DE LA CONVERSACIÓN, BAJO LA CAJA: el gasto, en el centro y abajo.
+        let gasto = textos
+            .iter()
+            .find(|(s, _)| s == "coste n/d" || s.starts_with('$'))
+            .unwrap_or_else(|| panic!("no hay línea bajo la caja: {:?}", todos(&textos)));
+        assert!(gasto.1.left() > LATERAL_W && gasto.1.top() > 600.0, "el gasto no está bajo la caja: {:?}", gasto.1);
+
+        // PLEGADO, la barra recoge la marca, y las conversaciones no se pintan.
+        assert!(
+            busca(&plegado, "✦ Lucy").iter().any(|r| r.top() < BARRA_TITULO),
+            "plegado, la marca no está en la barra: {:?}",
+            todos(&plegado)
+        );
+        assert!(busca(&plegado, "Nueva conversación").is_empty(), "plegado, el lateral sigue pintado");
+    }
+
+    #[test]
+    fn el_lateral_plegado_sigue_plegado_al_reiniciar() {
+        let mut app = app_con_dos();
+        app.lateral_plegado = true;
+        let mut almacen = Almacen::default();
+        eframe::App::save(&mut app, &mut almacen);
+        assert!(App::new_con(Some(&almacen), false).lateral_plegado);
     }
 
     #[test]

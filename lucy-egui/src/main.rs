@@ -6728,6 +6728,9 @@ struct App {
     /// La conversación cerrada cuyo borrado está pidiendo confirmación en el
     /// lateral. Borrar es para siempre: se pregunta una vez, en la misma fila.
     borrar_pendiente: Option<String>,
+    /// El lateral, plegado. Se guarda: es una preferencia de quien mira, como el
+    /// panel del plan plegado.
+    lateral_plegado: bool,
     /// Por donde vuelven los adjuntos que se leyeron en otro hilo, con el UID de
     /// la pestaña a la que pertenecen.
     ///
@@ -7640,6 +7643,8 @@ const K_SESSION: &str = "lucy.session";
 /// los dos no casan —distinto número de conversaciones—, se ignora y las
 /// conversaciones nacen con id y fecha nuevos, que es lo que pasaba antes.
 const K_ABIERTAS: &str = "lucy.abiertas";
+/// Si el lateral está plegado.
+const K_LATERAL_PLEGADO: &str = "lucy.lateral_plegado";
 /// Clave del ancho del carril del workspace.
 const K_WS_WIDTH: &str = "lucy.ws_width";
 /// Clave del modo privacidad.
@@ -7734,6 +7739,10 @@ const K_THEME: &str = "lucy.theme";
 const WS_MIN: f32 = 340.0;
 const WS_MAX: f32 = 560.0;
 const WS_DEF: f32 = 380.0;
+
+/// El alto de la barra de título. 36, y eran 44 con una barra de estado de 26
+/// debajo: el cromo que rodea al contenido pasa de 70 px a 36.
+const BARRA_TITULO: f32 = 36.0;
 
 /// Lo menos que se le deja a la conversación cuando un panel de la derecha se
 /// ensancha. Con el lateral de la fase 2, a la ventana mínima (900) y el panel en
@@ -8067,6 +8076,10 @@ impl App {
                 _ => archivo::Archivo::en_memoria(),
             },
             borrar_pendiente: None,
+            lateral_plegado: storage
+                .and_then(|s| s.get_string(K_LATERAL_PLEGADO))
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(false),
             att_tx,
             att_rx,
             chat_model,
@@ -9180,6 +9193,7 @@ impl eframe::App for App {
         // los apruebe no puede volver encendido solo, y menos tras un cierre que
         // a lo mejor fue justo un cuelgue.
         storage.set_string(K_ABIERTAS, escribe_abiertas(&self.tabs));
+        storage.set_string(K_LATERAL_PLEGADO, self.lateral_plegado.to_string());
         storage.set_string(
             K_SESSION,
             lucy_core::session::Session::new(
@@ -9197,14 +9211,25 @@ impl eframe::App for App {
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        let now = Instant::now();
-        self.last = now;
         // EL MATERIAL DE LA VENTANA, si el interruptor se ha movido. Lo primero del
         // fotograma porque cambia lo que hay DEBAJO de todo lo que se pinta despues.
         #[cfg(windows)]
         self.pide_el_material(frame);
         #[cfg(not(windows))]
         let _ = frame;
+        self.fotograma(ctx);
+    }
+}
+
+impl App {
+    /// Todo el fotograma menos el material de la ventana.
+    ///
+    /// APARTE DE `update` PARA QUE UNA PRUEBA PUEDA PINTAR LA VENTANA ENTERA:
+    /// `eframe::Frame` no se puede construir fuera de eframe, y lo único que
+    /// `update` hace con él es pedir el material.
+    pub(crate) fn fotograma(&mut self, ctx: &egui::Context) {
+        let now = Instant::now();
+        self.last = now;
 
         // ── La ventana se vigila su propio tamaño ────────────────────────────
         //
@@ -9411,19 +9436,53 @@ impl eframe::App for App {
         // esquina superior izquierda redimensionaría en vez de arrastrar.
         self.resize_borders(ctx);
 
+        // ── el lateral, DE ARRIBA ABAJO ──────────────────────────────────────
+        //
+        // Sustituye al carril de ocho módulos y a la fila de pestañas de Terminal
+        // IA: las conversaciones arriba, las herramientas del equipo debajo. Ver
+        // `lateral.rs`.
+        //
+        // SE PIDE ANTES QUE LA BARRA DE TÍTULO, y es lo que lo hace llegar de
+        // arriba abajo: en egui un panel lateral pedido después de uno de arriba
+        // queda entre él y el de abajo. La barra de título queda así solo sobre el
+        // contenido, como en las aplicaciones con las que se comparó Lucy.
+        if !self.lateral_plegado {
+            egui::SidePanel::left("lateral")
+                .exact_width(lateral::LATERAL_W)
+                .resizable(false)
+                .frame(
+                    egui::Frame::none()
+                        .fill(theme::relleno_cromo())
+                        .inner_margin(egui::Margin { left: 6.0, right: 6.0, top: 0.0, bottom: 4.0 }),
+                )
+                .show(ctx, |ui| self.lateral(ui));
+        }
+
+        // ── la barra de título: 36 px ────────────────────────────────────────
+        //
+        // ERA UNA CABECERA DE 44 CON SEIS COSAS —la marca, la versión, el punto
+        // de salud, el equipo, «Saludable» y «Encendido hace 23m»— Y DEBAJO, A LO
+        // ANCHO DE LA VENTANA, UNA BARRA DE ESTADO DE 26 con otras nueve. El
+        // mismo dato vivía en tres y cuatro sitios (hallazgo A5). Ahora:
+        //
+        // - el equipo, su estado, el PTY y los avisos sin leer, al pie del
+        //   lateral (`lateral_pie`);
+        // - el gasto, el modo privado, el modo fijado, la ventana de contexto y
+        //   los pasos del automático, en una línea bajo la caja de escribir, que
+        //   es donde se decide el turno (`linea_de_la_caja`);
+        // - el modelo, dentro de la caja desde la fase 1;
+        // - la versión, en la cabecera de Configuración, que ya la tenía.
+        //
+        // En la barra quedan el título de la conversación, el botón del plan
+        // cuando está plegado, y los controles de ventana.
         egui::TopBottomPanel::top("header")
-            .exact_height(44.0)
+            .exact_height(BARRA_TITULO)
             .frame(
                 egui::Frame::none()
                     .fill(theme::relleno_cromo())
-                    .inner_margin(egui::Margin::symmetric(14.0, 0.0)),
+                    .inner_margin(egui::Margin::symmetric(10.0, 0.0)),
             )
             .show(ctx, |ui| {
-                // EL ORDEN ES AL REVÉS DE LO QUE PARECE, y equivocarse deja la
-                // ventana muerta. egui resuelve un solapamiento a favor del
-                // widget registrado MÁS TARDE, así que la franja de arrastre va
-                // PRIMERO y los botones después: registrada al final se quedaba
-                // con todos los clics de la barra y ni cerrar funcionaba.
                 let bar = ui.max_rect();
                 let drag = ui.interact(
                     bar,
@@ -9434,296 +9493,62 @@ impl eframe::App for App {
                     let max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
                 } else if drag.is_pointer_button_down_on() {
-                    // `is_pointer_button_down_on` y no `drag_started`: winit se
-                    // queda con el ratón en cuanto empieza el arrastre nativo,
-                    // así que egui nunca llega a ver el movimiento que
-                    // convertiría la pulsación en arrastre.
                     ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                 }
 
-                let s_uptime = self.sys.snapshot().uptime_secs;
-                ui.horizontal_centered(|ui| {
-                    // SOLO EL NOMBRE DE LA APLICACIÓN. Aquí iba además el del
-                    // módulo, y con eso el sitio donde estás se decía TRES
-                    // veces en la misma pantalla: la barra lateral marcada, esta
-                    // barra, y el título de la página catorce píxeles más abajo.
-                    // Encima las dos últimas no coincidían —«Dashboard» arriba y
-                    // «Dashboard de sistema» debajo—, que es peor que repetir:
-                    // hace dudar de si son dos cosas.
-                    //
-                    // Se queda el título de la página y no éste, porque es el
-                    // que lleva al lado lo que hace falta —el selector de
-                    // equipo, el estado, la ayuda— y porque la barra lateral ya
-                    // marca dónde estás sin gastar una línea.
-                    //
-                    // Con el del módulo se va también el distintivo «COCKPIT»
-                    // que salía en Terminal IA: era el nombre de la interfaz en
-                    // la V2, y aquí no distingue nada de nada.
-                    ui.label(
-                        egui::RichText::new(i18n::tr("✦ Lucy"))
-                            .color(theme::acc())
-                            .strong().family(theme::familia(theme::Peso::Fuerte))
-                            .size(theme::FS_HEADING),
-                    );
-                    // ── LA VERSIÓN Y EL EQUIPO, QUE AQUÍ NO ESTABAN ─────────
-                    //
-                    // El nombre del equipo y su salud bajaron de la cuarta tarjeta
-                    // KPI, donde eran identidad disfrazada de métrica. Aquí arriba
-                    // es donde los pone cualquier aplicación de escritorio y donde
-                    // los pone la maqueta.
-                    //
-                    // Y no contradice la decisión de dos párrafos más arriba —que
-                    // quitó el nombre del MÓDULO porque el sitio donde estás se
-                    // decía tres veces—: esto no dice dónde estás, dice EN QUÉ
-                    // EQUIPO, que la barra no decía en ninguna parte.
-                    ui.add_space(8.0);
-                    capsula(ui, concat!("v", env!("CARGO_PKG_VERSION")), theme::acc());
-                    ui.add_space(8.0);
-                    let (sal_col, _) = color_nivel(self.salud.nivel);
-                    ui.label(egui::RichText::new("●").size(7.0).color(sal_col));
-                    ui.add_space(4.0);
-                    use lucy_core::thresholds::Nivel;
-                    let sal_txt = match self.salud.nivel {
-                        Nivel::Critico => "Crítico",
-                        Nivel::Aviso => "Atención",
-                        Nivel::Ok => "Saludable",
+                // EL TÍTULO, CENTRADO EN LA BARRA y no detrás de lo de la izquierda:
+                // así no se mueve al plegar el lateral. Solo en la conversación; las
+                // pantallas de datos llevan su propio título debajo.
+                if self.view == View::TerminalIa {
+                    let t = &self.tabs[self.tab];
+                    let titulo = if t.log.is_empty() {
+                        i18n::tr("Conversación nueva").to_string()
+                    } else {
+                        t.title.clone()
                     };
-                    // Por el mismo motivo que el caudal de red: una cadena de
-                    // formato es un literal, y el guardia de i18n cuenta todo
-                    // literal que se pinte. El separador se escribe como lo que es,
-                    // un punto medio entre dos datos.
-                    ui.label(
-                        egui::RichText::new(lucy_core::system::hostname())
-                            .size(theme::FS_FOOTNOTE)
-                            .color(theme::txt3()),
+                    let color = theme::txt2();
+                    let mut job = egui::text::LayoutJob::simple_singleline(
+                        titulo,
+                        theme::fuente(theme::Peso::Medio, theme::FS_BODY),
+                        color,
                     );
-                    ui.label(
-                        egui::RichText::new(i18n::tr(sal_txt))
-                            .size(theme::FS_FOOTNOTE)
-                            .color(sal_col),
+                    job.wrap = egui::text::TextWrapping::truncate_at_width(
+                        (bar.width() - 2.0 * 190.0).max(80.0),
                     );
-                    // El tiempo encendido, que venía con el nombre: la tercera
-                    // línea de la tarjeta que se fue. Solo cuando es corto, que es
-                    // cuando dice algo —un equipo que lleva seis minutos encendido
-                    // explica por qué no hay historial.
-                    if s_uptime < 3600 {
-                        ui.add_space(6.0);
+                    let galera = ui.fonts(|f| f.layout_job(job));
+                    let pos = bar.center() - galera.size() / 2.0;
+                    ui.painter().galley(pos, galera, color);
+                }
+
+                ui.horizontal_centered(|ui| {
+                    if self.lateral_plegado {
+                        // Plegado, la barra recoge lo que el lateral llevaba arriba:
+                        // el botón para volver a abrirlo y la marca.
+                        if ghost_icon(ui, icons::Icon::ChevronRight)
+                            .on_hover_text(i18n::tr("Mostrar el lateral"))
+                            .clicked()
+                        {
+                            self.lateral_plegado = false;
+                        }
+                        ui.add_space(4.0);
                         ui.label(
-                            egui::RichText::new(i18n::trf(
-                                "Encendido hace {t}",
-                                &[("t", &fmt_uptime(s_uptime))],
-                            ))
-                            .size(theme::FS_FOOTNOTE)
-                            .color(theme::faint()),
+                            egui::RichText::new(i18n::tr("✦ Lucy"))
+                                .color(theme::acc())
+                                .font(theme::fuente(theme::Peso::Fuerte, theme::FS_BODY)),
                         );
                     }
-                    right(ui, 30.0, |ui| self.window_buttons(ui));
-                });
-            });
-
-        // ── barra de estado ──────────────────────────────────────────────────
-        egui::TopBottomPanel::bottom("status")
-            .exact_height(26.0)
-            .frame(
-                egui::Frame::none()
-                    .fill(theme::relleno_cromo())
-                    .inner_margin(egui::Margin::symmetric(14.0, 0.0)),
-            )
-            .show(ctx, |ui| {
-                ui.horizontal_centered(|ui| {
-                    let host = lucy_core::system::hostname();
-                    ui.label(egui::RichText::new("●").color(theme::acc()).size(9.0));
-                    ui.label(egui::RichText::new(host.to_uppercase()).color(theme::txt3()).size(theme::FS_CAPTION));
-                    ui.add_space(10.0);
-                    let (pty_glyph, pty_color) = if self.pty.is_some() {
-                        ("▸ PTY", theme::txt3())
-                    } else {
-                        ("✕ PTY", theme::amber())
-                    };
-                    ui.label(egui::RichText::new(pty_glyph).color(pty_color).size(theme::FS_CAPTION));
-
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        // LOS AVISOS SIN LEER, EN EL SITIO QUE SE VE SIEMPRE.
-                        //
-                        // El globo de Windows se pierde en cuanto se va de
-                        // pantalla —está medido en `lucy_core::notify`— así que
-                        // el registro es la única memoria de lo que Lucy dijo
-                        // mientras no había nadie mirando. Tenerlo solo en
-                        // Configuración lo convertía en algo que hay que ir a
-                        // buscar, y a lo que hay que ir a buscar no se va.
-                        //
-                        // Solo cuando hay alguno: un cero permanente es ruido, y
-                        // lo que este hueco tiene que decir es «hay algo».
-                        if self.avisos_sin_ver > 0 {
-                            let r = ui.label(
-                                egui::RichText::new(i18n::trf(
-                                    "◆ {n} sin leer",
-                                    &[("n", &self.avisos_sin_ver.to_string())],
-                                ))
-                                .color(theme::amber())
-                                .size(theme::FS_CAPTION),
-                            );
-                            if r.on_hover_text(i18n::tr(
-                                "Avisos del vigilante que no has marcado como leídos. Se gestionan en Configuración.",
-                            ))
-                            .clicked()
-                            {
-                                // Y LA BANDEJA ABIERTA, no la pantalla con la
-                                // bandeja cerrada: quien pulsa aquí quiere LEER
-                                // los avisos, y dejarlo a un clic más es lo que
-                                // convierte «hay algo» en «ya lo miraré».
-                                self.view = View::Configuracion;
-                                self.avisos_abiertos = true;
-                                self.avisos_l = None;
-                            }
-                            ui.add_space(10.0);
+                    right(ui, 30.0, |ui| {
+                        self.window_buttons(ui);
+                        // EL PLAN PLEGADO SE VUELVE A ABRIR DESDE AQUÍ. Vivía en una fila
+                        // propia encima del hilo, junto al título «Terminal IA», y esa
+                        // fila ya no existe. Ver `boton_del_plan`.
+                        if self.view == View::TerminalIa && self.ws_plegado {
+                            ui.add_space(8.0);
+                            self.boton_del_plan(ui);
                         }
-                        // AQUÍ ESTABA EL CONTADOR DE FOTOGRAMAS, y se ha ido.
-                        //
-                        // Servía para demostrar que el shell nativo se repinta
-                        // cuando quiere —cosa que un compositor de WebView no
-                        // puede hacer— y esa demostración ya está hecha y
-                        // escrita en la política de repintado de más arriba. Lo
-                        // que quedaba era un número que no llevaba a ninguna
-                        // decisión, ocupando el sitio más valioso de la ventana:
-                        // el que se ve siempre.
-                        //
-                        // En su lugar, lo que sí lleva a una decisión.
-                        ui.label(
-                            egui::RichText::new(&self.chat_model).color(theme::txt3()).size(theme::FS_CAPTION),
-                        );
-                        // EL MODO FIJADO, siempre que lo haya. Cambia todas las
-                        // respuestas y sobrevive al cierre: sin verlo, dentro de
-                        // tres días el operador se pregunta por qué Lucy insiste
-                        // con lo mismo y no tiene forma de averiguarlo.
-                        if let Some(p) = self.preset.clone() {
-                            ui.add_space(10.0);
-                            ui.label(
-                                egui::RichText::new(i18n::trf("modo {p}", &[("p", &p)]))
-                                    .color(theme::acc())
-                                    .size(theme::FS_CAPTION),
-                            )
-                            .on_hover_text(
-                                "Un skill fijado enmarca todas las respuestas. Se quita con \
-                                 /preset clear.",
-                            );
-                        }
-                        // El candado, siempre que el modo esté puesto. Un modo
-                        // que decide si los datos de este equipo pueden viajar
-                        // no puede depender de que alguien recuerde haberlo
-                        // encendido hace tres días.
-                        if self.privacy {
-                            ui.add_space(10.0);
-                            ui.label(
-                                egui::RichText::new(i18n::tr("privado")).color(theme::acc()).size(theme::FS_CAPTION),
-                            )
-                            .on_hover_text(i18n::tr(
-                                "Modo privacidad: nada sale de este equipo. Solo modelos \
-                                 locales de Ollama. Se apaga con /privacy.",
-                            ));
-                        }
-                        // ── CUÁNTO CONTEXTO LLEVA ESTA CONVERSACIÓN ────────
-                        //
-                        // `fit` recortaba y seguía: una conversación larga empezaba
-                        // a perder turnos sin que cambiara nada en la pantalla, y
-                        // ése es justo el momento de resumir o abrir otra pestaña —
-                        // una decisión del operador, no de Lucy.
-                        //
-                        // Solo desde la mitad: por debajo es ruido, y lo que este
-                        // hueco tiene que decir es «se está llenando».
-                        if let Some(r) = self.tabs[self.tab].contexto {
-                            if let Some(pct) = r.porcentaje().filter(|p| *p >= 50) {
-                                ui.add_space(10.0);
-                                let aviso = pct >= 85 || r.omitidos > 0;
-                                let mut ayuda = i18n::tr(
-                                    "Cuánto de la ventana del modelo iba ocupado en el último turno.",
-                                )
-                                .to_string();
-                                if r.omitidos > 0 {
-                                    ayuda.push(' ');
-                                    ayuda.push_str(&i18n::trf(
-                                        "No cupieron {n} turnos de la conversación: resume o abre otra pestaña.",
-                                        &[("n", &r.omitidos.to_string())],
-                                    ));
-                                }
-                                ui.label(
-                                    egui::RichText::new(i18n::trf(
-                                        "ventana {pct} %",
-                                        &[("pct", &pct.to_string())],
-                                    ))
-                                    .color(if aviso { theme::amber() } else { theme::txt3() })
-                                    .size(theme::FS_CAPTION),
-                                )
-                                .on_hover_text(ayuda);
-                            }
-                        }
-                        // El contador de pasos SOLO aparece con el automático
-                        // encendido, y entonces siempre. Es la única señal
-                        // permanente de que la máquina puede estar ejecutando
-                        // algo sin que nadie lo haya pulsado, y por eso no se
-                        // esconde cuando el contador está a cero.
-                        if self.tabs[self.tab].auto {
-                            ui.add_space(10.0);
-                            let (usados, tope) = (self.tabs[self.tab].loops, self.max_loops);
-                            ui.label(
-                                egui::RichText::new(format!("auto {usados}/{tope}"))
-                                    .color(if usados >= tope { theme::amber() } else { theme::acc() })
-                                    .monospace()
-                                    .size(theme::FS_CAPTION),
-                            )
-                            .on_hover_text(
-                                "Pasos que Lucy ha encadenado sola en esta orden. Al \
-                                 llegar al tope se apaga y sigue aprobando el operador.",
-                            );
-                        }
-                        // El coste va a la IZQUIERDA del modelo porque se lee
-                        // junto a él: cuánto llevas gastado con cuál.
-                        ui.add_space(10.0);
-                        let t = &self.tabs[self.tab];
-                        // LO COBRADO, no lo que costaria hoy: este indicador
-                        // cambiaba de cifra al cambiar de modelo en el selector,
-                        // sobre un gasto que ya estaba hecho.
-                        match t.coste {
-                            Some(c) => ui.label(
-                                egui::RichText::new(lucy_core::pricing::fmt_usd(c))
-                                    .color(if c > 0.0 { theme::txt3() } else { theme::faint() })
-                                    .monospace()
-                                    .size(theme::FS_CAPTION),
-                            )
-                            .on_hover_text(i18n::trf(
-                                "{ent} tokens de entrada, {sal} de salida en esta terminal",
-                                &[
-                                    ("ent", &t.tokens_in.to_string()),
-                                    ("sal", &t.tokens_out.to_string()),
-                                ],
-                            )),
-                            // Sin precio conocido se dice, en vez de enseñar un
-                            // cero que parecería gratis.
-                            None => ui.label(
-                                egui::RichText::new(i18n::tr("coste n/d"))
-                                    .color(theme::faint())
-                                    .size(theme::FS_CAPTION),
-                            )
-                            .on_hover_text(i18n::tr("Este modelo no tiene precio en el catálogo")),
-                        };
                     });
                 });
             });
-
-        // ── el lateral ───────────────────────────────────────────────────────
-        //
-        // Sustituye al carril de ocho módulos y a la fila de pestañas de Terminal
-        // IA: las conversaciones arriba, las herramientas del equipo debajo. Ver
-        // `lateral.rs`.
-        egui::SidePanel::left("lateral")
-            .exact_width(lateral::LATERAL_W)
-            .resizable(false)
-            .frame(
-                egui::Frame::none()
-                    .fill(theme::relleno_cromo())
-                    .inner_margin(egui::Margin { left: 6.0, right: 6.0, top: 10.0, bottom: 4.0 }),
-            )
-            .show(ctx, |ui| self.lateral(ui));
 
         // ── ficheros soltados en la ventana ──────────────────────────────────
         //
@@ -10010,6 +9835,120 @@ impl eframe::App for App {
 }
 
 impl App {
+    /// El botón «Plan ▸ N» que vuelve a abrir el panel de trabajo plegado. Lo pinta
+    /// la barra de título cuando se está en la conversación.
+    ///
+    /// LLEVA LA CUENTA, y sin ella plegar el panel habría sido un cambio a peor: las
+    /// pestañas de dentro enseñan cuántos pasos, ejecuciones y artefactos hay, y al
+    /// plegarlo esa señal se iba con ellas. En acento mientras algo corre.
+    fn boton_del_plan(&mut self, ui: &mut egui::Ui) {
+        let t = &self.tabs[self.tab].ws;
+        let n = t.plan.len() + t.exec.len() + t.artifacts.len();
+        let corriendo = t.forks_running() > 0
+            || t.plan.iter().any(|p| p.status == lucy_core::agent::StepStatus::Running);
+        let etiqueta = if n > 0 {
+            i18n::trf("Plan ▸ {n}", &[("n", &n.to_string())])
+        } else {
+            i18n::tr("Plan ▸").to_string()
+        };
+        let b = egui::Button::new(
+            egui::RichText::new(etiqueta)
+                .size(theme::FS_FOOTNOTE)
+                .color(if corriendo { theme::acc() } else { theme::txt3() }),
+        );
+        if ui
+            .add(b)
+            .on_hover_text(i18n::tr("Volver a abrir el carril del agente"))
+            .clicked()
+        {
+            self.ws_plegado = false;
+        }
+    }
+
+    /// La línea bajo la caja de escribir: lo que pesa sobre el turno que se va a
+    /// mandar.
+    ///
+    /// ── LO QUE ERA LA BARRA DE ESTADO, LA PARTE QUE ES DE LA CONVERSACIÓN ────
+    ///
+    /// El gasto de esta conversación, el modo privado, el modo fijado, cuánto de
+    /// la ventana del modelo iba ocupado y los pasos que lleva el automático
+    /// vivían en una barra a lo ancho de la ventana, abajo del todo y lejos de la
+    /// caja. Son de la conversación que se está escribiendo, así que van debajo de
+    /// ella. Solo lo que tiene algo que decir: el gasto siempre, lo demás cuando
+    /// está encendido o cuando avisa.
+    fn linea_de_la_caja(&self, ui: &mut egui::Ui) {
+        let t = &self.tabs[self.tab];
+        ui.add_space(4.0);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            let pequena = |texto: String, color: egui::Color32| {
+                egui::RichText::new(texto).size(theme::FS_CAPTION).color(color)
+            };
+            match t.coste {
+                Some(c) => {
+                    ui.label(
+                        pequena(lucy_core::pricing::fmt_usd(c), if c > 0.0 { theme::txt3() } else { theme::faint() })
+                            .monospace(),
+                    )
+                    .on_hover_text(i18n::trf(
+                        "{ent} tokens de entrada, {sal} de salida en esta terminal",
+                        &[("ent", &t.tokens_in.to_string()), ("sal", &t.tokens_out.to_string())],
+                    ));
+                }
+                None => {
+                    ui.label(pequena(i18n::tr("coste n/d").to_string(), theme::faint()))
+                        .on_hover_text(i18n::tr("Este modelo no tiene precio en el catálogo"));
+                }
+            }
+            if t.auto {
+                let (usados, tope) = (t.loops, self.max_loops);
+                ui.label(
+                    pequena(format!("auto {usados}/{tope}"), if usados >= tope { theme::amber() } else { theme::acc() })
+                        .monospace(),
+                )
+                .on_hover_text(
+                    "Pasos que Lucy ha encadenado sola en esta orden. Al \
+                     llegar al tope se apaga y sigue aprobando el operador.",
+                );
+            }
+            if let Some(r) = t.contexto {
+                if let Some(pct) = r.porcentaje().filter(|p| *p >= 50) {
+                    let aviso = pct >= 85 || r.omitidos > 0;
+                    let mut ayuda = i18n::tr(
+                        "Cuánto de la ventana del modelo iba ocupado en el último turno.",
+                    )
+                    .to_string();
+                    if r.omitidos > 0 {
+                        ayuda.push(' ');
+                        ayuda.push_str(&i18n::trf(
+                            "No cupieron {n} turnos de la conversación: resume o abre otra pestaña.",
+                            &[("n", &r.omitidos.to_string())],
+                        ));
+                    }
+                    ui.label(pequena(
+                        i18n::trf("ventana {pct} %", &[("pct", &pct.to_string())]),
+                        if aviso { theme::amber() } else { theme::txt3() },
+                    ))
+                    .on_hover_text(ayuda);
+                }
+            }
+            if let Some(p) = &self.preset {
+                ui.label(pequena(i18n::trf("modo {p}", &[("p", p)]), theme::acc())).on_hover_text(
+                    "Un skill fijado enmarca todas las respuestas. Se quita con \
+                     /preset clear.",
+                );
+            }
+            if self.privacy {
+                ui.label(pequena(i18n::tr("privado").to_string(), theme::acc())).on_hover_text(i18n::tr(
+                    "Modo privacidad: nada sale de este equipo. Solo modelos \
+                     locales de Ollama. Se apaga con /privacy.",
+                ));
+            }
+        });
+    }
+}
+
+impl App {
     /// Terminal IA — la vista principal del Cockpit.
     ///
     /// De arriba abajo: el título, las pestañas, la conversación y la caja de
@@ -10018,59 +9957,14 @@ impl App {
     /// vacío, en cambio, va bajo el saludo — ver `empty_state`. El selector de
     /// modelo y el de carpeta viven dentro de la caja desde la fase 1.
     fn terminal_ia(&mut self, ui: &mut egui::Ui) {
-        // El título va aquí y no en la barra de arriba, como en los otros siete.
-        // Cuesta una línea en la vista más apretada de la aplicación, y a cambio
-        // el interrogante está en el mismo sitio en las ocho: una ayuda que hay
-        // que buscar en un sitio distinto cada vez no se busca.
-        // `H_LG` y no 26: el titulo va a 20 y su renglon mide 28. En 26 sobresalia
-        // un pixel por arriba y otro por abajo, y el boton «Plan ▸» —18,2 de texto
-        // mas 12 de relleno— se salia cuatro.
-        row_align(ui, theme::H_LG, egui::Align::Center, |ui| {
-            titulo_modulo(ui, View::TerminalIa);
-            // LA VUELTA DEL CARRIL PLEGADO, y sin esto plegarlo sería una
-            // trampa: el plan, la ejecución y el trace desaparecerían sin una
-            // forma visible de recuperarlos, y el operador tendría que adivinar
-            // que el ajuste vive en algún sitio. Solo aparece cuando está
-            // plegado — un botón permanente para volver a abrir algo que está
-            // abierto es ruido.
-            if self.ws_plegado {
-                // EL BOTÓN LLEVA LA CUENTA, y sin ella plegar el carril habría
-                // sido un cambio a peor. Las cuatro pestañas de dentro enseñan
-                // cuántos pasos, cuántas ejecuciones y cuántas líneas de trace
-                // hay — y al plegarlo, esa señal se iba con ellas. El operador
-                // se quedaría sin saber que Lucy ha hecho algo mientras miraba
-                // la conversación, que es justo cuando se pliega.
-                let t = &self.tabs[self.tab].ws;
-                let n = t.plan.len() + t.exec.len() + t.artifacts.len();
-                let corriendo = t.forks_running() > 0
-                    || t.plan.iter().any(|p| p.status == lucy_core::agent::StepStatus::Running);
-                right(ui, theme::H_LG, |ui| {
-                    let etiqueta = if n > 0 {
-                        i18n::trf("Plan ▸ {n}", &[("n", &n.to_string())])
-                    } else {
-                        i18n::tr("Plan ▸").to_string()
-                    };
-                    let b = egui::Button::new(
-                        egui::RichText::new(etiqueta)
-                            .size(theme::FS_BODY)
-                            // Acento solo si hay algo EN MARCHA. Un número no es
-                            // urgente —lleva ahí desde hace diez minutos— y
-                            // teñirlo siempre enseñaría a no mirarlo.
-                            .color(if corriendo { theme::acc() } else { theme::txt3() }),
-                    );
-                    if ui
-                        .add(b)
-                        .on_hover_text(i18n::tr("Volver a abrir el carril del agente"))
-                        .clicked()
-                    {
-                        self.ws_plegado = false;
-                    }
-                });
-            }
-        });
-        // SIN FILA DE PESTAÑAS desde la fase 2: las conversaciones están en el
-        // lateral, abiertas y cerradas.
-        ui.add_space(8.0);
+        // ── SIN FILA DE TÍTULO NI DE PESTAÑAS ──────────────────────────────────
+        //
+        // Encima del primer mensaje había cuatro bandas de cromo —la cabecera, el
+        // título «Terminal IA» con el botón del plan, las pestañas y la fila
+        // «Conversación»—, 178 px (hallazgo A2). Desde la fase 2 queda una: la
+        // barra de título, que lleva el título de la conversación y el botón del
+        // plan plegado. Las conversaciones están en el lateral.
+        ui.add_space(4.0);
 
         // ── LA FILA «CONVERSACIÓN» SE FUE ──────────────────────────────────────
         //
@@ -11845,6 +11739,7 @@ impl App {
         // La paleta se dibuja DESPUÉS del compositor y encima: tiene que quedar
         // por delante del hilo, y en modo inmediato lo último que se pinta es lo
         // que está arriba.
+        self.linea_de_la_caja(ui);
         self.slash_palette(ui);
 
         if let Some(i) = quitar {

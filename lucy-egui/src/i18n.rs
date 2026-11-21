@@ -1486,6 +1486,13 @@ pub const FRASES: &[Frase] = &[
         "Die Fernabfrage (`get_remote_health_windows` / `_linux`)",
     ),
     f!(
+        "El terminal de este equipo no arrancó: NexShell local no está disponible.",
+        "This machine's terminal did not start: local NexShell is unavailable.",
+        "O terminal deste equipamento não arrancou: o NexShell local não está disponível.",
+        "Le terminal de cette machine n'a pas démarré : NexShell local n'est pas disponible.",
+        "Das Terminal dieses Rechners ist nicht gestartet: lokales NexShell ist nicht verfügbar.",
+    ),
+    f!(
         "El turno terminó sin respuesta. Puedes pedirla otra vez.",
         "The turn ended without a reply. You can ask for it again.",
         "O turno terminou sem resposta. Podes pedi-la outra vez.",
@@ -2426,6 +2433,13 @@ pub const FRASES: &[Frase] = &[
         "Datenschutzmodus: Nichts verlässt diesen Rechner. Nur lokale Ollama-Modelle. Aus mit /privacy.",
     ),
     f!(
+        "Mostrar el lateral",
+        "Show the sidebar",
+        "Mostrar a barra lateral",
+        "Afficher le panneau latéral",
+        "Seitenleiste einblenden",
+    ),
+    f!(
         "N/S {serie}",
         "S/N {serie}",
         "N/S {serie}",
@@ -2790,6 +2804,13 @@ pub const FRASES: &[Frase] = &[
         "Ocultar detalhe",
         "Masquer le détail",
         "Details ausblenden",
+    ),
+    f!(
+        "Ocultar el lateral",
+        "Hide the sidebar",
+        "Ocultar a barra lateral",
+        "Masquer le panneau latéral",
+        "Seitenleiste ausblenden",
     ),
     f!("Ollama offline", "Ollama offline", "Ollama offline", "Ollama hors ligne", "Ollama offline"),
     f!(
