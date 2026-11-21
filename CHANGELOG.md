@@ -56,6 +56,157 @@ creía; lo que estaba roto era lo que nadie miraba porque todo estaba en verde.
 Nueve de los arreglos de abajo salen de ahí, y cada uno se encontró mirando algo
 —una captura, un contador, la base de datos—, no leyendo el código.
 
+Y **la fase 0 de la cara**, que es lo primero que se ve al abrir: Inter en tres pesos en
+lugar de un solo peso de Segoe UI, nada por debajo de 12 px donde había 227 tamaños, los
+rótulos fuera de las versalitas, y tres temas —Gris, Azul y Claro— en los que el fondo ya
+no lo pone el color de acento. Es la primera de las cinco fases de la auditoría del 13 de
+noviembre; las otras cuatro cambian dónde está cada cosa, y ésta, de qué está hecha.
+
+### Feat — la cara, fase 0: otra letra, otra escala, y el fondo deja de colgar del acento
+
+Es la primera de las cinco fases del plan de
+[`docs/AUDITORIA_UI_UX_2026-11-13.md`](docs/AUDITORIA_UI_UX_2026-11-13.md), y la
+que no cambia dónde está nada: cambia de qué está hecho. Las tres decisiones que
+la bloqueaban las tomó el dueño del producto —el agente es la casa, la fuente es
+Inter, y «deja gris y azul para la modalidad de temas, así como el tema claro»—.
+
+**La fuente.** Lucy se pintaba con Segoe UI Regular leída de `C:\Windows\Fonts`,
+y era la única: un solo peso. `.strong()` en egui cambia el color, no el grosor,
+así que toda la jerarquía se hacía con tamaño, mayúsculas y gris. Ahora va
+**Inter 4.1 en tres pesos (400, 500 y 600), dentro del ejecutable**: 1,25 MB
+entre los tres ficheros —no los «unos 900 KB» que estimó la auditoría antes de
+descargarla—, con su licencia SIL OFL al lado en `assets/fonts/`.
+
+Inter trae un interlineado de 1,21 —el de Segoe era 1,33— y egui no tiene dónde
+decirle otro: el alto de una fila es el de la primera fuente de la familia. Sin
+hacer nada, un párrafo salía más apretado que antes, que es ir en contra de lo
+que se buscaba. Así que al cargarla se le pone el hueco entre líneas a una
+**copia en memoria** —dos números de dieciséis bits, `hhea.lineGap` y
+`OS/2.sTypoLineGap`— para que la fila mida 1,4 cuerpos, y se baja la línea base
+la mitad de ese hueco para que el texto quede centrado. Es lo que en CSS hace
+`line-gap-override`. El fichero que viaja en el ejecutable es el publicado, byte
+a byte, y hay una prueba que lo comprueba con su huella.
+
+**La escala.** Contado sobre el código de producción el 13-nov, de 302 tamaños de
+texto puestos a mano **227 estaban por debajo de 12 px**. Hoy son **cero**:
+
+| papel | antes | ahora |
+|---|---|---|
+| leyenda (una hora, una unidad, la tira de estado) | 10 y 10,5 | **12** |
+| secundario (descripciones, rótulos) | 11 | **13** |
+| interfaz (nombres de ajuste, opciones, pestañas) | 12 y 13 | **14** |
+| cuerpo del hilo | 13 | **15** |
+| título de pantalla | 18 | **20**, en peso 600 |
+
+De 12 o menos quedan 65 de 314 (eran 280 de 302). El plan decía «menos de 60»:
+se pasa por cinco, y son las dos pantallas que viven de la densidad —las columnas
+del Visor de logs y la salida del terminal— y las horas de la tira de auditoría,
+que se dejaron en 12 a propósito.
+
+**Los rótulos dejan las versalitas.** «DISCO SISTEMA», «CONVERSACIÓN», los
+títulos de los once paneles: mayúsculas con espaciado, a 11 px. Era la firma de
+un panel de operaciones. Ahora van en minúscula a 13 y los separa de su dato el
+peso, no el grito.
+
+**Tres temas, y el acento vuelve a ser solo acento.** Cada paleta teñía con su
+familia el fondo entero —se hizo así para arreglar que «cambiar de tema vuelve la
+interfaz casi del mismo color»— y el resultado era que fondo, tarjetas, bordes y
+píldoras tiraban todos al mismo tono. Ahora el fondo lo pone el tema:
+
+- **Gris**, el de casa: la misma escalera de luminancias de siempre, sin tono.
+  Lienzo `#171717`, tarjeta `#252525`, texto `#EBEBEB`.
+- **Azul**: el azul-negro que se veía con la paleta Grafito. No se parece: es
+  esa familia, valor por valor, y una prueba clava los dieciséis colores.
+- **Claro**, que tampoco se ha movido.
+
+«Del sistema» sigue existiendo y de noche resuelve al Gris. Las cinco paletas de
+acento se conservan y ya no tocan el fondo: **cambiar de acento vuelve a repintar
+solo lo que se ilumina**. Es la consecuencia buscada, y lo contrario de lo que
+hacía hasta ayer; la monotonía de entonces tiene ahora su propio mando, que es
+el tema. Quien tuviera guardado «oscuro» abre en el Gris.
+
+Como las luminancias no se han tocado, cada contraste que estaba demostrado lo
+sigue estando por construcción — y aun así las pruebas recorren ahora las cinco
+paletas por los tres temas, quince combinaciones donde había diez.
+
+**Lo que la letra nueva obligó a mover**, que es la parte que no se ve:
+
+- El **control segmentado** recibía un ancho afinado a ojo en cada sitio de
+  llamada, para sus rótulos en español con la letra de entonces. Ahora mide su
+  rótulo más ancho y crece hasta que cabe; si aun así no hay sitio, trunca con
+  «…» en vez de cortar la palabra por los dos lados a media letra.
+- **Tema** y **Color de acento** bajan su control debajo de la etiqueta: con
+  cuatro y cinco opciones ya no caben al lado.
+- El **carril de módulos** pasa de 96 a 108 px («Configuración» mide 82 a 12 px
+  con Inter, medido) y el del plan, de 280 a 340 de mínimo.
+- El **Visor de logs** mide sus columnas en caracteres y no en píxeles: en la
+  primera captura la hora salía «06:46:…».
+- El **buscador de Memoria** reservaba 108 px fijos para su botón.
+- El **terminal** y el **Visor de logs** no suben con el resto: siguen a 12, que
+  es lo que tenían. La pantalla VT del terminal son 140 columnas fijas, y a 14
+  pedían 1.148 px en vez de 984.
+
+**Lo que encontró la revisión.** Tres revisores leyeron el cambio entero antes
+de comprometerlo, cada uno con una lente —la fuente y los temas, la maquetación,
+los textos—. Lo que salió, y está arreglado:
+
+- **El texto quedaba un poco bajo en su fila.** egui no aplica el desplazamiento
+  de la línea base en cuerpos sino en altos de fuente —1,21 cuerpos en Inter—,
+  así que bajaba 1,21 veces lo pedido: a 20 px, un píxel entero. La prueba que lo
+  medía lo dejaba pasar por dos centésimas de tolerancia; ahora mide a medio
+  píxel en tres tamaños, y la mutación que devuelve el error la tira.
+- **Las tres baldosas de Cumplimiento seguían gritando** —«CONFORMES»,
+  «AVISOS», «FALLAS»—: la mayúscula estaba en el texto, no en un
+  `.to_uppercase()`, y quitar las versalitas no las tocó.
+- **`/theme` contestaba en español** en cualquier idioma. Ya pasaba con tres
+  temas; con cuatro eran cuatro nombres sin traducir.
+- **Modelo y directorio podían salirse de su fila** a la izquierda: al modelo se
+  le daba todo el sitio sin descontar el del directorio.
+- **A la ventana mínima, la respuesta de Lucy se recortaba por la derecha**:
+  pedía un suelo de 200 px en una conversación de 196. Venía de antes —la
+  prueba que debía verlo tenía su propia copia del cálculo y un 120 escrito a
+  mano que se quedó atrás—, y este cambio lo agrandaba. El cálculo es ahora una
+  función que usan la pantalla y la prueba.
+- **En francés, dos módulos no cabían en el carril**: «Tableau de bord» y
+  «Visionneuse de logs». Tampoco cabían antes, y nada lo vigilaba. Ahora son
+  «Aperçu» y «Journaux», y una prueba mide los ocho rótulos en los cinco idiomas.
+- Varios textos de comando se habían quedado a 14 en monoespaciada por el
+  renombrado mecánico, una cabecera (NexShell) seguía con el alto viejo, y
+  media docena de comentarios citaban valores o nombres que ya no existían.
+- Y una prueba de Configuración medía el control de tema en una fila que había
+  montado ella —tres opciones, a 240 px— mientras la pantalla pinta otra. Hay
+  una nueva que mide la fila de verdad.
+
+Nada de esto es la fase 1. La conversación sigue ocupando lo que ocupaba, el
+carril de ocho módulos sigue ahí y la aprobación sigue en su panel.
+
+**Qué garantía tiene.** Veintitrés mutaciones nuevas —el gris con un punto de
+azul, el peso medio cargando el fichero del normal, el hueco sin escribir, el
+rótulo otra vez en mayúsculas, la línea base en la unidad equivocada— y cada una
+tira su prueba; tres más de control sobreviven a propósito, para dejar dicho lo
+que una guardia concreta no ve. Las doce de Configuración de la entrega anterior
+se volvieron a pasar sobre el árbol final y siguen cayendo. Las pantallas se
+capturaron en los tres temas con la aplicación delante. 372 pruebas en el
+shell, 14 más que antes.
+
+**Lo que no está hecho, dicho aquí:**
+
+- El **Azul es sutil**: es un gris frío, no un azul marino. Es literalmente lo
+  que había; si se quiere más azul, es una constante (`FAMILIA_AZUL`) y las
+  pruebas de contraste dicen si cabe.
+- **La negrita del Markdown sigue sin grosor**: el lector de Markdown la pinta
+  con `.strong()`, que en egui es solo color. Es de la fase 1.
+- **El interlineado del hilo es 1,4**, no el 1,55 del plan: subirlo solo para el
+  hilo descuadra el código en línea respecto del texto, y también es de la fase 1.
+- **«Profundidad del fondo» no se ha tocado**: quien la tuviera encendida la
+  sigue teniendo, con su degradado y sus sombras, ahora en gris. El plan la
+  quería apagada de serie y eso es una decisión que no se ha tomado por nadie.
+- **La licencia de Inter no viaja todavía en el instalador**: está en el
+  repositorio y dentro de los metadatos de la propia fuente, pero el MSI y el
+  NSIS solo copian `LICENSE`. Hay que añadirla antes de publicar.
+- Las pantallas de datos **no se han rediseñado**: tienen la letra nueva y nada
+  más. Tablero, Inventario y Cumplimiento son de la fase 3.
+
 ### Fix — Configuración era seis de cada diez textos de la aplicación, y el instrumento decía menos
 
 **La cifra con la que se midió el laberinto se quedaba corta, y por un defecto
