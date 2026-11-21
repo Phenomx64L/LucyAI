@@ -397,18 +397,18 @@ pub const FRASES: &[Frase] = &[
         "1 Warnung",
     ),
     f!(
-        "1 comando propuesto — apruébalo en el panel de Plan",
-        "1 command proposed — approve it in the Plan panel",
-        "1 comando proposto — aprova-o no painel de Plano",
-        "1 commande proposée — approuve-la dans le panneau Plan",
-        "1 Befehl vorgeschlagen — gib ihn im Plan-Panel frei",
+        "1 comando propuesto — apruébalo abajo, encima de la caja",
+        "1 proposed command — approve it below, above the box",
+        "1 comando proposto — aprova-o em baixo, por cima da caixa",
+        "1 commande proposée — approuvez-la en bas, au-dessus de la zone de saisie",
+        "1 vorgeschlagener Befehl — unten über dem Eingabefeld freigeben",
     ),
     f!(
-        "1 comando propuesto — ya no está en el panel; pídeselo otra vez",
-        "1 command proposed — it is no longer in the panel; ask for it again",
-        "1 comando proposto — já não está no painel; pede-lho outra vez",
-        "1 commande proposée — elle n'est plus dans le panneau ; redemande-la",
-        "1 Befehl vorgeschlagen — er ist nicht mehr im Panel; frag erneut danach",
+        "1 comando propuesto — ya no espera aprobación",
+        "1 proposed command — no longer awaiting approval",
+        "1 comando proposto — já não espera aprovação",
+        "1 commande proposée — n'attend plus d'approbation",
+        "1 vorgeschlagener Befehl — wartet nicht mehr auf Freigabe",
     ),
     f!(
         "1 crítica",
@@ -1330,6 +1330,13 @@ pub const FRASES: &[Frase] = &[
         "In {nombre} ausführen",
     ),
     f!(
+        "Ejecutar — también con Intro, con la caja vacía",
+        "Run — also with Enter, when the box is empty",
+        "Executar — também com Enter, com a caixa vazia",
+        "Exécuter — aussi avec Entrée, quand la zone est vide",
+        "Ausführen — auch mit Enter, wenn das Feld leer ist",
+    ),
+    f!(
         "El dictado necesita el modelo de voz {modelo}, que no viene con Lucy: pesa cientos de megas, muchas veces más que el instalador entero. Descárgalo y deja sus tres ficheros en «{ruta}».",
         "Dictation needs the {modelo} voice model, which does not ship with Lucy: it is hundreds of megabytes, many times the whole installer. Download it and leave its three files in \"{ruta}\".",
         "O ditado precisa do modelo de voz {modelo}, que não vem com a Lucy: pesa centenas de megas, muitas vezes mais do que o instalador inteiro. Descarrega-o e deixa os seus três ficheiros em «{ruta}».",
@@ -1455,6 +1462,13 @@ pub const FRASES: &[Frase] = &[
         "Die Fernabfrage (`get_remote_health_windows` / `_linux`)",
     ),
     f!(
+        "El turno terminó sin respuesta. Puedes pedirla otra vez.",
+        "The turn ended without a reply. You can ask for it again.",
+        "O turno terminou sem resposta. Podes pedi-la outra vez.",
+        "Le tour s'est terminé sans réponse. Vous pouvez la redemander.",
+        "Der Durchgang endete ohne Antwort. Du kannst sie erneut anfordern.",
+    ),
+    f!(
         "El vigilante avisó de {n}",
         "The watcher raised {n}",
         "O vigilante avisou de {n}",
@@ -1565,18 +1579,6 @@ pub const FRASES: &[Frase] = &[
         "Escreve um comando, ou diz-me o que queres saber e eu traduzo.",
         "Écris une commande, ou dis-moi ce que tu veux savoir et je la traduis.",
         "Schreib einen Befehl, oder sag mir, was du wissen willst, und ich übersetze es.",
-    ),
-    f!(
-        "Escribe una orden y Lucy la ejecuta — el plan, la salida y el trace \
-         se llenan en el workspace →",
-        "Type a command and Lucy runs it — the plan, the output and the trace \
-         fill up in the workspace →",
-        "Escreve uma ordem e a Lucy executa-a — o plano, a saída e o rasto \
-         preenchem-se no workspace →",
-        "Écris une commande et Lucy l'exécute — le plan, la sortie et la trace \
-         se remplissent dans le workspace →",
-        "Schreib einen Befehl und Lucy führt ihn aus — Plan, Ausgabe und Spur \
-         füllen sich im Workspace →",
     ),
     f!(
         "Escribe una orden…",
@@ -1692,6 +1694,13 @@ pub const FRASES: &[Frase] = &[
         "Este padrão viaja no prompt de cada turno. Apaga-o se estiver errado.",
         "Ce motif voyage dans le prompt de chaque tour. Supprime-le s'il est faux.",
         "Dieses Muster reist im Prompt jeder Runde mit. Lösche es, wenn es falsch ist.",
+    ),
+    f!(
+        "Este pide tu clic: no se aprueba con Intro",
+        "This one needs your click: Enter does not approve it",
+        "Este pede o teu clique: não se aprova com Enter",
+        "Celle-ci demande votre clic : Entrée ne l'approuve pas",
+        "Dieser braucht deinen Klick: Enter gibt ihn nicht frei",
     ),
     f!(
         "Esto es lo que recordaría con «{consulta}»:{como}\n\n{bloque}",
@@ -1875,6 +1884,13 @@ pub const FRASES: &[Frase] = &[
         "Guardar cópia…",
         "Enregistrer une copie…",
         "Kopie speichern…",
+    ),
+    f!(
+        "Hay otro comando en marcha: se ejecuta uno cada vez",
+        "Another command is running: one runs at a time",
+        "Há outro comando em curso: executa-se um de cada vez",
+        "Une autre commande est en cours : une seule à la fois",
+        "Ein anderer Befehl läuft: es läuft immer nur einer",
     ),
     f!(
         "Hay {activos} activos y en el prompt entran {caben}: los que sobren no se aplican. Apaga los que ya no manden.",
@@ -2184,6 +2200,20 @@ pub const FRASES: &[Frase] = &[
         "Lucy fordert sie selbst an, wenn sie passen. Um einen zu erzwingen, nenne ihn beim Namen.",
     ),
     f!(
+        "Lucy quiere ejecutar esto",
+        "Lucy wants to run this",
+        "A Lucy quer executar isto",
+        "Lucy veut exécuter ceci",
+        "Lucy möchte das ausführen",
+    ),
+    f!(
+        "Lucy quiere ejecutar esto en {equipo}",
+        "Lucy wants to run this on {equipo}",
+        "A Lucy quer executar isto em {equipo}",
+        "Lucy veut exécuter ceci sur {equipo}",
+        "Lucy möchte das auf {equipo} ausführen",
+    ),
+    f!(
         "Lucy todavía no ha apuntado nada sobre ti. Lo hace sola cuando le cuentas algo que le servirá otro día.",
         "Lucy hasn't noted anything about you yet. She does it on her own when you tell her something that will help another day.",
         "A Lucy ainda não apontou nada sobre ti. Fá-lo sozinha quando lhe contas algo que lhe servirá noutro dia.",
@@ -2448,6 +2478,13 @@ pub const FRASES: &[Frase] = &[
         "Não couberam {n} turnos da conversa: resume ou abre outro separador.",
         "{n} tours de la conversation n'ont pas tenu : résume ou ouvre un autre onglet.",
         "{n} Züge des Gesprächs haben nicht gepasst: fasse zusammen oder öffne einen weiteren Tab.",
+    ),
+    f!(
+        "No ejecutarlo. Queda en el plan como rechazado",
+        "Don't run it. It stays in the plan as rejected",
+        "Não o executar. Fica no plano como rejeitado",
+        "Ne pas l'exécuter. Elle reste dans le plan comme refusée",
+        "Nicht ausführen. Bleibt im Plan als abgelehnt",
     ),
     f!(
         "No había nada sin vector.",
@@ -2749,6 +2786,7 @@ pub const FRASES: &[Frase] = &[
          und woran das jeweils gemessen wurde. Du musst auf Scannen drücken. Es zeigt die \
          Schwachstellen; das Beheben bleibt deine Sache.",
     ),
+    f!("Paso rechazado", "Step rejected", "Passo rejeitado", "Étape refusée", "Schritt abgelehnt"),
     f!(
         "Pasos que Lucy ha encadenado sola en esta orden. Al llegar al tope se apaga y sigue aprobando el operador.",
         "Steps Lucy has chained on her own in this command. At the cap she stops and the operator approves again.",
@@ -2982,6 +3020,13 @@ pub const FRASES: &[Frase] = &[
         "Reprendre l'actualisation",
         "Aktualisierung fortsetzen",
     ),
+    f!(
+        "Rechazado por el operador",
+        "Rejected by the operator",
+        "Rejeitado pelo operador",
+        "Refusé par l'opérateur",
+        "Vom Operator abgelehnt",
+    ),
     f!("Rechazar", "Reject", "Rejeitar", "Refuser", "Ablehnen"),
     f!("Recuento", "Count", "Contagem", "Comptage", "Zählung"),
     f!(
@@ -3183,6 +3228,13 @@ pub const FRASES: &[Frase] = &[
         "Servidor / Shell",
         "Serveur / Shell",
         "Server / Shell",
+    ),
+    f!(
+        "Si le mandas otra cosa a Lucy, este paso se descarta.",
+        "If you send Lucy something else, this step is discarded.",
+        "Se mandares outra coisa à Lucy, este passo é descartado.",
+        "Si vous envoyez autre chose à Lucy, cette étape est abandonnée.",
+        "Wenn du Lucy etwas anderes schickst, wird dieser Schritt verworfen.",
     ),
     f!(
         "Sin actividad registrada.",
@@ -3676,6 +3728,7 @@ pub const FRASES: &[Frase] = &[
         "freigegeben — in Warteschlange",
     ),
     f!("audit trail", "audit trail", "registo de auditoria", "piste d'audit", "Audit-Trail"),
+    f!("automático", "automatic", "automático", "automatique", "automatisch"),
     f!("baja", "low", "baixa", "faible", "niedrig"),
     f!(
         "baja {pts} pts/día",
@@ -4011,6 +4064,13 @@ pub const FRASES: &[Frase] = &[
     f!("hace {n} h", "{n} h ago", "há {n} h", "il y a {n} h", "vor {n} Std."),
     f!("hace {n} min", "{n} min ago", "há {n} min", "il y a {n} min", "vor {n} Min."),
     f!(
+        "hay otro comando en marcha",
+        "another command is running",
+        "há outro comando em curso",
+        "une autre commande est en cours",
+        "ein anderer Befehl läuft",
+    ),
+    f!(
         "hay un paso fallido detrás",
         "there is a failed step behind it",
         "há um passo falhado atrás",
@@ -4324,6 +4384,13 @@ pub const FRASES: &[Frase] = &[
     ),
     f!("vuelve a medirse", "measurable again", "volta a medir-se", "de nouveau mesuré", "wird wieder gemessen"),
     f!("válida", "valid", "válida", "valide", "gültig"),
+    f!(
+        "y {n} más en el plan",
+        "and {n} more in the plan",
+        "e mais {n} no plano",
+        "et {n} de plus dans le plan",
+        "und {n} weitere im Plan",
+    ),
     f!("ya cumple", "now compliant", "já cumpre", "conforme désormais", "erfüllt es jetzt"),
     f!("ya no está", "gone", "já não está", "n'existe plus", "nicht mehr da"),
     f!(
@@ -4494,18 +4561,18 @@ pub const FRASES: &[Frase] = &[
         "{n} Warnungen",
     ),
     f!(
-        "{n} comandos propuestos — apruébalos en el panel de Plan",
-        "{n} commands proposed — approve them in the Plan panel",
-        "{n} comandos propostos — aprove-os no painel Plano",
-        "{n} commandes proposées — approuvez-les dans le panneau Plan",
-        "{n} Befehle vorgeschlagen — genehmige sie im Plan-Panel",
+        "{n} comandos propuestos — apruébalos abajo, encima de la caja",
+        "{n} proposed commands — approve them below, above the box",
+        "{n} comandos propostos — aprova-os em baixo, por cima da caixa",
+        "{n} commandes proposées — approuvez-les en bas, au-dessus de la zone de saisie",
+        "{n} vorgeschlagene Befehle — unten über dem Eingabefeld freigeben",
     ),
     f!(
-        "{n} comandos propuestos — ya no están en el panel; pídeselos otra vez",
-        "{n} commands proposed — they are no longer in the panel; ask for them again",
-        "{n} comandos propostos — já não estão no painel; pede-lhos outra vez",
-        "{n} commandes proposées — elles ne sont plus dans le panneau ; redemande-les",
-        "{n} Befehle vorgeschlagen — sie sind nicht mehr im Panel; frag erneut danach",
+        "{n} comandos propuestos — ya no esperan aprobación",
+        "{n} proposed commands — no longer awaiting approval",
+        "{n} comandos propostos — já não esperam aprovação",
+        "{n} commandes proposées — n'attendent plus d'approbation",
+        "{n} vorgeschlagene Befehle — warten nicht mehr auf Freigabe",
     ),
     f!(
         "{n} críticas",

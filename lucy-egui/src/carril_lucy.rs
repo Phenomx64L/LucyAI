@@ -213,7 +213,7 @@ impl App {
                 ..Default::default()
             }))
             .show_separator_line(false)
-            .show_inside(ui, |ui| self.composer(ui));
+            .show_inside(ui, |ui| self.composer(ui, false));
 
         // El ancho se mide AQUÍ FUERA y no dentro del `ScrollArea`: ahí dentro
         // `available_width` devuelve el del contenido, que egui deja inflado si

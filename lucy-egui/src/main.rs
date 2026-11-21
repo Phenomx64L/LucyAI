@@ -560,23 +560,6 @@ fn hhmm() -> String {
     format!("{h:02}:{m:02}")
 }
 
-/// Iniciales del operador para su avatar.
-///
-/// Estaban escritas a mano como "IV" en la V2 —correcto para Iván por
-/// casualidad, falso para cualquier otro—. Aquí salen del nombre real.
-fn initials(name: &str) -> String {
-    let parts: Vec<&str> = name.split_whitespace().collect();
-    match parts.len() {
-        0 => "U".to_string(),
-        1 => parts[0].chars().take(2).collect::<String>().to_uppercase(),
-        _ => {
-            let a = parts[0].chars().next().unwrap_or('U');
-            let b = parts[1].chars().next().unwrap_or(' ');
-            format!("{a}{b}").to_uppercase()
-        }
-    }
-}
-
 /// La clase de un adjunto y su lectura viven en el núcleo: decidir que un `.bmp`
 /// no se puede mandar, o que un PDF hay que extraerlo, no es una decisión de
 /// interfaz. Lo que se queda aquí es el chip — su icono, su aspa y dónde va.
@@ -1283,6 +1266,56 @@ struct Tramo {
     ids: Vec<String>,
     /// Por qué se corta ahí. `None` = no hay nada detrás.
     corte: Option<String>,
+}
+
+/// El paso que está esperando a una persona, si lo hay: el que se enseña en la
+/// tarjeta de encima de la caja.
+///
+/// ── EL PRIMERO, Y SOLO SI DE VERDAD ESPERA A ALGUIEN ────────────────────────
+///
+/// Es el PRIMER `Pending` con comando, y ninguno más: el mismo que mira
+/// `next_auto`, así que lo que la tarjeta enseña es lo siguiente que pasaría. Si
+/// ese primero no espera a nadie, no hay tarjeta — aunque haya otros detrás.
+///
+/// LA PRIMERA VERSIÓN SALTABA AL SIGUIENTE, y lo cazó la revisión: con el plan
+/// [A en cola, B sin visto bueno], la tarjeta enseñaba B y su Ejecutar lo corría
+/// ANTES que A, que el operador había puesto delante. Y con el automático
+/// encendido y [A local, B marcado], pedía aprobar B mientras A estaba por correr.
+///
+/// SALVO QUE LO VAYA A TOMAR EL AUTOMÁTICO. Con el rayo encendido, un paso local
+/// que el guardarraíl deja pasar corre sin clic al cerrarse el turno (ver
+/// `next_auto`); pintarle una tarjeta sería enseñar un «¿lo ejecuto?» durante un
+/// fotograma para algo que ya se está ejecutando. Los que el automático NO toma
+/// —los que el guardarraíl marca y los de otro equipo— sí esperan, y sí salen.
+///
+/// Un paso con visto bueno (`aprobado`) tampoco: está en la cola, y lo que
+/// necesita no es un clic sino que se libere el carril.
+fn paso_que_espera(plan: &[lucy_core::agent::PlanStep], auto: bool) -> Option<usize> {
+    use lucy_core::agent::StepStatus;
+    let k = plan
+        .iter()
+        .position(|s| s.status == StepStatus::Pending && !s.detail.is_empty())?;
+    let s = &plan[k];
+    (!s.aprobado && (!auto || s.needs_human.is_some() || !s.host.is_empty())).then_some(k)
+}
+
+/// Si un paso se puede aprobar pulsando Intro, o solo con el ratón.
+///
+/// ── INTRO SOLO PARA LO QUE YA PODRÍA CORRER SOLO ────────────────────────────
+///
+/// La auditoría pedía «Ejecutar / Rechazar con Intro y Esc». Esc no tiene
+/// riesgo: rechazar es no hacer nada. Intro sí, porque es la tecla que la mano
+/// ya está pulsando para mandar mensajes: con la caja vacía y un paso esperando,
+/// un Intro de más ejecutaría algo.
+///
+/// Así que Intro aprueba exactamente lo que el automático podría correr sin
+/// preguntar —local y sin aviso del guardarraíl—, que son las mismas puertas de
+/// `tramo_aprobable`. Lo que el guardarraíl marca y lo que va a otro equipo pide
+/// el clic, que es justo para lo que existe ese aviso: «ofrecer un atajo para
+/// saltarlo sería convertir el guardarraíl en un trámite», como ya dice el
+/// comentario del bloqueo.
+fn se_aprueba_con_intro(s: &lucy_core::agent::PlanStep) -> bool {
+    s.needs_human.is_none() && s.host.is_empty() && !s.detail.is_empty()
 }
 
 /// ¿Hay cola? O sea: el primer paso pendiente ya lleva el visto bueno.
@@ -2339,6 +2372,51 @@ impl ChatTab {
                 .and_then(|()| lucy_core::audit::record(&e));
         }
         n
+    }
+
+    /// El operador dice que no a UN paso. Devuelve si había algo que rechazar.
+    ///
+    /// ── NO EXISTÍA ──────────────────────────────────────────────────────────
+    ///
+    /// Hasta la fase 1, un paso solo dejaba de estar pendiente si alguien lo
+    /// corría, si Lucy lo retiraba o si caducaba —por una orden nueva, por
+    /// Detener, por un turno fallido—. Decir «este no» era escribir otra orden y
+    /// dejar que caducara, que se audita como «llegó una orden nueva» y no como lo
+    /// que fue. La clave «Rechazar» llevaba en la tabla de traducciones sin que la
+    /// usara nadie.
+    ///
+    /// ES `caducar_pendientes` PARA UN SOLO PASO, a propósito: el mismo `Error`
+    /// que no se borra —el plan es el registro de la sesión— y la misma fila
+    /// «descartado» en la auditoría, con el motivo en la nota. Así, «de lo que
+    /// Lucy propone, cuánto se ejecuta» sigue saliendo de una sola consulta.
+    ///
+    /// Solo actúa sobre un `Pending`: un paso que ya corre o ya corrió no se
+    /// puede rechazar, y fingirlo dejaría en el plan un «rechazado» de algo que sí
+    /// se ejecutó.
+    fn rechazar_paso(&mut self, id: &str, motivo: &str) -> bool {
+        use lucy_core::agent::StepStatus;
+        let Some(s) = self
+            .ws
+            .plan
+            .iter_mut()
+            .find(|s| s.id == id && s.status == StepStatus::Pending)
+        else {
+            return false;
+        };
+        s.status = StepStatus::Error;
+        s.label = motivo.to_string();
+        let (cmd, host) = (s.detail.clone(), s.host.clone());
+        self.ws.trace_push(lucy_core::agent::TraceEntry {
+            phase: "info".into(),
+            label: i18n::tr("Paso rechazado").into(),
+            detail: cmd.clone(),
+            ..Default::default()
+        });
+        let e = lucy_core::audit::Entry::nueva(&cmd, "descartado")
+            .en_equipo(&host, if host.is_empty() { "local" } else { &host })
+            .nota(motivo);
+        let _ = lucy_core::audit::ensure_schema().and_then(|()| lucy_core::audit::record(&e));
+        true
     }
 }
 
@@ -4785,15 +4863,20 @@ fn chip_de_comandos(n: usize, pausa: Option<&str>, hay_plan: bool) -> String {
         return m.to_string();
     }
     match (n, hay_plan) {
-        (1, true) => i18n::tr("1 comando propuesto — apruébalo en el panel de Plan").to_string(),
+        // «ABAJO, ENCIMA DE LA CAJA» desde la fase 1: la aprobación salió del
+        // panel de Plan y se ancla sobre la caja de escribir, en Terminal IA y en
+        // Lucy acoplada. El chip señala adonde está el botón ahora.
+        (1, true) => i18n::tr("1 comando propuesto — apruébalo abajo, encima de la caja").to_string(),
         (n, true) => i18n::trf(
-            "{n} comandos propuestos — apruébalos en el panel de Plan",
+            "{n} comandos propuestos — apruébalos abajo, encima de la caja",
             &[("n", &n.to_string())],
         ),
-        (1, false) => i18n::tr("1 comando propuesto — ya no está en el panel; pídeselo otra vez")
-            .to_string(),
+        // SIN NADA QUE APROBAR, UN TEXTO QUE NO MANDA A NINGUNA PARTE. Puede ser que
+        // ya corriera, que se rechazara, que caducara o que la aplicación se
+        // reiniciara —el plan no se guarda—; el chip no sabe cuál, y no lo finge.
+        (1, false) => i18n::tr("1 comando propuesto — ya no espera aprobación").to_string(),
         (n, false) => i18n::trf(
-            "{n} comandos propuestos — ya no están en el panel; pídeselos otra vez",
+            "{n} comandos propuestos — ya no esperan aprobación",
             &[("n", &n.to_string())],
         ),
     }
@@ -4829,8 +4912,11 @@ fn que_se_mide(vista: View, minimizada: bool) -> (bool, bool) {
 /// Se MIDE con la fuente del campo en vez de decidirlo por el ancho del carril:
 /// la frase cambia de largo con el idioma —«Schreib einen Befehl…» no mide lo que
 /// «Type a command…»— y lo que decide es si cabe, no dónde está el compositor.
-fn pista_compositor(ui: &egui::Ui, ancho: f32) -> &'static str {
-    let fuente = egui::FontId::proportional(theme::FS_BODY);
+fn pista_compositor(ui: &egui::Ui, ancho: f32, tam: f32) -> &'static str {
+    // `tam` es el de la letra del campo: la pista se pinta con ella. Medida a
+    // `FS_BODY` con el campo a `FS_LECTURA`, la versión larga «cabía» y se partía
+    // en dos líneas dentro de la caja.
+    let fuente = egui::FontId::proportional(tam);
     let mide = |t: &str| {
         ui.fonts(|f| f.layout_no_wrap(t.to_string(), fuente.clone(), egui::Color32::WHITE).size().x)
     };
@@ -5292,18 +5378,16 @@ fn model_pill(
         theme::acc(),
     );
     let nx = rect.left() + 10.0 + iw + 6.0;
-    ui.painter()
-        .with_clip_rect(egui::Rect::from_min_max(
-            egui::pos2(nx, rect.top()),
-            egui::pos2(nx + name_w, rect.bottom()),
-        ))
-        .text(
-            egui::pos2(nx, cy),
-            egui::Align2::LEFT_CENTER,
-            name,
-            font.clone(),
-            theme::txt3(),
-        );
+    // TRUNCADO CON «…», Y NO CORTADO CONTRA UN RECORTE. Cortaba a media letra:
+    // «Gemini 3.5 Flash — Rendimiento de fronte». Mientras la píldora vivía arriba,
+    // con 480 px, casi nunca se notaba; dentro de la caja tiene la mitad, y
+    // `ningun_texto_se_sale_de_lo_que_lo_recorta` lo cazó. Es lo mismo que hace
+    // el segmentado desde la fase 0, y el nombre entero sigue en el menú.
+    let mut job = egui::text::LayoutJob::simple_singleline(name.to_string(), font.clone(), theme::txt3());
+    job.wrap = egui::text::TextWrapping::truncate_at_width(name_w);
+    let galera = ui.fonts(|f| f.layout_job(job));
+    let arriba = cy - galera.size().y / 2.0;
+    ui.painter().galley(egui::pos2(nx, arriba), galera, theme::txt3());
     if !aviso.is_empty() {
         ui.painter().text(
             egui::pos2(nx + name_w + 6.0, cy),
@@ -5886,10 +5970,12 @@ fn avatar(ui: &mut egui::Ui, txt: &str, fg: egui::Color32, bg: egui::Color32) {
 
 /// La fila de acciones de un mensaje: la hora y el botón de copiar.
 ///
-/// En el CSS aparecen al pasar el cursor. Aquí están siempre pero en `faint`:
-/// egui no sabe si el cursor está sobre un bloque hasta después de dibujarlo,
-/// así que ocultarlas costaría un frame de retraso y un parpadeo — peor negocio
-/// que un icono discreto que no se mueve.
+/// Salen al pasar el cursor por el mensaje, y siempre en el último (ver
+/// `transcript`). Aquí estuvieron siempre visibles con el argumento de que egui
+/// no sabe si el cursor está sobre un bloque hasta después de dibujarlo; lo que
+/// lo resuelve es mirar el rectángulo del FOTOGRAMA ANTERIOR, que ya se guarda
+/// para no pintar lo que no se ve, y reservar el mismo hueco cuando no se
+/// pintan, para que el hilo no salte.
 fn msg_actions(ui: &mut egui::Ui, stamp: &str, right_aligned: bool) -> MsgAction {
     let mut act = MsgAction::None;
     let layout = if right_aligned {
@@ -6026,6 +6112,32 @@ fn celda(ui: &mut egui::Ui, texto: &str, ancho: f32, color: egui::Color32, mono:
 /// Importa cuánto: comparar contra una foto de hace seis meses da un informe
 /// enorme que no dice nada, y sin la edad delante nadie se da cuenta de que ése
 /// es el problema.
+/// El ancho máximo de la columna de lectura de la conversación, en píxeles.
+///
+/// 760: a 15 de cuerpo con Inter son unos 95 caracteres por línea contando el
+/// sangrado de la marca de Lucy, y unos 85 de texto de verdad. Lo cómodo son 65
+/// a 80; las referencias se mueven entre 720 y 800 —Antigravity ofrece 960 como
+/// opción «ancha»—. Por debajo se partiría un comando de PowerShell normal en
+/// tres líneas.
+const COLUMNA_LECTURA: f32 = 760.0;
+
+/// Lo que ocupa la barra de desplazamiento del hilo, que no se descuenta sola.
+const BARRA_HILO: f32 = 12.0;
+
+/// La columna de lectura dentro de un ancho `total`: `(ancho, margen izquierdo)`.
+///
+/// Centrada en lo que queda después de la barra de desplazamiento, con
+/// `COLUMNA_LECTURA` de tope y 220 de suelo —el de siempre del carril—. En una
+/// ventana estrecha la columna es todo el ancho y el margen, cero.
+fn columna_de_lectura(total: f32) -> (f32, f32) {
+    let util = (total - BARRA_HILO).max(0.0);
+    // El suelo de 220 solo si hay 220: con el plan en su máximo y la ventana en
+    // su mínimo quedan 196, y una columna más ancha que eso se sale.
+    let col = util.min(COLUMNA_LECTURA).max(util.min(220.0));
+    (col, ((util - col) / 2.0).max(0.0).floor())
+}
+
+
 /// Lo que mide de ancho una respuesta de Lucy en una conversación de `full`.
 ///
 /// 34 es el avatar (24) más la separación de la fila (10). Ver el comentario del
@@ -6864,6 +6976,13 @@ struct App {
     /// no se están usando — y el mínimo existe porque por debajo el panel deja
     /// de servir, no porque nadie quiera menos.
     ws_plegado: bool,
+    /// Si la caja de escribir tenía el foco al terminar el fotograma anterior.
+    ///
+    /// Lo lee la tarjeta de aprobación para decidir si un Esc era para ella, y
+    /// tiene que ser el del fotograma ANTERIOR: egui suelta el foco al recibir un
+    /// Escape antes de que nadie pinte nada, así que en el fotograma del Esc ya no
+    /// se sabe dónde estaba la mano. Ver `tarjeta_de_aprobacion`.
+    caja_con_foco: bool,
     /// El resumen de supervisión y aceptación de los últimos 30 días. `None`
     /// hasta la primera carga de la auditoría.
     ///
@@ -8065,6 +8184,7 @@ impl App {
             avisos_sin_ver: if vivo { lucy_core::notify::cuantos_sin_ver() } else { 0 },
             avisos_l: None,
             avisos_abiertos: false,
+            caja_con_foco: false,
             ws_plegado: storage
                 .and_then(|s| s.get_string(K_WS_PLEGADO))
                 .and_then(|v| v.parse().ok())
@@ -9971,10 +10091,11 @@ impl eframe::App for App {
 impl App {
     /// Terminal IA — la vista principal del Cockpit.
     ///
-    /// Orden de arriba abajo, como la V2: barra de pestañas, rótulo de la
-    /// conversación con el selector de modelo a la derecha, la conversación, y
-    /// el compositor abajo. El compositor VA ABAJO y no arriba: es donde está la
-    /// mano cuando se acaba de leer una respuesta.
+    /// De arriba abajo: el título, las pestañas, la conversación y la caja de
+    /// escribir, las dos en una columna centrada (`columna_de_lectura`). La caja
+    /// VA ABAJO: es donde está la mano cuando se acaba de leer una respuesta. En
+    /// vacío, en cambio, va bajo el saludo — ver `empty_state`. El selector de
+    /// modelo y el de carpeta viven dentro de la caja desde la fase 1.
     fn terminal_ia(&mut self, ui: &mut egui::Ui) {
         // El título va aquí y no en la barra de arriba, como en los otros siete.
         // Cuesta una línea en la vista más apretada de la aplicación, y a cambio
@@ -10030,79 +10151,82 @@ impl App {
         self.tab_bar(ui);
         ui.add_space(6.0);
 
-        // 26, que es lo que miden los dos selectores que lleva dentro. Decia 20 y la
-        // fila crecia sola hasta 26: el numero no era el alto de nada.
-        row_align(ui, 26.0, egui::Align::Center, |ui| {
-            ui.spacing_mut().item_spacing.x = 7.0;
-            ui.label(egui::RichText::new("●").size(7.0).color(theme::acc()));
-            ui.add(egui::Label::new(theme::rotulo(
-                "Conversación",
-                theme::faint(),
-            )));
-            let mut w = ui.available_width();
-            // El selector se ancla a la derecha con su ancho real, no con un
-            // hueco a ojo: el nombre del modelo cambia de largo al elegir otro.
-            // Y SIN CONTAR CON EL DIRECTORIO SE SALÍA. Al modelo se le dejaba todo
-            // lo que quedaba tras el rótulo y el directorio pedía hasta 226 más:
-            // a 900 de ventana con el plan abierto, los dos juntos pasaban por la
-            // izquierda por encima del rótulo. Lo vio la revisión de la fase 0.
-            // Se le descuenta lo del directorio y se le deja un suelo de 120.
-            w = (w - 226.0).clamp(120.0, 480.0);
-            ui.allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), 26.0),
-                egui::Layout::right_to_left(egui::Align::Center),
-                |ui| {
-                    ui.set_max_width(ui.available_width());
-                    // EL ORDEN ES EL INVERSO AL QUE SE VE. En un layout de
-                    // derecha a izquierda, lo primero que se pide es lo que
-                    // queda más a la derecha, así que el modelo va antes y el
-                    // directorio aparece a su izquierda.
-                    self.model_picker(ui, w);
-                    ui.add_space(6.0);
-                    // CON UN TOPE PROPIO Y PEQUEÑO. Una ruta larga
-                    // —`C:\Users\eleue\Documents\proyectos\cliente-x`— no puede
-                    // comerse el ancho del selector de modelo ni empujar la
-                    // fila: la píldora recorta con un `clip_rect` y lo que no
-                    // cabe se ve entero al pasar por encima.
-                    self.workdir_picker(ui, 220.0);
-                },
-            );
-        });
-        ui.add_space(8.0);
+        // ── LA FILA «CONVERSACIÓN» SE FUE ──────────────────────────────────────
+        //
+        // Llevaba un punto, el rótulo «Conversación» y, a la derecha, los
+        // selectores de carpeta y de modelo: setecientos píxeles lejos de donde se
+        // escribe, y una banda de cromo más entre el título y el primer mensaje
+        // (hallazgo A2: cuatro bandas, 178 px). Los dos selectores viven ahora
+        // DENTRO de la caja, abajo, que es donde los tienen las cuatro
+        // aplicaciones con las que se comparó Lucy. Ver `composer`.
+
+        // ── LA COLUMNA DE LECTURA ──────────────────────────────────────────────
+        //
+        // EL ANCHO SE MIDE AQUÍ FUERA, y es la mitad del arreglo del recorte.
+        // Dentro del `ScrollArea`, `ui.available_width()` no devuelve el ancho
+        // del carril: devuelve el del CONTENIDO, que en egui crece si algo lo
+        // desborda y se arrastra al fotograma siguiente.
+        //
+        // Y SE CENTRA EN UNA COLUMNA DE `COLUMNA_LECTURA`. El hilo crecía con la
+        // ventana —una respuesta de Lucy llegaba a 1.170 px de línea, unos 190
+        // caracteres, y entre la burbuja del operador, pegada a la derecha, y la
+        // respuesta, pegada a la izquierda, había más de mil píxeles—. La caja de
+        // escribir va en la misma columna: lo que se lee y lo que se escribe,
+        // alineados.
+        let total = ui.available_width();
+        let (col, margen) = columna_de_lectura(total);
+
+        // ── EN VACÍO, LA CAJA VA EN EL CENTRO ──────────────────────────────────
+        //
+        // El saludo y los atajos ocupaban el tercio de arriba y la caja el borde
+        // de abajo, con quinientos píxeles de nada en medio (hallazgo B2). Ahora,
+        // mientras no hay conversación, la caja va bajo el saludo y los atajos
+        // debajo de ella: todo lo que se puede hacer, en un solo sitio. Con el
+        // primer mensaje vuelve abajo, que es donde está la mano al acabar de
+        // leer una respuesta.
+        //
+        // Es una decisión de este plan y no un hecho de las referencias: centrada
+        // en vacío no se pudo verificar en las cuatro (Antigravity la fija abajo).
+        if self.tabs[self.tab].log.is_empty() {
+            let alto = ui.available_height();
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.horizontal_top(|ui| {
+                        ui.add_space(margen);
+                        ui.vertical(|ui| {
+                            ui.set_width(col);
+                            self.empty_state(ui, alto);
+                        });
+                    });
+                });
+            return;
+        }
 
         // El compositor se reserva ABAJO antes de dibujar la conversación: con
         // el orden natural, una conversación larga lo empujaría fuera de la
         // ventana justo cuando hace falta escribir.
         egui::TopBottomPanel::bottom("composer")
             .frame(egui::Frame::none().inner_margin(egui::Margin {
+                left: margen,
+                right: (total - margen - col).max(0.0),
                 top: 10.0,
                 bottom: 4.0,
-                ..Default::default()
             }))
             .show_separator_line(false)
-            .show_inside(ui, |ui| self.composer(ui));
+            .show_inside(ui, |ui| self.composer(ui, true));
 
-        // EL ANCHO SE MIDE AQUÍ FUERA, y es la mitad del arreglo del recorte.
-        //
-        // Dentro del `ScrollArea`, `ui.available_width()` no devuelve el ancho
-        // del carril: devuelve el del CONTENIDO, que en egui crece si algo lo
-        // desborda y se arrastra al fotograma siguiente. Con una sola línea
-        // larga —el comando de un `exec_row`, por ejemplo— ese número se queda
-        // inflado, y todo lo que se maquete con él sale más ancho que el panel y
-        // acaba recortado contra su borde.
-        //
-        // Aquí, antes de entrar, es el ancho de verdad. Los 12 son la barra de
-        // desplazamiento, que no se descuenta sola.
-        let ancho_carril = (ui.available_width() - 12.0).max(220.0);
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .stick_to_bottom(true)
             .show(ui, |ui| {
-                if self.tabs[self.tab].log.is_empty() {
-                    self.empty_state(ui);
-                    return;
-                }
-                self.transcript(ui, ancho_carril);
+                ui.horizontal_top(|ui| {
+                    ui.add_space(margen);
+                    ui.vertical(|ui| {
+                        ui.set_width(col);
+                        self.transcript(ui, col);
+                    });
+                });
             });
     }
 
@@ -10305,16 +10429,19 @@ impl App {
             ui.memory_mut(|m| m.toggle_popup(popup_id));
         }
 
-        egui::popup::popup_below_widget(
+        // HACIA ARRIBA desde la fase 1: la píldora vive en la caja de escribir,
+        // abajo del todo, y hacia abajo el menú se salía de la ventana.
+        egui::popup::popup_above_or_below_widget(
             ui,
             popup_id,
             &pill,
+            egui::AboveOrBelow::Above,
             egui::PopupCloseBehavior::CloseOnClickOutside,
             |ui| {
                 let w = 440.0_f32;
                 ui.set_min_width(w);
                 ui.add(egui::Label::new(theme::rotulo(
-                    &i18n::tr("Directorio de trabajo"),
+                    i18n::tr("Directorio de trabajo"),
                     theme::faint(),
                 )));
                 ui.add_space(4.0);
@@ -10429,10 +10556,13 @@ impl App {
         }
 
         let mut elegido: Option<String> = None;
-        egui::popup::popup_below_widget(
+        // HACIA ARRIBA desde la fase 1: la píldora vive en la caja de escribir,
+        // abajo del todo, y hacia abajo el menú se salía de la ventana.
+        egui::popup::popup_above_or_below_widget(
             ui,
             popup_id,
             &pill,
+            egui::AboveOrBelow::Above,
             egui::PopupCloseBehavior::CloseOnClickOutside,
             |ui| {
                 let w = 400.0_f32;
@@ -10551,10 +10681,20 @@ impl App {
         }
     }
 
-    /// El estado vacío: el saludo, qué hace Lucy, y cuatro tareas de un clic.
-    fn empty_state(&mut self, ui: &mut egui::Ui) {
+    /// El estado vacío: el saludo, la caja de escribir y cuatro tareas de un clic.
+    ///
+    /// `alto` es lo que mide la vista por dentro, tomado fuera del `ScrollArea`
+    /// (dentro, el alto disponible es el del contenido). Con él se centra el
+    /// bloque en vertical usando lo que midió el fotograma anterior: en modo
+    /// inmediato no se sabe cuánto ocupa algo hasta haberlo pintado.
+    fn empty_state(&mut self, ui: &mut egui::Ui, alto: f32) {
         let mut enviar: Option<String> = None;
-        ui.add_space(60.0);
+        let id_alto = egui::Id::new(("vacio-alto", self.tab));
+        let medido = ui.ctx().data(|d| d.get_temp::<f32>(id_alto)).unwrap_or(420.0);
+        // Un poco por encima del centro: el ojo pone el centro de una página
+        // más arriba que su mitad geométrica.
+        ui.add_space(((alto - medido) / 2.0 - 24.0).max(24.0));
+        let arriba = ui.cursor().top();
         // La textura se sube la primera vez que hace falta: `new` no tiene
         // contexto todavía, y cargarla al arrancar retrasaría la ventana por
         // una imagen que quizá nadie mire si abre en el Dashboard.
@@ -10576,8 +10716,23 @@ impl App {
                     .font(theme::fuente(theme::Peso::Medio, theme::FS_DISPLAY))
                     .color(theme::txt()),
             );
-            ui.add_space(8.0);
-            // TRADUCIDA, Y LA TRADUCCIÓN YA ESTABA. Las cinco versiones llevan
+        });
+        ui.add_space(22.0);
+        // LA CAJA, AQUÍ. La misma de siempre —`composer`, con sus selectores y
+        // todo— y no una copia: lo que se escribe en vacío es lo mismo que se
+        // escribe después.
+        self.composer(ui, true);
+        ui.add_space(18.0);
+        ui.vertical_centered(|ui| {
+            // ── LA FRASE DE DEBAJO DEL SALUDO SE FUE ────────────────────────────
+            //
+            // Decía «Escribe una orden y Lucy la ejecuta — el plan, la salida y el
+            // trace se llenan en el workspace →». La primera mitad la dice ahora la
+            // propia caja, que está justo debajo del saludo; la segunda señalaba un
+            // panel que en vacío enseña «Sin plan todavía».
+            //
+            // De lo que había aquí se conserva la lección: ninguna frase con el
+            // salto de línea puesto a mano ni sin pasar por `tr`. Las cinco versiones llevan
             // en la tabla desde que se escribió la pantalla; lo que faltaba era
             // el `tr` de este sitio, así que un operador en inglés abría Lucy y
             // lo primero que leía era una frase en español. El test que vigila
@@ -10590,16 +10745,6 @@ impl App {
             // una estrecha partía dos veces y en una ancha dejaba media línea
             // vacía. Con el ancho acotado, la parte quien sabe cuánto mide cada
             // palabra — que además es distinto en los cinco idiomas.
-            ui.set_max_width(420.0);
-            ui.label(
-                egui::RichText::new(i18n::tr(
-                    "Escribe una orden y Lucy la ejecuta — el plan, la salida y el trace \
-                     se llenan en el workspace →",
-                ))
-                .size(theme::FS_BODY)
-                .color(theme::txt3()),
-            );
-            ui.add_space(22.0);
 
             // Dos filas de dos, como la V2. En una sola fila los cuatro chips
             // se estiran a lo ancho de la ventana y dejan de leerse como
@@ -10635,6 +10780,14 @@ impl App {
                 ui.add_space(8.0);
             }
         });
+        // SOLO CON LA CAJA VACÍA: la caja crece mientras se escribe, y medir cada
+        // fotograma subía el saludo media línea por renglón, con la caja moviéndose
+        // bajo el cursor. Lo que crece, crece hacia abajo.
+        let t = &self.tabs[self.tab];
+        if t.input.is_empty() && t.attachments.is_empty() {
+            let h = ui.cursor().top() - arriba;
+            ui.ctx().data_mut(|d| d.insert_temp(id_alto, h));
+        }
         if let Some(o) = enviar {
             self.send(o);
         }
@@ -10643,13 +10796,13 @@ impl App {
     /// La conversación, con el formato del hilo de la V2.
     ///
     /// Dos formas distintas y no una con el color cambiado: la orden del
-    /// operador es una BURBUJA alineada a la derecha, con su avatar y un ancho
-    /// máximo del 76 % para que una orden larga no ocupe la línea entera; la
-    /// respuesta de Lucy va PLANA sobre el lienzo, con su nombre y la hora
-    /// encima, porque lleva markdown y una burbuja lo estrangula.
+    /// operador es una BURBUJA a la derecha de la columna, con un ancho máximo del
+    /// 80 % para que una orden larga no ocupe la línea entera; la respuesta de
+    /// Lucy va PLANA sobre el lienzo, con su marca a la izquierda, porque lleva
+    /// markdown y una burbuja lo estrangula. Sin avatar del operador ni fila
+    /// «Lucy · hora» desde la fase 1: la burbuja ya dice quién habla.
     ///
-    /// El color del operador vive en su AVATAR, no en la burbuja. Teñir la
-    /// burbuja —que es lo que había aquí— compite con el acento y hace que dos
+    /// La burbuja no se tiñe: teñirla compite con el acento y hace que dos
     /// órdenes seguidas parezcan un bloque de color.
     /// `ancho` viene medido FUERA del `ScrollArea` a propósito: ver el
     /// comentario de quien la llama. Dentro, `available_width` puede venir
@@ -10670,7 +10823,6 @@ impl App {
         // sea el de dentro fuera todavía menor —una barra que aparece, un
         // margen— quedarse con el grande volvería a desbordar.
         let full = ancho.min(ui.available_width().max(220.0));
-        let me = initials(&user_name());
 
         // ── Lo que no se ve no se dibuja ────────────────────────────────────
         //
@@ -10736,6 +10888,23 @@ impl App {
             let user = m.role == Role::User;
             ui.add_space(10.0);
 
+            // ── LAS ACCIONES, AL PASAR POR ENCIMA ─────────────────────────────────
+            //
+            // Copiar, reenviar y la hora iban debajo de CADA mensaje, siempre: dos
+            // iconos de 16 px y una hora en monoespaciada por mensaje (hallazgo B6).
+            // Ahora salen al pasar el ratón por el mensaje, y siempre en el último,
+            // que es donde se usan casi siempre —«vuelve a responder» es de la
+            // respuesta que se acaba de leer—.
+            //
+            // El rectángulo es el del fotograma anterior (`alturas`): el de este no
+            // se sabe hasta haberlo pintado. Cuando no se pintan se reserva el
+            // MISMO hueco, para que el hilo no salte al pasar el ratón.
+            let con_acciones = i + 1 == n
+                || ui.rect_contains_pointer(egui::Rect::from_min_size(
+                    egui::pos2(ui.max_rect().left(), arriba),
+                    egui::vec2(full, alto.max(1.0)),
+                ));
+
             // Cada mensaje entra con un fundido, como el `msg-in` del CSS. Un
             // bloque que aparece de golpe en mitad de un hilo se lee como un
             // salto; con 200 ms se lee como algo que llega.
@@ -10752,13 +10921,15 @@ impl App {
             ui.multiply_opacity(t_in);
 
             if user {
-                // Fila invertida: burbuja a la izquierda del avatar, las dos
-                // pegadas al borde derecho.
-                let bubble_w = (full * 0.76).min(full - 44.0);
+                // La burbuja, pegada al borde derecho de la COLUMNA. Sin avatar
+                // desde la fase 1: la burbuja ya dice quién habla —lo de Lucy va
+                // sin ella—, y las iniciales del operador al lado de cada una de sus
+                // órdenes eran cromo repetido (hallazgo B6). Es lo que hacen las
+                // referencias.
+                let bubble_w = full * 0.8;
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
                     right(ui, 0.0, |ui| {
-                        avatar(ui, &me, theme::blue(), theme::blue().linear_multiply(0.14));
                         ui.allocate_ui_with_layout(
                             egui::vec2(bubble_w, 0.0),
                             egui::Layout::top_down(egui::Align::Max),
@@ -10783,18 +10954,35 @@ impl App {
                                                 ui.add_space(6.0);
                                             }
                                         }
+                                        // ALINEADO A LA IZQUIERDA DENTRO DE LA
+                                        // BURBUJA, aunque la burbuja vaya a la
+                                        // derecha. egui alinea las filas de un
+                                        // texto que envuelve según el diseño en el
+                                        // que cae, y éste es de derecha: una orden
+                                        // de tres líneas salía con cada línea
+                                        // pegada al borde derecho, como un poema.
+                                        // Se vio en la primera captura de la fase 1.
                                         if !text.trim().is_empty() {
-                                            ui.label(
-                                                egui::RichText::new(&text)
-                                                    .size(theme::FS_LECTURA)
-                                                    .color(theme::txt()),
+                                            ui.with_layout(
+                                                egui::Layout::top_down(egui::Align::Min),
+                                                |ui| {
+                                                    ui.label(
+                                                        egui::RichText::new(&text)
+                                                            .size(theme::FS_LECTURA)
+                                                            .color(theme::txt()),
+                                                    );
+                                                },
                                             );
                                         }
                                     });
-                                match msg_actions(ui, &stamp, true) {
-                                    MsgAction::Copy => copiar = Some(text.clone()),
-                                    MsgAction::None => {}
-                                    a => accion = Some((i, a)),
+                                if con_acciones {
+                                    match msg_actions(ui, &stamp, true) {
+                                        MsgAction::Copy => copiar = Some(text.clone()),
+                                        MsgAction::None => {}
+                                        a => accion = Some((i, a)),
+                                    }
+                                } else {
+                                    ui.allocate_space(egui::vec2(ui.available_width(), 20.0));
                                 }
                             },
                         );
@@ -10850,23 +11038,15 @@ impl App {
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
                         ui.set_max_width(ancho_msg);
-                        row_align(ui, theme::linea(theme::FS_BODY), egui::Align::Max, |ui| {
-                            ui.spacing_mut().item_spacing.x = 7.0;
-                            ui.label(
-                                egui::RichText::new(i18n::tr("Lucy"))
-                                    // QUIÉN HABLA, CON PESO: es lo que separa una
-                                    // respuesta de la anterior al recorrer el hilo.
-                                    .font(theme::fuente(theme::Peso::Fuerte, theme::FS_BODY))
-                                    .color(theme::txt()),
-                            );
-                            ui.label(
-                                egui::RichText::new(&stamp)
-                                    .size(theme::FS_CAPTION)
-                                    .monospace()
-                                    .color(theme::faint()),
-                            );
-                        });
-                        ui.add_space(5.0);
+                        // ── SIN LA FILA «LUCY · 23:08» ──────────────────────────
+                        //
+                        // Cada respuesta llevaba encima el nombre y la hora en
+                        // monoespaciada, además de la marca de la izquierda: tres
+                        // cosas diciendo lo mismo. La marca se queda —es la que
+                        // late mientras Lucy trabaja— y la hora va con las
+                        // acciones, al pasar por encima. El texto empieza a la
+                        // altura de la marca.
+                        ui.add_space(4.0);
                         // El marcado de acción NO llega al hilo: sin esto, el
                         // operador ve `<TOOL>readfile:…</TOOL>` crudo en mitad
                         // de la respuesta mientras Lucy trabaja.
@@ -10879,11 +11059,44 @@ impl App {
                         } else {
                             None
                         };
+                        // EN CURSO no es lo mismo que `pulse`: `pulse` además pide
+                        // las animaciones encendidas. Para decidir si un mensaje
+                        // vacío es «todavía no» o «ya no», lo que importa es si el
+                        // turno sigue abierto, no si se anima.
+                        let en_curso = busy && i + 1 == n;
                         if shown.text.is_empty() && pulse {
                             ui.label(
                                 egui::RichText::new(i18n::tr("Pensando…"))
                                     .size(theme::FS_BODY)
                                     .color(theme::faint()),
+                            );
+                        // EL TEXTO CRUDO Y NO EL LIMPIO: una respuesta que solo era
+                        // una llamada a una herramienta (`<TOOL>…`), un recuerdo o un
+                        // fichero escrito sale vacía una vez limpia, y la cadena SÍ
+                        // siguió. Con el limpio se le decía «terminó sin respuesta» a
+                        // un turno que hizo algo — y se invitaba a repetirlo.
+                        } else if text.trim().is_empty()
+                            && !en_curso
+                            && shown.commands == 0
+                            && shown.thoughts.is_empty()
+                        {
+                            // ── UN TURNO QUE NO TRAJO NADA, DICHO ───────────────
+                            //
+                            // Se pintaba como una respuesta: la marca, «Lucy
+                            // 20:23» y debajo los iconos de copiar y reintentar,
+                            // sin una palabra (hallazgo B4, en la captura de la
+                            // auditoría). Parecía una respuesta que se había
+                            // perdido al pintar. Lo que pasó es que el turno se
+                            // cerró sin texto, y eso se dice; el porqué, si lo
+                            // hubo, está en el Trace, y «Volver a responder» sigue
+                            // debajo.
+                            ui.label(
+                                egui::RichText::new(i18n::tr(
+                                    "El turno terminó sin respuesta. Puedes pedirla otra vez.",
+                                ))
+                                .size(theme::FS_FOOTNOTE)
+                                .italics()
+                                .color(theme::faint()),
                             );
                         } else {
                             // EL CUERPO DEL HILO, A `FS_LECTURA`. Es lo único de la
@@ -10908,7 +11121,12 @@ impl App {
                         // texto apunta a un sitio que existe.
                         if !code_gen && shown.commands > 0 {
                             // ¿SIGUE AHÍ EL PASO AL QUE APUNTA? Ver `chip_de_comandos`.
-                            let hay_plan = !self.tabs[self.tab].ws.plan.is_empty();
+                            // «¿QUEDA ALGO QUE APROBAR?» y no «¿hay plan?». Lo hecho,
+                            // lo rechazado y lo caducado se quedan en el plan, así que
+                            // con la pregunta vieja el chip mandaba a aprobar «abajo»
+                            // donde ya no había tarjeta.
+                            let t = &self.tabs[self.tab];
+                            let hay_plan = paso_que_espera(&t.ws.plan, t.auto).is_some();
                             ui.add_space(6.0);
                             egui::Frame::none()
                                 .fill(theme::acc_bg())
@@ -10962,12 +11180,14 @@ impl App {
                         if pulse && !text.is_empty() {
                             ui.label(egui::RichText::new("▋").color(theme::acc()));
                         }
-                        if !pulse {
-                            match msg_actions(ui, "", false) {
+                        if !pulse && con_acciones {
+                            match msg_actions(ui, &stamp, false) {
                                 MsgAction::Copy => copiar = Some(text.clone()),
                                 MsgAction::None => {}
                                 a => accion = Some((i, a)),
                             }
+                        } else if !pulse {
+                            ui.allocate_space(egui::vec2(ui.available_width(), 20.0));
                         }
                     },
                     );
@@ -11039,8 +11259,304 @@ impl App {
         t.turn_start = Some(Instant::now());
     }
 
-    /// El compositor: adjuntar, dictar, escribir, enviar.
-    fn composer(&mut self, ui: &mut egui::Ui) {
+    /// La tarjeta de aprobación: el paso que espera a una persona, ANCLADO
+    /// ENCIMA DE LA CAJA de escribir.
+    ///
+    /// ── POR QUÉ AQUÍ Y NO EN EL PANEL ──────────────────────────────────────
+    ///
+    /// Hasta la fase 1 la petición de permiso vivía solo en el panel de Plan, a
+    /// la derecha, y en el hilo quedaba un chip sin botones: «apruébalo en el
+    /// panel de Plan». Dos sitios donde mirar, y el que tenía el botón era el que
+    /// no se estaba leyendo (hallazgo B3 de la auditoría). Peor: con Lucy acoplada
+    /// en cualquier otra pantalla el panel de Plan NO SE PINTA, así que un paso
+    /// propuesto desde el tablero no tenía dónde aprobarse.
+    ///
+    /// La caja es la misma en Terminal IA y en Lucy acoplada (`composer`), y esta
+    /// tarjeta va dentro de ella: aparece en las dos. Es lo que hace Antigravity
+    /// con sus peticiones de permiso, verificado en su documentación.
+    ///
+    /// ── LO QUE NO CAMBIA, Y POR ESO LA TARJETA ES COMO ES ──────────────────
+    ///
+    /// - EL COMANDO VA ENTERO. «Aprobar algo recortado con puntos suspensivos no
+    ///   es aprobar nada» (`ws_plan`). Si es muy largo se desplaza dentro de su
+    ///   caja, pero no se corta.
+    /// - EL PORQUÉ VA ENCIMA del comando y el aviso del guardarraíl y los fallos,
+    ///   DEBAJO pero ANTES de los botones: lo que avisa se lee antes de pulsar.
+    /// - EL GUARDARRAÍL YA DECIDIÓ al nacer el paso (`needs_human`). Aquí solo se
+    ///   enseña lo que dijo. Un paso bloqueado no llega: nace en `Error`.
+    /// - APROBAR ES EL MISMO CLIC QUE EL DEL PANEL: `run_step` con origen `"ai"` y
+    ///   sin elevar. Elevar se sigue ofreciendo solo después de un fallo por
+    ///   permisos, en el panel.
+    /// - UN COMANDO CADA VEZ: con otro en vuelo, Ejecutar se apaga y lo dice.
+    /// - NADA DE ESTO SE GUARDA: la tarjeta sale del plan, y el plan no se
+    ///   persiste.
+    fn tarjeta_de_aprobacion(&mut self, ui: &mut egui::Ui, id_caja: egui::Id) {
+        use lucy_core::agent::StepStatus;
+        let ti = self.tab;
+        let Some(k) = paso_que_espera(&self.tabs[ti].ws.plan, self.tabs[ti].auto) else {
+            return;
+        };
+        let s = self.tabs[ti].ws.plan[k].clone();
+        let mas = self.tabs[ti]
+            .ws
+            .plan
+            .iter()
+            .filter(|p| p.status == StepStatus::Pending && !p.detail.is_empty())
+            .count()
+            .saturating_sub(1);
+        let ocupado = self.exec_rx.is_some();
+        let con_intro = se_aprueba_con_intro(&s);
+        // Los fallos de este comando en este equipo. `ws_plan` los rellena para
+        // el panel; con Lucy acoplada el panel no se pinta, así que se piden aquí
+        // también. Es una consulta por comando distinto: queda en `fallos` hasta
+        // que termina el siguiente comando (`pump_exec` la vacía).
+        let clave = format!("{}\u{1}{}", s.host, s.detail);
+        let fallos = *self.fallos.entry(clave).or_insert_with(|| {
+            lucy_core::audit::fallos_recientes(&s.detail, &s.host, lucy_core::audit::DIAS_FALLOS)
+                .unwrap_or(0)
+        });
+
+        let mut ejecutar = false;
+        let mut rechazar = false;
+        let aviso = s.needs_human.is_some();
+        // EL TÍTULO ES DE LA TARJETA, NO LA ETIQUETA DEL PASO. Esa etiqueta —«Ejecutar
+        // (EXECUTE)»— se fabrica sin traducir y con el nombre de la etiqueta XML
+        // dentro; en el panel de Plan pasaba, en lo más visible de la conversación
+        // no. Para un paso remoto, el nombre del equipo sale de su etiqueta, que ya
+        // lo lleva resuelto.
+        let titulo = if s.host.is_empty() {
+            i18n::tr("Lucy quiere ejecutar esto").to_string()
+        } else {
+            let equipo = s.label.strip_prefix("Ejecutar en ").unwrap_or(&s.host);
+            i18n::trf("Lucy quiere ejecutar esto en {equipo}", &[("equipo", equipo)])
+        };
+        // UN TOPE DE ALTO PARA EL COMANDO QUE DEPENDE DE LA VENTANA. La tarjeta va
+        // dentro del panel de la caja, y ese panel recorta lo que no cabe POR
+        // ABAJO — que es la caja de escribir. Con 180 fijos, a 560 de alto y un
+        // comando largo, la caja desaparecía mientras el paso esperaba. Lo vio la
+        // revisión.
+        let tope = (ui.ctx().screen_rect().height() * 0.15).clamp(48.0, 180.0);
+        egui::Frame::none()
+            .fill(theme::bg3())
+            .stroke(egui::Stroke::new(
+                1.0_f32,
+                if aviso { theme::amber() } else { theme::acc() },
+            ))
+            .rounding(egui::Rounding::same(theme::R_LG))
+            .inner_margin(egui::Margin::symmetric(14.0, 12.0))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing.y = 4.0;
+                row_align(ui, theme::linea(theme::FS_BODY), egui::Align::Center, |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    icons::show(ui, icons::Icon::Terminal, 14.0, theme::acc());
+                    ui.label(
+                        egui::RichText::new(&titulo)
+                            .font(theme::fuente(theme::Peso::Medio, theme::FS_BODY))
+                            .color(theme::txt()),
+                    );
+                    if mas > 0 {
+                        right(ui, theme::linea(theme::FS_BODY), |ui| {
+                            ui.label(
+                                egui::RichText::new(i18n::trf(
+                                    "y {n} más en el plan",
+                                    &[("n", &mas.to_string())],
+                                ))
+                                .size(theme::FS_CAPTION)
+                                .color(theme::faint()),
+                            );
+                        });
+                    }
+                });
+                if let Some(frase) = frase_porque(&s.porque) {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(&frase)
+                                .size(theme::FS_FOOTNOTE)
+                                .color(theme::txt3()),
+                        )
+                        .wrap(),
+                    )
+                    .on_hover_text(&s.porque);
+                }
+                ui.add_space(2.0);
+                // EL COMANDO ENTERO, en su propia caja hundida. Con tope de alto y
+                // desplazamiento dentro, no con recorte: un script de cuarenta
+                // líneas no puede empujar la caja de escribir fuera de la ventana,
+                // y tampoco puede llegar a medias.
+                egui::Frame::none()
+                    .fill(theme::relleno_consola())
+                    .rounding(egui::Rounding::same(theme::R_SM))
+                    .inner_margin(egui::Margin::symmetric(10.0, 8.0))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        egui::ScrollArea::vertical()
+                            .id_salt(("tarjeta-comando", s.id.as_str()))
+                            .max_height(tope)
+                            .show(ui, |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(&s.detail)
+                                            .size(theme::FS_FOOTNOTE)
+                                            .monospace()
+                                            .color(theme::txt()),
+                                    )
+                                    .wrap(),
+                                );
+                            });
+                    });
+                if let Some(motivo) = &s.needs_human {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 5.0;
+                        icons::show(ui, icons::Icon::Shield, 13.0, theme::amber());
+                        ui.label(
+                            egui::RichText::new(motivo)
+                                .size(theme::FS_FOOTNOTE)
+                                .color(theme::amber()),
+                        );
+                    });
+                }
+                if fallos > 0 {
+                    ui.label(
+                        egui::RichText::new(if fallos == 1 {
+                            i18n::tr("Este mismo comando ya falló aquí una vez").to_string()
+                        } else {
+                            i18n::trf(
+                                "Este mismo comando ya falló aquí {n} veces",
+                                &[("n", &fallos.to_string())],
+                            )
+                        })
+                        .size(theme::FS_FOOTNOTE)
+                        .color(theme::red()),
+                    );
+                }
+                ui.add_space(4.0);
+                row_align(ui, theme::H_MD, egui::Align::Center, |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let texto_ejecutar = if con_intro {
+                        format!("▸ {}   ↵", i18n::tr("Ejecutar"))
+                    } else {
+                        format!("▸ {}", i18n::tr("Ejecutar"))
+                    };
+                    let b = egui::Button::new(
+                        egui::RichText::new(texto_ejecutar)
+                            .font(theme::fuente(theme::Peso::Medio, theme::FS_BODY))
+                            .color(theme::acc_ink()),
+                    )
+                    .fill(theme::acc())
+                    .stroke(egui::Stroke::NONE)
+                    .rounding(egui::Rounding::same(theme::R_SM))
+                    .min_size(egui::vec2(0.0, theme::H_MD));
+                    let r = ui.add_enabled(!ocupado, b);
+                    let r = if ocupado {
+                        r.on_disabled_hover_text(i18n::tr(
+                            "Hay otro comando en marcha: se ejecuta uno cada vez",
+                        ))
+                    } else if con_intro {
+                        r.on_hover_text(i18n::tr("Ejecutar — también con Intro, con la caja vacía"))
+                    } else {
+                        r.on_hover_text(i18n::tr(
+                            "Este pide tu clic: no se aprueba con Intro",
+                        ))
+                    };
+                    ejecutar |= r.clicked();
+                    let r = ui.add(
+                        egui::Button::new(
+                            egui::RichText::new(format!("{}   Esc", i18n::tr("Rechazar")))
+                                .size(theme::FS_BODY)
+                                .color(theme::txt2()),
+                        )
+                        .rounding(egui::Rounding::same(theme::R_SM))
+                        .min_size(egui::vec2(0.0, theme::H_MD)),
+                    );
+                    rechazar |= r.on_hover_text(i18n::tr("No ejecutarlo. Queda en el plan como rechazado")).clicked();
+                });
+                // EN SU PROPIA LÍNEA, que envuelve: en la fila de los botones, a
+                // 320 de carril, se salía por la derecha.
+                if ocupado {
+                    ui.label(
+                        egui::RichText::new(i18n::tr("hay otro comando en marcha"))
+                            .size(theme::FS_CAPTION)
+                            .color(theme::faint()),
+                    );
+                }
+                // LO QUE HACE INTRO CON TEXTO EN LA CAJA, dicho donde se decide. Una
+                // orden nueva caduca lo pendiente (`send`), y eso no estaba escrito
+                // en ninguna parte de la pantalla: el paso desaparecía al mandar
+                // otra cosa.
+                ui.label(
+                    // «PREGUNTA A LUCY» Y NO «ORDEN»: lo que caduca lo pendiente es
+                    // un turno nuevo. Los mandatos de barra —`/recall`, `/theme`—
+                    // no abren turno y no lo tocan.
+                    egui::RichText::new(i18n::tr(
+                        "Si le mandas otra cosa a Lucy, este paso se descarta.",
+                    ))
+                    .size(theme::FS_CAPTION)
+                    .color(theme::faint()),
+                );
+            });
+        ui.add_space(8.0);
+
+        // ESC RECHAZA, pero solo si la mano estaba EN LA CAJA. En NexShell, con
+        // Lucy acoplada al lado, el operador puede estar escribiendo en su propio
+        // terminal: un Esc ahí no es para Lucy. Ni con un menú abierto —ese Esc es
+        // para cerrarlo—, ni con la paleta de mandatos abierta.
+        //
+        // ── CON EL FOCO DEL FOTOGRAMA ANTERIOR, QUE ESTE YA NO LO TIENE ────────
+        //
+        // La primera versión miraba `memory.focused()` en este fotograma, y no
+        // protegía nada: egui 0.29.1 suelta el foco en cuanto llega un Escape, al
+        // principio del fotograma (`Focus::begin_pass`, memory/mod.rs), salvo para
+        // los widgets que piden quedarse el Esc, y ningún campo de texto lo pide.
+        // Así que al leerlo aquí el foco ya era `None` siempre, y un Esc en el
+        // terminal de NexShell rechazaba el paso de Lucy. Lo encontró la revisión;
+        // la guardia de fuente de entonces casaba con su propio texto y no lo vio.
+        //
+        // `caja_con_foco` lo deja escrito la caja al final de cada fotograma.
+        let menu = ui.memory(|m| m.any_popup_open());
+        let paleta = !slash_hits(&self.tabs[ti].input).is_empty();
+        if !menu
+            && !paleta
+            && self.caja_con_foco
+            && ui.input(|i| i.key_pressed(egui::Key::Escape))
+        {
+            rechazar = true;
+        }
+        // Y LA CAJA RECUPERA EL FOCO para que Intro funcione: mientras Lucy escribe
+        // el campo está deshabilitado y egui le quita el foco, y al cerrarse el
+        // turno —que es cuando nace el paso— nadie se lo devolvía. Solo si no lo
+        // tiene nadie: nunca se le quita a otro campo.
+        if ui.memory(|m| m.focused().is_none()) && !self.tabs[ti].busy() {
+            ui.memory_mut(|m| m.request_focus(id_caja));
+        }
+
+        if rechazar {
+            self.tabs[ti].rechazar_paso(&s.id, i18n::tr("Rechazado por el operador"));
+            // EL SIGUIENTE, SI LE TOCA: con el automático encendido, o con una cola
+            // detrás, rechazar el que tapaba el carril deja libre al siguiente, y
+            // `auto_step` solo se llamaba al cerrarse un turno o al terminar un
+            // comando. Sin esto, el paso de detrás esperaba a que pasara otra cosa.
+            let uid = self.tabs[ti].uid;
+            self.auto_step(uid);
+        } else if ejecutar && !ocupado {
+            self.run_step(ti, s.id.clone(), s.detail.clone(), false, "ai");
+        }
+    }
+
+    /// La caja de escribir.
+    ///
+    /// `completo` es la de Terminal IA: tres líneas de alto desde el principio
+    /// y los selectores de carpeta y de modelo dentro, abajo. Sin él es la de
+    /// Lucy acoplada en las demás pantallas, que no tiene sitio para ellos.
+    ///
+    /// LA TARJETA DE APROBACIÓN VA AQUÍ, encima de la caja, en las dos: es lo que
+    /// hace que un paso se pueda aprobar desde cualquier pantalla.
+    fn composer(&mut self, ui: &mut egui::Ui, completo: bool) {
+        // UN ID FIJO PARA EL CAMPO, y no uno hecho con el `Ui` de dentro: la
+        // tarjeta tiene que saber si la mano está aquí antes de que el campo
+        // exista en este fotograma (ver el Esc de `tarjeta_de_aprobacion`).
+        let id_caja = egui::Id::new(("composer", self.tab));
+        self.tarjeta_de_aprobacion(ui, id_caja);
         // El aviso de enrutado, ENCIMA del compositor y con su botón de cerrar.
         // Se queda hasta que el operador lo quita o manda otra orden: un aviso
         // que se desvanece solo es un aviso que se pierde justo mientras se lee
@@ -11082,12 +11598,18 @@ impl App {
         let mut quitar: Option<usize> = None;
         // Lo rellena el `TextEdit` de más abajo; se lee al salir del marco.
         let mut campo_enfocado = false;
+        let mut aprobar_con_intro = false;
+        let mut cambio_automatico = false;
 
         let marco = egui::Frame::none()
             .fill(theme::bg3())
             .stroke(egui::Stroke::new(1.0_f32, theme::bdr()))
             .rounding(egui::Rounding::same(theme::R_LG))
-            .inner_margin(egui::Margin::symmetric(10.0, 8.0))
+            .inner_margin(if completo {
+                egui::Margin { left: 14.0, right: 10.0, top: 12.0, bottom: 8.0 }
+            } else {
+                egui::Margin::symmetric(10.0, 8.0)
+            })
             .show(ui, |ui| {
                 // Los adjuntos van ENCIMA del campo, como en el CSS: son
                 // contexto de lo que se está a punto de escribir, no un
@@ -11103,8 +11625,145 @@ impl App {
                     });
                     ui.add_space(8.0);
                 }
-                row_align(ui, 26.0, egui::Align::Center, |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
+                // EL CAMPO VA ENCIMA, A TODO EL ANCHO. Compartía fila con los iconos y
+                // con enviar, y se llevaba lo que quedaba menos 68: en Lucy acoplada
+                // eso eran ciento y pico píxeles de campo. Ahora los iconos van en
+                // la fila de abajo, que es lo que hacen las cuatro referencias.
+                let field_w = ui.available_width().max(80.0);
+                // MULTILÍNEA, no `singleline`. La pista prometía
+                // "Shift+Enter = salto de línea" sobre un campo de una sola
+                // línea, que no puede contener un salto de ninguna manera —
+                // ni crecer con el texto. Las dos cosas que faltaban eran la
+                // misma cosa.
+                //
+                // El alto sale de las líneas que hay, con tope: una orden
+                // larga se ve entera hasta ocho líneas y a partir de ahí el
+                // propio campo hace scroll, en vez de comerse la
+                // conversación.
+                let lineas = self.tabs[self.tab].input.lines().count().clamp(1, 8);
+                // TRES LÍNEAS DE ALTO DESDE EL PRINCIPIO en Terminal IA: era una
+                // píldora de una línea pegada al borde, «lo menos importante de la
+                // pantalla» (hallazgo B2). En Lucy acoplada no hay sitio para eso y
+                // se queda en lo que haga falta.
+                let filas = if completo { lineas.max(3) } else { lineas };
+
+                // ── Enter envía, Shift+Enter salta ───────────────────────
+                //
+                // `TextEdit` tiene una tecla de salto CONFIGURABLE, y por
+                // defecto es Enter a secas. Ese era el fallo entero: con esa
+                // configuración, Shift+Enter no casa con nada y el campo lo
+                // ignora — no es que llegara tarde mi intercepción, es que
+                // la combinación nunca significó nada para el widget.
+                //
+                // Decírselo es la solución correcta, y no insertar el salto
+                // a mano como intenté antes: hecho a mano se añade al FINAL
+                // de la cadena, no donde está el cursor, así que editar una
+                // orden por el medio metía la línea en el sitio equivocado.
+                // El campo sabe dónde está el cursor; yo no.
+                let id = id_caja;
+                // Y el Enter A SECAS se quita del evento antes de dibujar,
+                // para que el campo no llegue a verlo.
+                //
+                // A MANO, y no con `consume_key`, que era el fallo que
+                // quedaba. Ese ayudante compara con `matches_logically`, y
+                // su documentación lo dice sin rodeos: «extra Shift and Alt
+                // modifiers are ignored». Pedirle `Modifiers::NONE + Enter`
+                // no significa "Enter sin nada": significa "Enter con lo que
+                // sea", así que se tragaba también el Shift+Enter y lo
+                // convertía en un envío. El campo tenía bien configurado su
+                // salto de línea desde el intento anterior; lo que no le
+                // llegaba nunca era la pulsación.
+                //
+                // Aquí los cuatro modificadores se miran uno a uno. Es más
+                // código que la línea que sustituye y es la única forma de
+                // decir de verdad "Enter y nada más".
+                //
+                // El foco se mira ANTES de consumir: quitar el evento
+                // cuando el compositor no lo tiene se lo robaría a quien sí
+                // lo tuviera.
+                //
+                // Y con la paleta ABIERTA el Enter no es de aquí. La paleta
+                // se dibuja al final de esta misma función, así que si el
+                // compositor se queda la tecla, la lista no llega a verla y
+                // `/kg` se manda como si fuera una pregunta en vez de
+                // elegirse de entre nueve.
+                //
+                // «Abierta» se pregunta con la MISMA función que usa la
+                // paleta, no con «empieza por barra». Eran dos condiciones
+                // distintas y entre ellas cabía `/kg algo`: no casa con
+                // nada, así que la paleta se cerraba, pero el compositor
+                // seguía cediendo su tecla y la orden no se podía mandar.
+                let paleta = !slash_hits(&self.tabs[self.tab].input).is_empty();
+                let enter_solo = !paleta
+                    && ui.memory(|m| m.has_focus(id))
+                    && ui.input_mut(|i| {
+                    let mut pulsado = false;
+                    i.events.retain(|e| {
+                        let es = matches!(
+                            e,
+                            egui::Event::Key {
+                                key: egui::Key::Enter,
+                                modifiers,
+                                pressed: true,
+                                ..
+                            } if !modifiers.shift
+                                && !modifiers.alt
+                                && !modifiers.ctrl
+                                && !modifiers.command
+                        );
+                        pulsado |= es;
+                        !es
+                    });
+                        pulsado
+                    });
+                if enter_solo {
+                    // INTRO CON LA CAJA VACÍA es para el paso que espera, si es de
+                    // los que se aprueban con Intro (`se_aprueba_con_intro`). Antes
+                    // mandaba una orden vacía, que `send` ignoraba: no se le quita a
+                    // nadie un uso que tuviera.
+                    let t = &self.tabs[self.tab];
+                    if t.input.trim().is_empty() && t.attachments.is_empty() {
+                        aprobar_con_intro = true;
+                    } else {
+                        enviar = true;
+                    }
+                }
+
+                // SE GUARDA SI EL CAMPO TIENE EL FOCO, para poder dibujarlo.
+                // `frame(false)` es justo el interruptor que se lo quita:
+                // en egui 0.29.1 el anillo de foco del `TextEdit` está
+                // entero dentro de un `if frame` (text_edit/builder.rs:422),
+                // así que sin marco no se pinta. Aquí no hay marco a
+                // propósito —lo dibuja el compositor entero, no el campo—,
+                // de modo que la señal hay que reponerla fuera.
+                campo_enfocado = ui
+                    .add_enabled(
+                        !busy,
+                        egui::TextEdit::multiline(&mut self.tabs[self.tab].input)
+                            .id(id)
+                            .return_key(egui::KeyboardShortcut::new(
+                                egui::Modifiers::SHIFT,
+                                egui::Key::Enter,
+                            ))
+                            .hint_text(pista_compositor(
+                                ui,
+                                field_w,
+                                if completo { theme::FS_LECTURA } else { theme::FS_BODY },
+                            ))
+                            .desired_width(field_w)
+                            .desired_rows(filas)
+                            .frame(false)
+                            .font(egui::FontId::proportional(if completo {
+                            theme::FS_LECTURA
+                        } else {
+                            theme::FS_BODY
+                        })),
+                    )
+                    .has_focus();
+
+                ui.add_space(4.0);
+                row_align(ui, 30.0, egui::Align::Center, |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
 
                     if ghost_icon(ui, icons::Icon::Clip)
                         .on_hover_text(i18n::tr("Adjuntar fichero — o arrastra uno a la ventana"))
@@ -11233,123 +11892,55 @@ impl App {
                         // Lo que se corta es el paso siguiente, que es lo único
                         // que todavía no ha pasado.
                         self.tabs[self.tab].auto = !auto;
+                        cambio_automatico = true;
                         self.tabs[self.tab].loops = 0;
                         // Apagado no hay «por que no lo tomo»; encendido, lo dira
                         // la siguiente vuelta de `auto_step` si hace falta.
                         self.tabs[self.tab].auto_pausa = None;
                     }
 
-                    let field_w = (ui.available_width() - 68.0).max(80.0);
-                    // MULTILÍNEA, no `singleline`. La pista prometía
-                    // "Shift+Enter = salto de línea" sobre un campo de una sola
-                    // línea, que no puede contener un salto de ninguna manera —
-                    // ni crecer con el texto. Las dos cosas que faltaban eran la
-                    // misma cosa.
-                    //
-                    // El alto sale de las líneas que hay, con tope: una orden
-                    // larga se ve entera hasta ocho líneas y a partir de ahí el
-                    // propio campo hace scroll, en vez de comerse la
-                    // conversación.
-                    let lineas = self.tabs[self.tab].input.lines().count().clamp(1, 8);
-
-                    // ── Enter envía, Shift+Enter salta ───────────────────────
-                    //
-                    // `TextEdit` tiene una tecla de salto CONFIGURABLE, y por
-                    // defecto es Enter a secas. Ese era el fallo entero: con esa
-                    // configuración, Shift+Enter no casa con nada y el campo lo
-                    // ignora — no es que llegara tarde mi intercepción, es que
-                    // la combinación nunca significó nada para el widget.
-                    //
-                    // Decírselo es la solución correcta, y no insertar el salto
-                    // a mano como intenté antes: hecho a mano se añade al FINAL
-                    // de la cadena, no donde está el cursor, así que editar una
-                    // orden por el medio metía la línea en el sitio equivocado.
-                    // El campo sabe dónde está el cursor; yo no.
-                    let id = ui.make_persistent_id(("composer", self.tab));
-                    // Y el Enter A SECAS se quita del evento antes de dibujar,
-                    // para que el campo no llegue a verlo.
-                    //
-                    // A MANO, y no con `consume_key`, que era el fallo que
-                    // quedaba. Ese ayudante compara con `matches_logically`, y
-                    // su documentación lo dice sin rodeos: «extra Shift and Alt
-                    // modifiers are ignored». Pedirle `Modifiers::NONE + Enter`
-                    // no significa "Enter sin nada": significa "Enter con lo que
-                    // sea", así que se tragaba también el Shift+Enter y lo
-                    // convertía en un envío. El campo tenía bien configurado su
-                    // salto de línea desde el intento anterior; lo que no le
-                    // llegaba nunca era la pulsación.
-                    //
-                    // Aquí los cuatro modificadores se miran uno a uno. Es más
-                    // código que la línea que sustituye y es la única forma de
-                    // decir de verdad "Enter y nada más".
-                    //
-                    // El foco se mira ANTES de consumir: quitar el evento
-                    // cuando el compositor no lo tiene se lo robaría a quien sí
-                    // lo tuviera.
-                    //
-                    // Y con la paleta ABIERTA el Enter no es de aquí. La paleta
-                    // se dibuja al final de esta misma función, así que si el
-                    // compositor se queda la tecla, la lista no llega a verla y
-                    // `/kg` se manda como si fuera una pregunta en vez de
-                    // elegirse de entre nueve.
-                    //
-                    // «Abierta» se pregunta con la MISMA función que usa la
-                    // paleta, no con «empieza por barra». Eran dos condiciones
-                    // distintas y entre ellas cabía `/kg algo`: no casa con
-                    // nada, así que la paleta se cerraba, pero el compositor
-                    // seguía cediendo su tecla y la orden no se podía mandar.
-                    let paleta = !slash_hits(&self.tabs[self.tab].input).is_empty();
-                    let enter_solo = !paleta
-                        && ui.memory(|m| m.has_focus(id))
-                        && ui.input_mut(|i| {
-                        let mut pulsado = false;
-                        i.events.retain(|e| {
-                            let es = matches!(
-                                e,
-                                egui::Event::Key {
-                                    key: egui::Key::Enter,
-                                    modifiers,
-                                    pressed: true,
-                                    ..
-                                } if !modifiers.shift
-                                    && !modifiers.alt
-                                    && !modifiers.ctrl
-                                    && !modifiers.command
-                            );
-                            pulsado |= es;
-                            !es
-                        });
-                            pulsado
-                        });
-                    if enter_solo {
-                        enviar = true;
+                    // EL AUTOMÁTICO SE DICE CON PALABRAS cuando está encendido. El
+                    // rayo solo cambiaba de color, y la fila donde se decide si Lucy
+                    // ejecuta sola es la que menos se puede leer mal.
+                    if self.tabs[self.tab].auto {
+                        ui.label(
+                            egui::RichText::new(i18n::tr("automático"))
+                                .size(theme::FS_CAPTION)
+                                .color(theme::acc()),
+                        );
                     }
 
-                    // SE GUARDA SI EL CAMPO TIENE EL FOCO, para poder dibujarlo.
-                    // `frame(false)` es justo el interruptor que se lo quita:
-                    // en egui 0.29.1 el anillo de foco del `TextEdit` está
-                    // entero dentro de un `if frame` (text_edit/builder.rs:422),
-                    // así que sin marco no se pinta. Aquí no hay marco a
-                    // propósito —lo dibuja el compositor entero, no el campo—,
-                    // de modo que la señal hay que reponerla fuera.
-                    campo_enfocado = ui
-                        .add_enabled(
-                            !busy,
-                            egui::TextEdit::multiline(&mut self.tabs[self.tab].input)
-                                .id(id)
-                                .return_key(egui::KeyboardShortcut::new(
-                                    egui::Modifiers::SHIFT,
-                                    egui::Key::Enter,
-                                ))
-                                .hint_text(pista_compositor(ui, field_w))
-                                .desired_width(field_w)
-                                .desired_rows(lineas)
-                                .frame(false)
-                                .font(egui::FontId::proportional(theme::FS_BODY)),
-                        )
-                        .has_focus();
-
-                    right(ui, 26.0, |ui| {
+                    // ── LA CARPETA Y EL MODELO, DENTRO DE LA CAJA ──────────────
+                    //
+                    // Vivían arriba a la derecha, en la fila «Conversación», a
+                    // setecientos píxeles de donde se escribe. Ahora van en la fila
+                    // de abajo de la caja, como en las cuatro referencias. Solo en
+                    // Terminal IA: Lucy acoplada no tiene sitio para ellos.
+                    //
+                    // El reparto: lo que queda menos enviar, un tercio para la
+                    // carpeta —con tope, una ruta larga no puede comerse al
+                    // modelo— y el resto para el modelo. Las dos píldoras recortan
+                    // su nombre por dentro, así que piden como mucho esto.
+                    //
+                    // CON SITIO O SIN CARPETA. Las píldoras tienen un suelo propio
+                    // —un nombre no baja de 60 px— y el aviso «sin clave» se suma
+                    // entero, así que con poco sitio pedían más de lo que se les
+                    // daba y el botón de enviar se caía por la derecha (lo midió la
+                    // revisión a 900 de ventana con el plan abierto). Por debajo de
+                    // 260 la carpeta se va: el modelo es lo que decide qué hace el
+                    // turno, la carpeta se cambia rara vez y sigue en Configuración.
+                    if completo {
+                        let resto = (ui.available_width() - 44.0).max(0.0);
+                        ui.add_space(4.0);
+                        if resto >= 260.0 {
+                            let w_dir = (resto * 0.35).clamp(90.0, 200.0);
+                            self.workdir_picker(ui, w_dir);
+                            self.model_picker(ui, (resto - w_dir - 8.0).clamp(110.0, 360.0));
+                        } else {
+                            self.model_picker(ui, resto.max(110.0));
+                        }
+                    }
+                    right(ui, 30.0, |ui| {
                         // Redondo y relleno de acento: es la ÚNICA acción primaria
                         // de la vista, y el CSS le da el único acento sólido.
                         // Mientras Lucy escribe, el MISMO botón detiene. En el
@@ -11557,6 +12148,32 @@ impl App {
         // Enviar con un PDF a medio extraer lo mandaría sin él y borraría el
         // chip: el operador vería marcharse su adjunto sin que llegara nunca.
         // La orden se queda en el compositor y sale sola en cuanto termine.
+        // Lo que la tarjeta lee en el fotograma siguiente para decidir si un Esc
+        // era para ella. Ver `tarjeta_de_aprobacion`.
+        self.caja_con_foco = campo_enfocado;
+        // ENCENDER EL AUTOMÁTICO CON UN PASO ESPERANDO lo arranca ahora. Antes solo
+        // cambiaba el interruptor: `auto_step` se llama al cerrarse un turno o al
+        // terminar un comando, y la tarjeta, que esconde lo que el automático va a
+        // tomar, dejaba el paso sin tarjeta y sin correr. Con Lucy acoplada no
+        // había otra forma de lanzarlo. Lo vio la revisión. No con un turno
+        // abierto: el paso de ese turno se juzga al cerrarlo.
+        if cambio_automatico && !self.tabs[self.tab].busy() {
+            let uid = self.tabs[self.tab].uid;
+            self.auto_step(uid);
+        }
+        // INTRO APRUEBA el paso que espera, con las mismas puertas que el botón
+        // y una más: que sea de los que se aprueban con Intro. Ver
+        // `se_aprueba_con_intro`.
+        if aprobar_con_intro && self.exec_rx.is_none() {
+            let ti = self.tab;
+            if let Some(k) = paso_que_espera(&self.tabs[ti].ws.plan, self.tabs[ti].auto) {
+                let p = &self.tabs[ti].ws.plan[k];
+                if se_aprueba_con_intro(p) {
+                    let (id, cmd) = (p.id.clone(), p.detail.clone());
+                    self.run_step(ti, id, cmd, false, "ai");
+                }
+            }
+        }
         if enviar && self.tabs[self.tab].attachments.iter().any(|a| a.pending) {
             self.tabs[self.tab].send_al_terminar = true;
         } else if enviar && !busy {
@@ -17771,6 +18388,24 @@ mod layout {
     }
 
     #[test]
+    fn la_columna_de_lectura_tiene_tope_y_va_centrada() {
+        // Ancha: la columna se para en `COLUMNA_LECTURA` y sobra lo mismo a cada
+        // lado (con la barra de desplazamiento a la derecha).
+        let (col, margen) = columna_de_lectura(1600.0);
+        assert_eq!(col, COLUMNA_LECTURA);
+        let derecha = 1600.0 - BARRA_HILO - margen - col;
+        assert!((margen - derecha).abs() <= 1.0, "descentrada: {margen} a la izquierda y {derecha} a la derecha");
+        // Estrecha: la columna es todo lo que hay y no se inventa margen.
+        let (col, margen) = columna_de_lectura(500.0);
+        assert_eq!(margen, 0.0);
+        assert_eq!(col, 500.0 - BARRA_HILO);
+        // Y nunca un margen negativo ni una columna más ancha que lo que hay, ni en
+        // una ventana imposible.
+        let (col, margen) = columna_de_lectura(150.0);
+        assert!(margen >= 0.0 && col <= 150.0 - BARRA_HILO, "{col} en 150");
+    }
+
+    #[test]
     fn el_rotulo_de_cada_modulo_cabe_en_su_pastilla_en_los_cinco_idiomas() {
         // EL CARRIL PASÓ DE 96 A 108 POR LA LETRA NUEVA, y nada lo vigilaba: la
         // mutación que lo devolvía a 96 sobrevivía a la batería entera. El rótulo
@@ -19123,18 +19758,6 @@ mod hilo {
     use super::*;
 
     #[test]
-    fn las_iniciales_salen_del_nombre_real() {
-        // En la V2 estaban escritas a mano como "IV": correcto para Iván por
-        // casualidad y falso para cualquier otro operador.
-        assert_eq!(initials("Iván Eduardo Luna"), "IE");
-        assert_eq!(initials("Ada"), "AD");
-        assert_eq!(initials("ada lovelace"), "AL");
-        // Sin nombre no se inventa uno.
-        assert_eq!(initials(""), "U");
-        assert_eq!(initials("   "), "U");
-    }
-
-    #[test]
     fn el_saludo_lleva_solo_el_nombre_de_pila() {
         // "Buenas tardes, Iván Eduardo Luna" no es un saludo, es un registro.
         let g = greeting("Iván Eduardo Luna");
@@ -19326,7 +19949,7 @@ mod textos_del_tablero {
             let _ = ctx.run(egui::RawInput::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     for w in [140.0_f32, 260.0, 900.0] {
-                        let p = pista_compositor(ui, w);
+                        let p = pista_compositor(ui, w, theme::FS_BODY);
                         let m = ui.fonts(|f| {
                             f.layout_no_wrap(
                                 p.to_string(),
@@ -19383,7 +20006,9 @@ mod textos_del_tablero {
         let con = chip_de_comandos(1, None, true);
         let sin = chip_de_comandos(1, None, false);
         assert_ne!(con, sin, "dice lo mismo con plan y sin plan");
-        assert!(con.contains("panel de Plan"), "{con}");
+        // Desde la fase 1 la aprobación está encima de la caja de escribir, no
+        // en el panel de Plan: el chip tiene que mandar ahí.
+        assert!(con.contains("encima de la caja"), "{con}");
         assert!(!sin.contains("apruébalo"), "sigue mandando a aprobar lo que no está: {sin}");
         // El plural, por los dos lados.
         assert_ne!(chip_de_comandos(3, None, false), chip_de_comandos(1, None, false));
@@ -19887,6 +20512,121 @@ mod bucle {
     /// Un pendiente normal, con id propio: el tramo se mide por ids.
     fn pendiente(id: &str) -> PlanStep {
         PlanStep { id: id.into(), ..paso(StepStatus::Pending, None) }
+    }
+
+    // ── La tarjeta de aprobación (fase 1) ───────────────────────────────────
+
+    #[test]
+    fn la_tarjeta_enseña_el_primero_que_espera_a_una_persona() {
+        let hecho = paso(StepStatus::Done, None);
+        let en_cola = PlanStep { aprobado: true, ..pendiente("cola") };
+        let sin_comando = PlanStep { detail: String::new(), ..pendiente("vacio") };
+        let marcado = PlanStep { id: "m".into(), ..paso(StepStatus::Pending, Some("borra")) };
+        // Con el automático APAGADO espera el primer pendiente con comando: lo
+        // hecho y lo que no tiene comando no son una pregunta.
+        assert_eq!(paso_que_espera(&[hecho.clone(), sin_comando.clone(), pendiente("este")], false), Some(2));
+        // ── SOLO EL PRIMERO, AUNQUE HAYA OTROS DETRÁS ─────────────────────────
+        //
+        // El fallo que encontró la revisión: con [A en cola, B sin visto bueno]
+        // la tarjeta enseñaba B, y su Ejecutar lo corría ANTES que A.
+        assert_eq!(
+            paso_que_espera(&[en_cola.clone(), pendiente("b")], false),
+            None,
+            "enseña un paso que no es el siguiente: el de delante está en cola"
+        );
+        // Con el automático ENCENDIDO, un paso local que el guardarraíl deja pasar
+        // lo toma el automático: no hay tarjeta. Y tampoco para el marcado de
+        // DETRÁS, que no es el siguiente: la otra mitad del mismo fallo.
+        assert_eq!(paso_que_espera(&[pendiente("a"), marcado.clone()], true), None);
+        // Lo que el automático NO toma sí espera, si va delante.
+        let remoto = PlanStep { id: "r".into(), ..paso_en("SRV-DC01") };
+        assert_eq!(paso_que_espera(&[marcado, pendiente("x")], true), Some(0));
+        assert_eq!(paso_que_espera(&[remoto, pendiente("x")], true), Some(0));
+        assert_eq!(paso_que_espera(&[], false), None);
+    }
+
+    #[test]
+    fn intro_solo_aprueba_lo_que_podria_correr_solo() {
+        // Intro es la tecla con la que la mano manda mensajes: un Intro de más con
+        // la caja vacía no puede saltarse el aviso del guardarraíl ni abrir sesión
+        // en otro equipo. Esos piden el clic.
+        assert!(se_aprueba_con_intro(&pendiente("a")));
+        assert!(!se_aprueba_con_intro(&paso(StepStatus::Pending, Some("borra cosas"))));
+        assert!(!se_aprueba_con_intro(&paso_en("SRV-DC01")));
+        assert!(!se_aprueba_con_intro(&PlanStep { detail: String::new(), ..pendiente("v") }));
+    }
+
+    #[test]
+    fn rechazar_marca_ese_paso_y_ninguno_mas_y_no_lo_borra() {
+        let mut t = ChatTab::new(0);
+        t.ws.plan_append(paso(StepStatus::Pending, None));
+        t.ws.plan_append(paso(StepStatus::Pending, None));
+        t.ws.plan_append(paso(StepStatus::Done, None));
+        let (a, b, c) = (t.ws.plan[0].id.clone(), t.ws.plan[1].id.clone(), t.ws.plan[2].id.clone());
+
+        assert!(t.rechazar_paso(&a, "Rechazado por el operador"));
+        assert_eq!(t.ws.plan.len(), 3, "rechazar borró el paso: el plan es el registro");
+        assert_eq!(t.ws.plan[0].status, StepStatus::Error);
+        assert_eq!(t.ws.plan[0].label, "Rechazado por el operador");
+        assert_eq!(t.ws.plan[1].status, StepStatus::Pending, "se llevó también al de al lado");
+        // Lo que ya corrió no se puede rechazar: sería un «rechazado» de algo que
+        // sí se ejecutó.
+        assert!(!t.rechazar_paso(&c, "x"));
+        assert_eq!(t.ws.plan[2].status, StepStatus::Done);
+        // Y dos veces el mismo, la segunda no hace nada.
+        assert!(!t.rechazar_paso(&a, "x"));
+        assert!(t.rechazar_paso(&b, "y"));
+        // Y lo rechazado ya no es lo que la tarjeta enseña.
+        assert_eq!(paso_que_espera(&t.ws.plan, false), None);
+    }
+
+    #[test]
+    fn la_tarjeta_aprueba_como_el_boton_del_panel_y_no_escribe_el_visto_bueno() {
+        // GUARDIA DE FUENTE sobre `tarjeta_de_aprobacion` y el Intro de `composer`.
+        // Aprobar desde la tarjeta tiene que ser EXACTAMENTE el clic del panel:
+        // origen `"ai"` en la auditoría, sin elevar —elevar se ofrece solo después
+        // de un fallo por permisos—, y sin tocar `aprobado`, que solo escribe el
+        // núcleo (`plan_aprueba`).
+        let f = crate::fuente_sin_pruebas::produccion(include_str!("main.rs"));
+        let cuerpo = |firma: &str| -> String {
+            let i = f.find(firma).unwrap_or_else(|| panic!("no encuentro {firma}"));
+            let resto = &f[i + firma.len()..];
+            resto[..resto.find("\n    fn ").unwrap_or(resto.len())].to_string()
+        };
+        let tarjeta = cuerpo("fn tarjeta_de_aprobacion(");
+        let caja = cuerpo("fn composer(");
+        for (donde, c) in [("la tarjeta", &tarjeta), ("la caja", &caja)] {
+            let llamadas: Vec<&str> = c.match_indices("self.run_step(").map(|(i, _)| &c[i..]).collect();
+            assert_eq!(llamadas.len(), 1, "{donde}: tenía que lanzar en un solo sitio");
+            let llamada = &llamadas[0][..llamadas[0].find(';').unwrap()];
+            assert!(
+                llamada.contains("false, \"ai\")"),
+                "{donde} lanza con otro origen o elevado: {llamada}"
+            );
+            assert!(!c.contains("aprobado = true"), "{donde} escribe el visto bueno a mano");
+        }
+        // Y Intro pasa por la misma puerta que decide si se puede: sin ella, un
+        // Intro con la caja vacía aprobaría también lo que el guardarraíl marcó.
+        assert!(caja.contains("se_aprueba_con_intro("), "el Intro aprueba sin mirar qué");
+        // Esc: solo con la mano en la caja o en ningún sitio, y nunca con un menú
+        // abierto. SE MIRA LA CONDICIÓN DEL `if` QUE RECHAZA, no que las palabras
+        // estén en algún sitio de la función: la primera versión de esta guardia
+        // buscaba `any_popup_open` y sobrevivía a un `if true && …`, porque la
+        // consulta seguía escrita una línea más arriba.
+        let tecla = tarjeta.find("key_pressed(egui::Key::Escape)").expect("Esc ya no rechaza");
+        let condicion = &tarjeta[tarjeta[..tecla].rfind("if ").unwrap()..tecla];
+        assert!(condicion.contains("!menu"), "Esc rechaza aunque haya un menú abierto: {condicion}");
+        assert!(tarjeta.contains("let menu = ui.memory(|m| m.any_popup_open());"));
+        assert!(condicion.contains("!paleta"), "Esc rechaza con la paleta abierta: {condicion}");
+        // El foco, el del fotograma ANTERIOR (ver la prueba pintada de abajo, que
+        // es la que de verdad lo demuestra; ésta solo vigila que nadie vuelva a
+        // leerlo en el fotograma del Esc).
+        assert!(condicion.contains("self.caja_con_foco"), "Esc no mira dónde estaba la mano: {condicion}");
+        assert!(!condicion.contains("focused()"), "Esc vuelve a leer el foco cuando egui ya lo ha soltado");
+        // ENCENDER EL AUTOMÁTICO arranca el paso que espera, y rechazar deja pasar
+        // al siguiente: los dos llaman a `auto_step`.
+        assert!(caja.contains("if cambio_automatico") && caja.contains("self.auto_step(uid)"));
+        assert!(tarjeta.contains("self.auto_step(uid)"), "rechazar no deja pasar al siguiente");
     }
 
     #[test]
@@ -23872,16 +24612,34 @@ mod el_aviso_de_la_clave {
             aviso.1.right(),
             pildora.right()
         );
-        // Y el nombre es el que cede: con 200 de ancho no cabe, así que su
-        // recorte lo corta. Sin esto la prueba pasaría también con una píldora
-        // que creciera sin límite, que es el otro modo de fallar.
+        // Y el nombre es el que cede: con 200 de ancho no cabe, así que sale
+        // TRUNCADO —con «…», desde la fase 1; antes lo cortaba un recorte a media
+        // letra—. Se mide su ancho contra el que tiene entero: sin esto la prueba
+        // pasaría también con una píldora que creciera sin límite, que es el
+        // otro modo de fallar. Y no puede montarse encima del aviso.
         let nombre = visto
             .iter()
             .find(|(t, _, _)| t.starts_with("Un modelo"))
             .expect("el nombre no se pintó");
+        let entero = ctx.fonts(|f| {
+            f.layout_no_wrap(
+                "Un modelo con un nombre larguisimo que no cabe".into(),
+                egui::FontId::proportional(theme::FS_BODY),
+                egui::Color32::WHITE,
+            )
+            .size()
+            .x
+        });
         assert!(
-            nombre.1.right() > nombre.2.right() + 0.5,
-            "el nombre cabía entero; la píldora no respetó los 200 de ancho"
+            nombre.1.width() < entero - 1.0,
+            "el nombre cabía entero ({:.0} de {entero:.0}); la píldora no respetó los 200 de ancho",
+            nombre.1.width()
+        );
+        assert!(
+            nombre.1.right() <= aviso.1.left() + 0.5,
+            "el nombre se pinta encima del aviso: acaba en {:.0} y el aviso empieza en {:.0}",
+            nombre.1.right(),
+            aviso.1.left()
         );
     }
 }
@@ -23898,6 +24656,18 @@ mod las_ocho_vistas {
     /// base de datos del operador. Por eso las ocho vistas no tenían pruebas y
     /// lo que las cubría eran guardias que miran el texto del fichero.
     fn pinta(v: View, ancho: f32, alto: f32) -> Vec<(String, egui::Rect, egui::Rect)> {
+        pinta_con(v, ancho, alto, |_| {})
+    }
+
+    /// `pinta`, con la `App` preparada antes del primer fotograma: un paso en el
+    /// plan, una conversación. Lo que no se puede provocar desde fuera sin un
+    /// modelo de verdad delante.
+    fn pinta_con(
+        v: View,
+        ancho: f32,
+        alto: f32,
+        prepara: impl FnOnce(&mut App),
+    ) -> Vec<(String, egui::Rect, egui::Rect)> {
         let _t = crate::layout::turno_del_acento();
         // EN ESPAÑOL Y CON EL CERROJO PUESTO. El idioma es un global del
         // proceso y hay pruebas que lo cambian; pintar una vista lleva décimas
@@ -23913,6 +24683,7 @@ mod las_ocho_vistas {
         theme::apply(&ctx);
         let mut app = App::new_con(None, false);
         app.view = v;
+        prepara(&mut app);
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -24290,6 +25061,313 @@ mod las_ocho_vistas {
             siguiente,
             rotulos.iter().map(|(s, r)| format!("{s}@{:.0}", r.top())).collect::<Vec<_>>()
         );
+    }
+
+    // ── La tarjeta de aprobación, pintada (fase 1) ───────────────────────────
+
+    const COMANDO_TARJETA: &str = "Get-Service | Where-Object { $_.StartType -eq 'Automatic' -and \
+         $_.Status -ne 'Running' } | Select-Object Name, Status, DisplayName";
+
+    /// Una conversación con una respuesta de Lucy y un paso esperando: el que el
+    /// guardarraíl marcó, que es el que más cosas tiene que enseñar.
+    fn con_un_paso_pendiente(app: &mut App) {
+        let t = &mut app.tabs[app.tab];
+        t.log.push(ChatMsg::new(true, "mira qué servicios automáticos están parados".into()));
+        t.log.push(ChatMsg::new(false, "Propongo mirarlo con esto.".into()));
+        t.ws.plan_append(lucy_core::agent::PlanStep {
+            label: "Ejecutar (EXECUTE)".into(),
+            detail: COMANDO_TARJETA.into(),
+            porque: "ver qué servicios automáticos están parados".into(),
+            needs_human: Some("Toca la configuración de servicios".into()),
+            ..Default::default()
+        });
+    }
+
+    /// Lo que pinta Lucy acoplada —el carril de la derecha de las demás
+    /// pantallas—, que no es una `View` y `pinta_con` no sabe pintar.
+    fn pinta_carril(ancho: f32, alto: f32) -> Vec<(String, egui::Rect, egui::Rect)> {
+        let _t = crate::layout::turno_del_acento();
+        let _i = i18n::turno_del_idioma();
+        let idioma_previo = i18n::lang();
+        i18n::set(i18n::Lang::Es);
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let mut app = App::new_con(None, false);
+        app.view = View::Dashboard;
+        con_un_paso_pendiente(&mut app);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(ancho, alto))),
+            ..Default::default()
+        };
+        let mut fuera = Vec::new();
+        for _ in 0..2 {
+            fuera.clear();
+            let salida = ctx.run(input.clone(), |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| {
+                    let _ = app.carril_lucy(ui);
+                });
+            });
+            fn recorre(s: &egui::Shape, clip: egui::Rect, fuera: &mut Vec<(String, egui::Rect, egui::Rect)>) {
+                match s {
+                    egui::Shape::Text(t) => fuera.push((
+                        t.galley.text().to_string(),
+                        t.galley.rect.translate(t.pos.to_vec2()),
+                        clip,
+                    )),
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| recorre(s, clip, fuera)),
+                    _ => {}
+                }
+            }
+            for cs in &salida.shapes {
+                recorre(&cs.shape, cs.clip_rect, &mut fuera);
+            }
+        }
+        i18n::set(idioma_previo);
+        fuera
+    }
+
+    fn empieza(t: &[(String, egui::Rect, egui::Rect)], aguja: &str) -> egui::Rect {
+        t.iter()
+            .find(|(s, _, _)| s.starts_with(aguja))
+            .unwrap_or_else(|| panic!("no se pinta nada que empiece por «{aguja}»"))
+            .1
+    }
+
+    #[test]
+    fn la_aprobacion_se_lee_en_orden_y_encima_de_la_caja() {
+        // LO QUE LA TARJETA PROMETE, MEDIDO DONDE SE PINTA: el porqué encima del
+        // comando; el comando entero; debajo el aviso del guardarraíl; y los
+        // botones después de todo lo que avisa —«un aviso que aparece debajo de
+        // lo que hay que pulsar se lee después de pulsar»—. Y la tarjeta entera
+        // ENCIMA de la caja de escribir, que es de lo que va la fase 1.
+        let t = pinta_con(View::TerminalIa, 1400.0, 900.0, con_un_paso_pendiente);
+        let porque = empieza(&t, "Por qué:");
+        let comando = donde(&t, COMANDO_TARJETA);
+        let aviso = donde(&t, "Toca la configuración de servicios");
+        let ejecutar = empieza(&t, "▸ Ejecutar");
+        let rechazar = empieza(&t, "Rechazar");
+        let caja = empieza(&t, "Escribe");
+        assert!(porque.bottom() <= comando.top() + 0.5, "el porqué no va encima del comando");
+        assert!(comando.bottom() <= aviso.top() + 0.5, "el aviso no va debajo del comando");
+        assert!(aviso.bottom() <= ejecutar.top() + 0.5, "Ejecutar está antes que el aviso");
+        assert!((ejecutar.center().y - rechazar.center().y).abs() < 2.0, "los dos botones no van en la misma fila");
+        assert!(ejecutar.bottom() < caja.top(), "la tarjeta no está encima de la caja");
+        // Y DENTRO DE LA COLUMNA: a 1400 sobra sitio a los dos lados.
+        let (col, margen) = columna_de_lectura(1400.0);
+        assert!(comando.left() >= margen && comando.right() <= margen + col + 0.5, "el comando se sale de la columna");
+        // UN PASO QUE EL GUARDARRAÍL MARCÓ NO SE APRUEBA CON INTRO, y el botón no
+        // puede decir lo contrario.
+        let texto_ejecutar = &t.iter().find(|(s, _, _)| s.starts_with("▸ Ejecutar")).unwrap().0;
+        assert!(!texto_ejecutar.contains('↵'), "ofrece Intro para un paso marcado: {texto_ejecutar}");
+        // Y el panel de Plan no se ha pintado aquí: lo que se ha medido es la
+        // tarjeta, no una copia del comando en otro sitio.
+        assert_eq!(t.iter().filter(|(s, _, _)| s == COMANDO_TARJETA).count(), 1);
+    }
+
+    #[test]
+    fn una_respuesta_larga_no_pasa_de_la_columna_aunque_la_ventana_sea_enorme() {
+        // LA MEDIDA DE LA FASE 1: una respuesta de Lucy llegaba a 1.170 px de línea
+        // —unos 190 caracteres— porque crecía con la ventana. El plan pone el tope
+        // en 760, y eso es lo que se mide: pintado, a 2.400 de ventana.
+        let t = pinta_con(View::TerminalIa, 2400.0, 900.0, |app| {
+            let t = &mut app.tabs[app.tab];
+            t.log.push(ChatMsg::new(true, "explícame los servicios".into()));
+            t.log.push(ChatMsg::new(
+                false,
+                "Los servicios automáticos que no están en marcha no siempre son un \
+                 problema: muchos arrancan por desencadenador y se paran solos al \
+                 terminar, y eso en la lista se ve igual que un servicio caído. Lo que \
+                 conviene mirar es el registro de eventos del sistema en el momento del \
+                 arranque, filtrando por el Administrador de control de servicios."
+                    .into(),
+            ));
+        });
+        let ancho = t
+            .iter()
+            .filter(|(s, _, _)| s.starts_with("Los servicios automáticos"))
+            .map(|(_, r, _)| r.width())
+            .fold(0.0_f32, f32::max);
+        assert!(ancho > 300.0, "el arnés no ha pintado la respuesta: {ancho}");
+        assert!(ancho <= 760.5, "una respuesta mide {ancho:.0} px de línea a 2.400 de ventana");
+    }
+
+    #[test]
+    fn un_turno_sin_respuesta_lo_dice_en_vez_de_pintar_un_mensaje_vacio() {
+        let t = pinta_con(View::TerminalIa, 1400.0, 900.0, |app| {
+            let t = &mut app.tabs[app.tab];
+            t.log.push(ChatMsg::new(true, "hola".into()));
+            t.log.push(ChatMsg::new(false, String::new()));
+        });
+        assert!(
+            t.iter().any(|(s, _, _)| s.starts_with("El turno terminó sin respuesta")),
+            "un turno vacío se sigue pintando como una respuesta sin texto"
+        );
+        // Y UNA RESPUESTA QUE SOLO ERA UNA HERRAMIENTA NO ES UN TURNO VACÍO: limpia
+        // sale sin texto, pero la cadena siguió. Lo vio la revisión.
+        let t = pinta_con(View::TerminalIa, 1400.0, 900.0, |app| {
+            let t = &mut app.tabs[app.tab];
+            t.log.push(ChatMsg::new(true, "lee el fichero".into()));
+            t.log.push(ChatMsg::new(false, "<TOOL>readfile:C:\\x.txt</TOOL>".into()));
+            t.log.push(ChatMsg::new(false, "Ya lo he leído.".into()));
+        });
+        assert!(
+            !t.iter().any(|(s, _, _)| s.starts_with("El turno terminó sin respuesta")),
+            "a una llamada a herramienta se le dice que no trajo nada"
+        );
+    }
+
+    #[test]
+    fn las_acciones_de_un_mensaje_salen_en_el_ultimo_y_no_en_todos() {
+        // Copiar, reenviar y la hora iban debajo de CADA mensaje. Ahora, sin el
+        // ratón encima —que en el arnés no está—, solo las lleva el último. Se
+        // reconoce cada mensaje por su hora, que es lo que pintan las acciones.
+        let t = pinta_con(View::TerminalIa, 1400.0, 900.0, |app| {
+            let t = &mut app.tabs[app.tab];
+            for (k, (u, texto)) in
+                [(true, "uno"), (false, "dos"), (true, "tres"), (false, "cuatro")].into_iter().enumerate()
+            {
+                let mut m = ChatMsg::new(u, texto.into());
+                m.stamp = format!("10:0{k}");
+                t.log.push(m);
+            }
+        });
+        let horas: Vec<&str> =
+            t.iter().filter(|(s, _, _)| s.starts_with("10:0")).map(|(s, _, _)| s.as_str()).collect();
+        assert_eq!(horas, vec!["10:03"], "las acciones salen en: {horas:?}");
+    }
+
+    #[test]
+    fn una_orden_de_varias_lineas_se_lee_alineada_a_la_izquierda() {
+        // La burbuja va a la derecha de la columna, pero su texto no: egui alinea
+        // las filas de un texto que envuelve según el diseño en el que cae, y una
+        // orden de tres líneas salía con cada una pegada al borde derecho. Se
+        // mira fila a fila: todas tienen que empezar en el mismo x.
+        let _t = crate::layout::turno_del_acento();
+        let _i = i18n::turno_del_idioma();
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let mut app = App::new_con(None, false);
+        app.view = View::TerminalIa;
+        let orden = "Estos servicios fallaron al arrancar en este equipo: MSI Sendevsvc. \
+                     Mira si tienen una causa común, revisa sus últimos eventos y dime qué \
+                     haría falta para levantarlos.";
+        app.tabs[app.tab].log.push(ChatMsg::new(true, orden.into()));
+        app.tabs[app.tab].log.push(ChatMsg::new(false, "Vale.".into()));
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 800.0))),
+            ..Default::default()
+        };
+        let mut filas: Vec<f32> = Vec::new();
+        for _ in 0..2 {
+            let salida = ctx.run(input.clone(), |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.terminal_ia(ui));
+            });
+            fn busca(s: &egui::Shape, orden: &str, filas: &mut Vec<f32>) {
+                match s {
+                    egui::Shape::Text(t) if t.galley.text() == orden => {
+                        *filas = t.galley.rows.iter().map(|r| t.pos.x + r.rect.left()).collect();
+                    }
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| busca(s, orden, filas)),
+                    _ => {}
+                }
+            }
+            for cs in &salida.shapes {
+                busca(&cs.shape, orden, &mut filas);
+            }
+        }
+        assert!(filas.len() >= 2, "la orden no ha envuelto: el arnés no prueba nada ({} filas)", filas.len());
+        let (min, max) = filas.iter().fold((f32::MAX, f32::MIN), |(a, b), x| (a.min(*x), b.max(*x)));
+        assert!(max - min < 1.0, "las filas de la orden empiezan en x distintos: {filas:?}");
+    }
+
+    /// Pinta Terminal IA con un paso esperando durante varios fotogramas; en el
+    /// último llega un Escape. `otro_campo` pinta además un campo de texto
+    /// ajeno y le da el foco, como el terminal de NexShell con Lucy acoplada.
+    /// Devuelve el estado del paso al acabar.
+    fn esc_con_el_foco(otro_campo: bool) -> lucy_core::agent::StepStatus {
+        let _t = crate::layout::turno_del_acento();
+        let _i = i18n::turno_del_idioma();
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let mut app = App::new_con(None, false);
+        app.view = View::TerminalIa;
+        con_un_paso_pendiente(&mut app);
+        let id_otro = egui::Id::new("prueba-otro-campo");
+        let mut texto = String::new();
+        let pantalla = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 900.0)));
+        for k in 0..4 {
+            let mut input = egui::RawInput { screen_rect: pantalla, ..Default::default() };
+            if k == 3 {
+                input.events.push(egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            let _ = ctx.run(input, |ctx| {
+                if otro_campo {
+                    egui::TopBottomPanel::top("otro").show(ctx, |ui| {
+                        ui.add(egui::TextEdit::singleline(&mut texto).id(id_otro));
+                        if k == 0 {
+                            ui.memory_mut(|m| m.request_focus(id_otro));
+                        }
+                    });
+                }
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.terminal_ia(ui));
+            });
+        }
+        app.tabs[app.tab].ws.plan[0].status
+    }
+
+    #[test]
+    fn un_comando_enorme_no_echa_la_caja_de_la_ventana() {
+        // La tarjeta va dentro del panel de la caja, y ese panel recorta POR ABAJO
+        // lo que no cabe: con un tope fijo de 180 para el comando, a 560 de alto —el
+        // mínimo de la ventana— y un script largo, lo recortado era la caja de
+        // escribir. Lo vio la revisión. Se pinta a 560 y la caja tiene que seguir
+        // estando, entera, dentro de la pantalla.
+        let largo: String = (0..40).map(|k| format!("Get-Service -Name Servicio{k}\n")).collect();
+        let t = pinta_con(View::TerminalIa, 1000.0, 560.0, |app| {
+            con_un_paso_pendiente(app);
+            app.tabs[app.tab].ws.plan[0].detail = largo.clone();
+        });
+        let caja = empieza(&t, "Escribe");
+        assert!(caja.bottom() <= 560.0, "la caja acaba en {:.0}, fuera de una ventana de 560", caja.bottom());
+        let ejecutar = empieza(&t, "▸ Ejecutar");
+        assert!(ejecutar.bottom() < caja.top(), "los botones no caben encima de la caja");
+    }
+
+    #[test]
+    fn esc_rechaza_desde_la_caja_y_no_desde_otro_campo() {
+        // EL FALLO QUE LA REVISIÓN ENCONTRÓ, PINTADO. egui suelta el foco al
+        // recibir un Escape antes de que se pinte nada, así que la primera versión
+        // —que miraba el foco en ese fotograma— lo veía siempre en `None` y
+        // rechazaba el paso de Lucy aunque el Esc fuera para otro campo. La guardia
+        // de fuente que había entonces pasaba: casaba con su propio texto.
+        use lucy_core::agent::StepStatus;
+        assert_eq!(
+            esc_con_el_foco(true),
+            StepStatus::Pending,
+            "un Esc en otro campo ha rechazado el paso de Lucy"
+        );
+        // Y la otra mitad, que es lo que hace que la primera signifique algo: con
+        // la mano en la caja —que la recupera sola cuando nadie tiene el foco—, el
+        // mismo Esc sí rechaza.
+        assert_eq!(esc_con_el_foco(false), StepStatus::Error, "Esc desde la caja no rechaza");
+    }
+
+    #[test]
+    fn la_aprobacion_tambien_esta_con_lucy_acoplada() {
+        // EL HUECO QUE ESTO CIERRA: con Lucy acoplada en cualquier otra pantalla el
+        // panel de Plan no se pinta, así que un paso propuesto desde el tablero no
+        // tenía dónde aprobarse. La tarjeta va en la caja, y la caja es la misma.
+        let t = pinta_carril(380.0, 900.0);
+        let comando = donde(&t, COMANDO_TARJETA);
+        let ejecutar = empieza(&t, "▸ Ejecutar");
+        assert!(comando.bottom() <= ejecutar.top() + 0.5);
+        assert!(comando.right() <= 380.5, "el comando se sale del carril");
     }
 
     #[test]
