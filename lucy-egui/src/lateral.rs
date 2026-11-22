@@ -1173,6 +1173,67 @@ mod tests {
     }
 
     #[test]
+    fn cada_fotograma_pide_el_refuerzo_del_texto_del_tema_que_se_ve() {
+        // El tema claro se veía negro y pesado por el refuerzo de bordes de egui;
+        // la copia parcheada de `egui_glow` lo cambia, pero solo si se le pide.
+        // Cada fotograma, porque el modo Auto cambia de tema solo.
+        let _t = crate::layout::turno_del_acento();
+        let _i = i18n::turno_del_idioma();
+        let previo = theme::mode();
+        let mut app = app_con_dos();
+        theme::set_mode(theme::Mode::Light);
+        let _ = ventana(&mut app);
+        let claro = egui_glow::gamma_del_texto();
+        theme::set_mode(theme::Mode::Dark);
+        let _ = ventana(&mut app);
+        let oscuro = egui_glow::gamma_del_texto();
+        theme::set_mode(previo);
+        assert_eq!(claro, Some(theme::GAMMA_TEXTO_CLARO), "en el tema claro no se pide el refuerzo");
+        assert_eq!(oscuro, None, "en el oscuro no se vuelve al de serie");
+    }
+
+    #[test]
+    fn el_hilo_pinta_su_codigo_en_la_familia_del_hilo() {
+        // Con la monoespaciada de siempre, un `código` que abría línea quedaba 3 px
+        // por encima del texto (ver `theme::estilo_del_hilo`). Esto mira la
+        // conversación DE VERDAD, no una copia: que el código de un mensaje sale en
+        // esa familia.
+        let _t = crate::layout::turno_del_acento();
+        let _i = i18n::turno_del_idioma();
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let mut app = app_con_dos();
+        app.view = View::TerminalIa;
+        app.tab = 0;
+        app.tabs[0].log.push(ChatMsg::new(false, "Propongo `tasklist` con los filtros.".into()));
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))),
+            ..Default::default()
+        };
+        let mut familia = None;
+        for _ in 0..3 {
+            let salida = ctx.run(input.clone(), |ctx| app.fotograma(ctx));
+            fn busca(s: &egui::Shape, f: &mut Option<egui::FontFamily>) {
+                match s {
+                    egui::Shape::Text(t) if t.galley.text() == "tasklist" => {
+                        *f = t.galley.job.sections.first().map(|x| x.format.font_id.family.clone());
+                    }
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| busca(s, f)),
+                    _ => {}
+                }
+            }
+            for cs in &salida.shapes {
+                busca(&cs.shape, &mut familia);
+            }
+        }
+        assert_eq!(
+            familia,
+            Some(egui::FontFamily::Name("lucy-mono-hilo".into())),
+            "el código del hilo no sale en su familia"
+        );
+    }
+
+    #[test]
     fn el_detalle_sigue_como_estaba_al_reiniciar() {
         let mut app = app_con_dos();
         app.detalle = true;

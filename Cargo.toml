@@ -24,3 +24,9 @@ members = ["proto-core", "lucy-egui"]
 
 [workspace.dependencies]
 portable-pty = "0.8"
+
+# ── egui_glow, CON UN PARCHE ─────────────────────────────────────────────────
+# Para elegir el refuerzo de bordes del texto por tema: el de serie de egui 0.29.1
+# ennegrece el texto del tema claro. Ver `vendor/egui_glow/LUCY.md`.
+[patch.crates-io]
+egui_glow = { path = "vendor/egui_glow" }

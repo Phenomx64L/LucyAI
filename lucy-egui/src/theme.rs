@@ -1475,19 +1475,36 @@ const ROUND: f32 = R_SM;
 
 // ── La fuente ────────────────────────────────────────────────────────────────
 //
-// INTER, EMPAQUETADA, EN TRES PESOS. Hasta la auditoría del 13-nov-2026 la
-// interfaz se pintaba con Segoe UI Regular leída de `C:\Windows\Fonts`, y era la
-// única: un solo peso. `.strong()` en egui cambia el COLOR, no el grosor, así que
-// toda la jerarquía de la aplicación se hacía con tamaño, mayúsculas y gris
-// (hallazgo C1). Las cuatro aplicaciones con las que se comparó trabajan con
-// varios pesos.
+// SEGOE UI EN TRES PESOS, CON INTER DE RESERVA.
 //
-// ── POR QUÉ ÉSTA Y POR QUÉ DENTRO DEL EJECUTABLE ────────────────────────────
+// Hasta la auditoría del 13-nov-2026 la interfaz se pintaba con Segoe UI Regular y
+// era la única: un solo peso. `.strong()` en egui cambia el COLOR, no el grosor,
+// así que toda la jerarquía se hacía con tamaño, mayúsculas y gris (hallazgo C1).
+// La fase 0 trajo Inter en tres pesos.
 //
-// La eligió el dueño del producto entre Inter y Segoe UI con su Semibold. La
-// razón técnica que se le dio: egui dibuja el texto sin *hinting*, y Segoe UI
-// está diseñada para apoyarse en él; Inter está pensada para pantalla sin esa
-// ayuda.
+// ── Y EL 22-NOV-2026 VOLVIÓ SEGOE UI, ESTA VEZ CON SUS PESOS ─────────────────
+//
+// El dueño del producto vio el tema claro «en negro, muy oscuro» y la letra
+// «extraña». Lo medido:
+//
+// - LA CAUSA PRINCIPAL NO ERA LA FUENTE, era el pintado: egui 0.29.1 sube el
+//   atlas con `coverage^0,55`, que engorda los bordes del texto oscuro sobre
+//   claro. Se arregla con un refuerzo por tema (`gamma_del_texto`).
+// - CON EL PINTADO YA CORREGIDO, se compararon Inter, Segoe UI y Segoe UI
+//   Variable en un banco con el mismo egui y los colores de los dos temas. A igual
+//   cuerpo, Segoe UI lleva un 30 % menos de tinta que Inter (0,109 contra 0,154
+//   de cobertura percibida en el párrafo de 15), x más baja y más abierta: la
+//   «neutra pero limpia» que se pedía. Eligió Segoe UI.
+// - Segoe UI Variable se descartó: egui solo lee el peso por defecto de un
+//   fichero variable, así que las negritas habrían salido de otra familia.
+//
+// Segoe UI no se puede redistribuir: se LEE de `C:\Windows\Fonts`, donde está en
+// todo Windows 10 y 11. Si falta —otro sistema, una instalación rara—, la
+// interfaz sale en Inter, que sigue dentro del ejecutable, y la bitácora lo dice.
+// Inter va además detrás de Segoe en cada peso: cubre los glifos que Segoe no
+// trae.
+//
+// ── INTER, DENTRO DEL EJECUTABLE ─────────────────────────────────────────────
 //
 // Va con `include_bytes!` y no leída del disco porque no está en Windows: es la
 // 4.1 publicada por sus autores (github.com/rsms/inter, licencia SIL OFL 1.1).
@@ -1502,7 +1519,17 @@ const ROUND: f32 = R_SM;
 // TRES FICHEROS Y NO UNO VARIABLE: egui carga cada fichero como una fuente de un
 // solo peso —no lee el eje `wght`—, así que cada peso es una familia con nombre.
 
-/// Los tres pesos, con el nombre con el que se registran en egui.
+/// Los tres pesos de Segoe UI, con el nombre con el que se registran en egui.
+///
+/// Segoe no tiene Medium: el `Medio` es su Semibold (600) y el `Fuerte` su Bold
+/// (700). A estos tamaños el Bold de Segoe no emborrona como el 700 de Inter.
+const SEGOE: [(&str, &str); 3] = [
+    ("segoe-400", r"C:\Windows\Fonts\segoeui.ttf"),
+    ("segoe-600", r"C:\Windows\Fonts\seguisb.ttf"),
+    ("segoe-700", r"C:\Windows\Fonts\segoeuib.ttf"),
+];
+
+/// Los tres pesos de Inter, con el nombre con el que se registran en egui.
 const INTER: [(&str, &[u8]); 3] = [
     ("inter-400", include_bytes!("../assets/fonts/Inter-Regular.ttf")),
     ("inter-500", include_bytes!("../assets/fonts/Inter-Medium.ttf")),
@@ -1511,13 +1538,12 @@ const INTER: [(&str, &[u8]); 3] = [
 
 /// El grosor de un texto. Tres, y no más: es lo que hay cargado.
 ///
-/// - `Normal` (400): lo que se lee — cuerpo, descripciones, datos.
-/// - `Medio` (500): lo que se pulsa o rotula — botones, rótulos, la opción activa.
-/// - `Fuerte` (600): lo que titula — una pantalla, un panel, quién habla.
+/// - `Normal`: lo que se lee — cuerpo, descripciones, datos.
+/// - `Medio`: lo que se pulsa o rotula — botones, rótulos, la opción activa.
+/// - `Fuerte`: lo que titula — una pantalla, un panel, quién habla.
 ///
-/// NO HAY NEGRITA DE 700 Y NO ES UN OLVIDO: a los tamaños de esta interfaz
-/// (12 a 15) el 600 de Inter ya separa un título de su texto, y el 700 emborrona
-/// sin *hinting*.
+/// En Segoe UI son 400, 600 y 700; en Inter, cuando hace de reserva, 400, 500 y
+/// 600. Ver `SEGOE` e `INTER`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Peso {
     Normal,
@@ -1554,6 +1580,32 @@ pub fn fuente(peso: Peso, tam: f32) -> egui::FontId {
 
 const FAMILIA_MEDIO: &str = "lucy-medio";
 const FAMILIA_FUERTE: &str = "lucy-fuerte";
+/// La monoespaciada del hilo. Ver `estilo_del_hilo`.
+const FAMILIA_MONO_HILO: &str = "lucy-mono-hilo";
+
+/// El estilo del hilo de la conversación, que es lo único que pinta Markdown: el
+/// texto a `FS_LECTURA` y el código en su familia propia.
+///
+/// ── POR QUÉ EL CÓDIGO DEL HILO TIENE SU PROPIA FAMILIA ──────────────────────
+///
+/// Cuando un `código` no cabe al final de una fila, egui 0.29.1 lo pasa a la
+/// siguiente con la altura de fila de SU fuente —15 px Cascadia a 13— y no con la
+/// del texto —21 a 15 con su interlineado—. El texto que le sigue en esa fila se
+/// centra en 21, y el código quedaba 3 px por encima (medido al pintar, y 2,7 en
+/// la aplicación: «`tasklist` con los filtros», con `tasklist` abriendo línea).
+///
+/// La familia del hilo es Cascadia con el interlineado que hace su fila igual que
+/// la del texto, así que da igual dónde caiga el corte. Solo aquí: el terminal, el
+/// registro y la tarjeta de aprobación siguen con la monoespaciada de siempre, que
+/// es densa a propósito. Lo que cambia con ello: un bloque de código dentro del
+/// hilo sale con más aire entre líneas.
+pub fn estilo_del_hilo(estilo: &mut egui::Style) {
+    estilo.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(FS_LECTURA));
+    estilo.text_styles.insert(
+        egui::TextStyle::Monospace,
+        egui::FontId::new(FS_FOOTNOTE, egui::FontFamily::Name(FAMILIA_MONO_HILO.into())),
+    );
+}
 
 /// Lo que mide de alto una línea de texto de la interfaz, en cuerpos.
 ///
@@ -1688,14 +1740,68 @@ fn con_interlinea(bytes: &[u8], interlinea: f32) -> Option<(Vec<u8>, f32)> {
     Some((copia, rige as f32 / alto / 2.0))
 }
 
+/// Dónde cae la línea base de una fuente, medida desde el CENTRO de su fila y en
+/// cuerpos: la mitad de ascendente más descendente, menos medio hueco entre líneas.
+/// `None` si el fichero no se entiende.
+///
+/// ── POR QUÉ IMPORTA: EL CÓDIGO EN LÍNEA ─────────────────────────────────────
+///
+/// En una fila que mezcla fuentes —un párrafo de Lucy con `tasklist` dentro—,
+/// egui 0.29.1 centra en vertical cada trozo según SU fuente, no por la línea
+/// base. Lo que decide si las líneas base coinciden es este número multiplicado
+/// por el cuerpo de cada trozo. Segoe UI lo tiene alto —0,414: guarda mucho hueco
+/// arriba para las tildes de las mayúsculas— y Cascadia bajo —0,347—, así que con
+/// texto a 15 y código a 13 el código salía 2 px por encima (medido al pintar; en
+/// la aplicación, con su fondo, 4,7). Con Inter eran 0,364 y el desfase, 0,95 px.
+/// Ver `subida_para_el_codigo`.
+///
+/// Se lee con `ab_glyph`, que es lo que usa egui por debajo: las mismas tablas que
+/// rigen al pintar.
+pub(crate) fn base_desde_el_centro(bytes: &[u8]) -> Option<f32> {
+    use ab_glyph::Font as _;
+    let f = ab_glyph::FontRef::try_from_slice(bytes).ok()?;
+    let upm = f.units_per_em()?;
+    Some((f.ascent_unscaled() + f.descent_unscaled() - f.line_gap_unscaled()) / 2.0 / upm)
+}
+
+/// Cuánto hay que subir las letras de una fuente proporcional —en altos de
+/// fuente, la unidad de `baseline_offset_factor`— para que su línea base, a
+/// `FS_LECTURA`, caiga donde la del código en línea a `FS_FOOTNOTE`.
+///
+/// A `FS_LECTURA` Y SOLO A ÉL: es el cuerpo del único sitio que pinta Markdown,
+/// el hilo (`estilo_del_hilo`), y en Lucy acoplada es el mismo hilo.
+///
+/// Positivo = subir. Cero si falta alguna de las dos medidas: mejor el desfase de
+/// siempre que una corrección inventada.
+///
+/// DE PASO CENTRA EL TEXTO EN SU CAJA. Con Segoe, la x —que es lo que el ojo usa
+/// para centrar— quedaba 0,15 cuerpos por debajo del centro de un botón; con la
+/// subida queda a 0,03. El cuerpo de la x no se mueve: lo que cambia es dónde cae
+/// dentro de la fila.
+pub(crate) fn subida_para_el_codigo(proporcional: &[u8], mono: Option<&[u8]>) -> f32 {
+    use ab_glyph::Font as _;
+    let (Some(b_prop), Some(b_mono)) = (base_desde_el_centro(proporcional), mono.and_then(base_desde_el_centro))
+    else {
+        return 0.0;
+    };
+    let Ok(f) = ab_glyph::FontRef::try_from_slice(proporcional) else { return 0.0 };
+    let Some(upm) = f.units_per_em() else { return 0.0 };
+    let alto = (f.ascent_unscaled() - f.descent_unscaled()) / upm;
+    if alto <= 0.0 {
+        return 0.0;
+    }
+    // Donde tiene que caer, en cuerpos del texto: la del código a su cuerpo.
+    let objetivo = b_mono * FS_FOOTNOTE / FS_LECTURA;
+    (b_prop - objetivo) / alto
+}
+
 /// Carga las fuentes que el tema necesita.
 ///
 /// ── QUÉ SE CARGA Y DE DÓNDE ─────────────────────────────────────────────────
 ///
-///   • Inter, de dentro del ejecutable, en tres pesos: la de la interfaz.
-///   • Segoe UI, de `C:\Windows\Fonts`, DETRÁS de Inter: ya no pinta la interfaz,
-///     pero cubre escrituras que Inter no trae, y el nombre de un equipo o de un
-///     fichero puede venir en cualquiera.
+///   • Segoe UI, de `C:\Windows\Fonts`, en tres pesos: la de la interfaz.
+///   • Inter, de dentro del ejecutable, DETRÁS de Segoe en el mismo peso: pinta
+///     la interfaz si Segoe falta, y si no, los glifos que Segoe no trae.
 ///   • Cascadia Mono —o Consolas— para lo que es salida de máquina. Se lee del
 ///     disco como siempre: es del sistema, y `--font-mono` ya la listaba.
 ///   • Segoe UI Symbol al final de todas, para los glifos geométricos.
@@ -1709,23 +1815,28 @@ fn carga_las_fuentes(ctx: &egui::Context) {
 
     let mut fonts = egui::FontDefinitions::default();
 
-    // Lo que va DETRÁS de Inter en las tres familias proporcionales: lo que
-    // egui trae de serie, con Segoe UI delante.
-    let mut respaldo: Vec<String> =
+    // Lo que va DETRÁS de Segoe e Inter en las tres familias proporcionales: lo
+    // que egui trae de serie.
+    let respaldo: Vec<String> =
         fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
-    if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\segoeui.ttf") {
-        fonts.font_data.insert("segoe_ui".into(), FontData::from_owned(bytes));
-        respaldo.insert(0, "segoe_ui".into());
-    }
 
-    for ((nombre, bytes), familia) in INTER.iter().zip([
-        FontFamily::Proportional,
-        FontFamily::Name(FAMILIA_MEDIO.into()),
-        FontFamily::Name(FAMILIA_FUERTE.into()),
-    ]) {
-        let datos = match con_interlinea(bytes, INTERLINEA) {
+    // La monoespaciada se lee PRIMERO: sus medidas deciden cuánto se suben las
+    // proporcionales (`subida_para_el_codigo`). Cascadia, o Consolas si no está.
+    let mono: Option<(&str, Vec<u8>)> = [
+        ("cascadia", r"C:\Windows\Fonts\CascadiaMono.ttf"),
+        ("consolas", r"C:\Windows\Fonts\consola.ttf"),
+    ]
+    .into_iter()
+    .find_map(|(nombre, ruta)| std::fs::read(ruta).ok().map(|b| (nombre, b)));
+    let mono_bytes = mono.as_ref().map(|(_, b)| b.clone());
+
+    // Con el interlineado de la interfaz puesto; si el fichero no se deja, tal
+    // cual —un texto algo más apretado es mejor que una aplicación sin letras—.
+    let con_aire = |nombre: &str, bytes: std::borrow::Cow<'static, [u8]>| -> FontData {
+        let sube = subida_para_el_codigo(&bytes, mono_bytes.as_deref());
+        match con_interlinea(&bytes, INTERLINEA) {
             Some((copia, baja)) => FontData::from_owned(copia).tweak(egui::FontTweak {
-                baseline_offset_factor: baja,
+                baseline_offset_factor: baja - sube,
                 ..Default::default()
             }),
             None => {
@@ -1736,33 +1847,66 @@ fn carga_las_fuentes(ctx: &egui::Context) {
                          y el texto saldrá más apretado."
                     ),
                 );
-                FontData::from_static(bytes)
+                match bytes {
+                    std::borrow::Cow::Borrowed(b) => FontData::from_static(b),
+                    std::borrow::Cow::Owned(v) => FontData::from_owned(v),
+                }
             }
-        };
-        fonts.font_data.insert((*nombre).into(), datos);
+        }
+    };
+
+    let mut sin_segoe = Vec::new();
+    for (((segoe, ruta), (inter, bytes)), familia) in SEGOE.iter().zip(INTER.iter()).zip([
+        FontFamily::Proportional,
+        FontFamily::Name(FAMILIA_MEDIO.into()),
+        FontFamily::Name(FAMILIA_FUERTE.into()),
+    ]) {
+        let mut cadena = Vec::new();
+        match std::fs::read(ruta) {
+            Ok(b) => {
+                fonts.font_data.insert((*segoe).into(), con_aire(segoe, b.into()));
+                cadena.push((*segoe).to_string());
+            }
+            Err(_) => sin_segoe.push(*ruta),
+        }
+        fonts.font_data.insert((*inter).into(), con_aire(inter, std::borrow::Cow::Borrowed(*bytes)));
+        cadena.push((*inter).to_string());
+        cadena.extend(respaldo.iter().cloned());
         // LAS TRES FAMILIAS SE REGISTRAN SIEMPRE, cargue lo que cargue: pedir una
         // familia con nombre que egui no conoce es un pánico en mitad del
         // pintado, no un texto feo.
-        let mut cadena = vec![(*nombre).to_string()];
-        cadena.extend(respaldo.iter().cloned());
         fonts.families.insert(familia, cadena);
     }
-
-    // Monoespaciada: Cascadia primero, Consolas si no está.
-    for (name, path) in [
-        ("cascadia", r"C:\Windows\Fonts\CascadiaMono.ttf"),
-        ("consolas", r"C:\Windows\Fonts\consola.ttf"),
-    ] {
-        if let Ok(bytes) = std::fs::read(path) {
-            fonts.font_data.insert(name.into(), FontData::from_owned(bytes));
-            fonts
-                .families
-                .entry(FontFamily::Monospace)
-                .or_default()
-                .insert(0, name.into());
-            break;
-        }
+    if !sin_segoe.is_empty() {
+        crate::bitacora(
+            "WARNING",
+            &format!(
+                "no se pudo leer {}: esos pesos de la interfaz salen en Inter.",
+                sin_segoe.join(", ")
+            ),
+        );
     }
+
+    // Monoespaciada, la que se leyó arriba; y la del hilo, la misma con la fila
+    // de su texto (`estilo_del_hilo`). Las dos familias se registran SIEMPRE:
+    // pedir una familia con nombre que egui no conoce es un pánico al pintar.
+    let mut cadena_hilo: Vec<String> =
+        fonts.families.get(&FontFamily::Monospace).cloned().unwrap_or_default();
+    if let Some((nombre, bytes)) = mono {
+        let del_hilo = format!("{nombre}-hilo");
+        let interlinea = FS_LECTURA * INTERLINEA / FS_FOOTNOTE;
+        if let Some((copia, baja)) = con_interlinea(&bytes, interlinea) {
+            fonts.font_data.insert(
+                del_hilo.clone(),
+                FontData::from_owned(copia)
+                    .tweak(egui::FontTweak { baseline_offset_factor: baja, ..Default::default() }),
+            );
+            cadena_hilo.insert(0, del_hilo);
+        }
+        fonts.font_data.insert(nombre.into(), FontData::from_owned(bytes));
+        fonts.families.entry(FontFamily::Monospace).or_default().insert(0, nombre.into());
+    }
+    fonts.families.insert(FontFamily::Name(FAMILIA_MONO_HILO.into()), cadena_hilo);
 
     // Símbolos AL FINAL de todas las familias: solo se consulta para los glifos
     // geométricos (`◱ ✦ ▸ ▤ ◈ ◉`) que ninguna de las otras trae, y que sin ella
@@ -1782,6 +1926,27 @@ fn carga_las_fuentes(ctx: &egui::Context) {
 
     ctx.set_fonts(fonts);
 }
+
+/// El refuerzo de bordes del texto para el tema que se ve: `None` es el de serie
+/// de egui (0,55), y en el tema claro, `GAMMA_TEXTO_CLARO`.
+///
+/// ── POR QUÉ HACE FALTA ──────────────────────────────────────────────────────
+///
+/// egui 0.29.1 sube el atlas de letras con `cobertura^0,55`. Ese refuerzo engorda
+/// los bordes de cada letra: sobre fondo oscuro compensa que el texto claro se vea
+/// flaco, y sobre fondo claro ennegrece y emborrona el oscuro. Con la misma tinta
+/// medida en los dos temas —0,154 y 0,162 de cobertura percibida en el párrafo de
+/// 15—, el claro se veía más pesado: los trazos verticales salían con un borde
+/// oscuro que el oscuro no tiene. Lo aplica la copia parcheada de `egui_glow`
+/// (`vendor/egui_glow/LUCY.md`), que vuelve a subir el atlas cuando cambia.
+pub fn gamma_del_texto() -> Option<f32> {
+    light().then_some(GAMMA_TEXTO_CLARO)
+}
+
+/// El refuerzo del tema claro: la cobertura tal cual, sin engordar. Elegido entre
+/// 0,55, 0,8, 1,0 y 1,25 pintados con el mismo egui: a 1,0 los trazos quedan
+/// limpios, y 1,25 ya adelgaza el texto pequeño.
+pub const GAMMA_TEXTO_CLARO: f32 = 1.0;
 
 /// Cambia la paleta de acento Y VUELVE A APLICAR LOS VISUALES.
 ///
@@ -3994,31 +4159,246 @@ mod tests {
         // línea sale 1,3 px alta dentro de su botón a 14 de cuerpo.
         //
         // Se mide DÓNDE CAE LA LÍNEA BASE, que egui deja en `pos.y` medida desde lo
-        // alto de la fila: tiene que ser el ascendente (1984/2048 cuerpos) más
-        // justo la mitad del hueco (389/2048/2), y no más.
+        // alto de la fila: tiene que ser el ascendente más justo la mitad del
+        // hueco, y no más.
+        //
+        // ── LAS MEDIDAS, DE LA FUENTE QUE PINTA ─────────────────────────────
+        //
+        // Estaban escritas a mano —1984/2048 de ascendente y 389/2048 de hueco, las
+        // de Inter— y al pasar a Segoe UI la prueba falló sin que nada estuviera
+        // mal: Segoe tiene 2210 y 143. Ahora se leen del fichero que pinta el peso
+        // normal —Segoe si está en el disco, Inter si no—, con `ab_glyph`, que es
+        // como las lee egui.
         //
         // ── MEDIO PÍXEL Y TRES CUERPOS, Y NO 0,75 Y UNO ─────────────────────
         //
         // La primera versión medía solo a 20 con 0,75 px de tolerancia, y el factor
         // estaba mal —egui lo aplicaba 1,21 veces—: a 20 la línea base caía en 22
-        // en vez de en 21,27, a 0,73 px. Pasaba por dos centésimas. Medio píxel es
-        // lo que de verdad hay de juego —egui coloca la línea base en un píxel
-        // entero—, y 30 es el cuerpo donde el error de antes se ve de lejos: 33
-        // contra 31,9.
-        con_fuentes(|ui| {
+        // en vez de en 21,27, a 0,73 px. Pasaba por dos centésimas. 30 es el cuerpo
+        // donde el error de antes se ve de lejos: 33 contra 31,9.
+        use ab_glyph::Font as _;
+        let bytes = std::fs::read(SEGOE[0].1).unwrap_or_else(|_| INTER[0].1.to_vec());
+        let f = ab_glyph::FontRef::try_from_slice(&bytes).expect("la fuente de la interfaz no se lee");
+        let upm = f.units_per_em().expect("sin unidades por cuerpo");
+        let (asc, desc) = (f.ascent_unscaled(), f.descent_unscaled());
+        let hueco = (INTERLINEA * upm - (asc - desc)).round().max(0.0);
+        // Y LO QUE SE SUBE PARA EL CÓDIGO EN LÍNEA, en cuerpos: ver
+        // `subida_para_el_codigo`. Sin código que medir, cero.
+        let mono = std::fs::read(r"C:\Windows\Fonts\CascadiaMono.ttf")
+            .or_else(|_| std::fs::read(r"C:\Windows\Fonts\consola.ttf"))
+            .ok();
+        let sube = subida_para_el_codigo(&bytes, mono.as_deref()) * (asc - desc) / upm;
+        // A 150 %, LA ESCALA DEL OPERADOR, Y UN PÍXEL FÍSICO DE JUEGO. egui redondea
+        // a píxel el alto de la fila y la línea base; a escala 1 los dos redondeos
+        // llegan a sumar 0,85 (a 14), y a 150 % no pasan de un píxel físico, 0,67.
+        // El fallo que esta prueba cazó la primera vez se iba 1,1 a 30: sigue fuera.
+        let ctx = egui::Context::default();
+        ctx.set_pixels_per_point(1.5);
+        apply(&ctx);
+        let mut medir = Some(|ui: &egui::Ui| {
             for tam in [14.0_f32, 20.0, 30.0] {
                 let galera = ui.fonts(|f| {
                     f.layout_no_wrap("x".into(), fuente(Peso::Normal, tam), Color32::WHITE)
                 });
                 let glifo = galera.rows[0].glyphs[0];
-                let esperada = tam * (1984.0 / 2048.0 + 389.0 / 2048.0 / 2.0);
+                let esperada = tam * (asc / upm + hueco / upm / 2.0 - sube);
                 assert!(
-                    (glifo.pos.y - esperada).abs() <= 0.5,
+                    (glifo.pos.y - esperada).abs() <= 1.0 / 1.5 + 0.01,
                     "a {tam}: la línea base cae en {} y tenía que caer en {esperada:.2}",
                     glifo.pos.y
                 );
             }
         });
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                if let Some(m) = medir.take() {
+                    m(ui);
+                }
+            });
+        });
+        assert!(medir.is_none(), "el fotograma no llegó a pintarse");
+    }
+
+    #[test]
+    fn la_interfaz_se_pinta_en_segoe_ui_con_inter_justo_detras() {
+        // La decisión del 22-nov-2026: Segoe UI en sus tres pesos, e Inter del
+        // mismo peso detrás —para los glifos que Segoe no trae, y para pintarlo
+        // todo si Segoe falta—. Sin Segoe en el disco, Inter va primera.
+        let hay_segoe = SEGOE.iter().all(|(_, r)| std::path::Path::new(r).exists());
+        con_fuentes(|ui| {
+            ui.fonts(|f| {
+                let d = f.lock().fonts.definitions().clone();
+                for (peso, (segoe, inter)) in
+                    [Peso::Normal, Peso::Medio, Peso::Fuerte].into_iter().zip(SEGOE.iter().zip(INTER.iter()))
+                {
+                    let cadena = &d.families[&familia(peso)];
+                    if hay_segoe {
+                        assert_eq!(cadena[0], segoe.0, "{peso:?} no se pinta en Segoe UI: {cadena:?}");
+                        assert_eq!(cadena[1], inter.0, "{peso:?} no tiene Inter justo detrás: {cadena:?}");
+                    } else {
+                        assert_eq!(cadena[0], inter.0, "{peso:?} sin Segoe no cae a Inter: {cadena:?}");
+                    }
+                }
+            })
+        });
+    }
+
+    #[test]
+    fn el_refuerzo_del_texto_solo_se_quita_en_el_tema_claro() {
+        // En el claro, la cobertura tal cual; en los oscuros, el de serie de egui,
+        // que es para lo que egui lo eligió.
+        let _t = turno_del_tema();
+        let previo = mode();
+        for (m, esperado) in [
+            (Mode::Light, Some(GAMMA_TEXTO_CLARO)),
+            (Mode::Dark, None),
+            (Mode::Blue, None),
+        ] {
+            set_mode(m);
+            assert_eq!(gamma_del_texto(), esperado, "{m:?}");
+        }
+        set_mode(previo);
+        assert!(GAMMA_TEXTO_CLARO > 0.55, "el claro vuelve a engordar el texto");
+    }
+
+    /// Las líneas base de un párrafo de Markdown pintado con el visor de Lucy:
+    /// `(texto, y de la línea base)` de cada trozo de la primera fila.
+    fn bases_del_markdown(md: &str, escala: f32) -> Vec<(String, f32)> {
+        let ctx = egui::Context::default();
+        // egui coloca cada línea base en un píxel FÍSICO: la escala decide con qué
+        // resolución se mide.
+        ctx.set_pixels_per_point(escala);
+        apply(&ctx);
+        let mut cache = egui_commonmark::CommonMarkCache::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 400.0))),
+            ..Default::default()
+        };
+        let mut bases = Vec::new();
+        for _ in 0..2 {
+            bases.clear();
+            let salida = ctx.run(input.clone(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.scope(|ui| {
+                        estilo_del_hilo(ui.style_mut());
+                        egui_commonmark::CommonMarkViewer::new().show(ui, &mut cache, md);
+                    });
+                });
+            });
+            fn recorre(s: &egui::Shape, bases: &mut Vec<(String, f32)>) {
+                match s {
+                    egui::Shape::Text(t) => {
+                        if let Some(g) = t.galley.rows.first().and_then(|r| r.glyphs.first()) {
+                            bases.push((t.galley.text().to_string(), t.pos.y + g.pos.y));
+                        }
+                    }
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| recorre(s, bases)),
+                    _ => {}
+                }
+            }
+            for cs in &salida.shapes {
+                recorre(&cs.shape, &mut bases);
+            }
+        }
+        bases
+    }
+
+    #[test]
+    fn el_codigo_en_linea_va_en_la_linea_base_del_texto() {
+        // `tasklist` salía 2 px por encima de las palabras de al lado al pintar, y
+        // 4,7 en la aplicación con su fondo: egui centra cada trozo por su fuente y
+        // Segoe tiene mucho hueco arriba. Ver `subida_para_el_codigo`.
+        //
+        // CON LUPA: A ESCALA 8. egui coloca la línea base en un píxel físico, y a
+        // 150 % —la escala del operador— eso es 0,67 lógicos: una subida medida en
+        // la unidad equivocada, o con el descendente restado, se quedaba dentro y
+        // la prueba pasaba con el fallo puesto (sus mutaciones sobrevivieron). A
+        // escala 8 el píxel es 0,125.
+        let bases = bases_del_markdown("Usa `tasklist` con los filtros", 8.0);
+        let de = |t: &str| {
+            bases
+                .iter()
+                .find(|(s, _)| s.trim() == t)
+                .unwrap_or_else(|| panic!("no se pinta «{t}»: {bases:?}"))
+                .1
+        };
+        let (codigo, texto) = (de("tasklist"), de("Usa"));
+        assert!(
+            (codigo - texto).abs() <= 1.0 / 8.0 + 0.001,
+            "el código en línea cae en {codigo} y el texto en {texto}"
+        );
+    }
+
+    #[test]
+    fn el_codigo_no_se_sale_de_su_fila_caiga_donde_caiga_el_corte() {
+        // Con `tasklist` ABRIENDO LÍNEA, egui lo pasaba de fila con la altura de su
+        // fuente y no con la del texto: 3 px por encima de lo que le seguía. Ver
+        // `estilo_del_hilo`. Se pinta el mismo párrafo en muchos anchos, para que
+        // el corte caiga en sitios distintos, y en cada fila todas las líneas base
+        // tienen que coincidir.
+        let ctx = egui::Context::default();
+        ctx.set_pixels_per_point(8.0);
+        apply(&ctx);
+        let mut cache = egui_commonmark::CommonMarkCache::default();
+        let md = "Para ver los procesos en ejecución propongo ejecutar `tasklist` con los filtros \
+                  de `Get-Service` y luego `Restart-Service -Name Spooler` si hace falta.";
+        let mut con_codigo_al_principio = 0;
+        for ancho in (260..=560).step_by(12) {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(ancho as f32, 600.0))),
+                ..Default::default()
+            };
+            let mut trozos: Vec<(String, f32, f32)> = Vec::new();
+            for _ in 0..2 {
+                trozos.clear();
+                let salida = ctx.run(input.clone(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        estilo_del_hilo(ui.style_mut());
+                        egui_commonmark::CommonMarkViewer::new().show(ui, &mut cache, md);
+                    });
+                });
+                fn recorre(s: &egui::Shape, t: &mut Vec<(String, f32, f32)>) {
+                    match s {
+                        egui::Shape::Text(x) => {
+                            for r in &x.galley.rows {
+                                if let Some(g) = r.glyphs.first() {
+                                    let txt: String = r.glyphs.iter().map(|g| g.chr).collect();
+                                    t.push((txt, x.pos.x + g.pos.x, x.pos.y + g.pos.y));
+                                }
+                            }
+                        }
+                        egui::Shape::Vec(v) => v.iter().for_each(|s| recorre(s, t)),
+                        _ => {}
+                    }
+                }
+                for cs in &salida.shapes {
+                    recorre(&cs.shape, &mut trozos);
+                }
+            }
+            // Las filas: trozos cuyas líneas base están a menos de media fila.
+            trozos.sort_by(|a, b| a.2.total_cmp(&b.2));
+            let mut filas: Vec<Vec<&(String, f32, f32)>> = Vec::new();
+            for t in &trozos {
+                match filas.last_mut() {
+                    Some(f) if (t.2 - f[0].2).abs() < FS_LECTURA * 0.6 => f.push(t),
+                    _ => filas.push(vec![t]),
+                }
+            }
+            for f in &filas {
+                let primero = f.iter().min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+                if ["tasklist", "Get-Service", "Restart-Service -Name Spooler"].contains(&primero.0.trim()) {
+                    con_codigo_al_principio += 1;
+                }
+                let (min, max) = f.iter().fold((f32::MAX, f32::MIN), |(a, b), t| (a.min(t.2), b.max(t.2)));
+                assert!(
+                    max - min <= 1.0 / 8.0 + 0.001,
+                    "a {ancho} px, una fila con las líneas base de {min} a {max}: {f:?}"
+                );
+            }
+        }
+        // Y QUE EL CASO QUE IMPORTA HAYA SALIDO: si ningún ancho deja código
+        // abriendo línea, la prueba no ha medido nada.
+        assert!(con_codigo_al_principio > 0, "en ningún ancho el código abrió una línea");
     }
 
     #[test]

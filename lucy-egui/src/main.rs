@@ -9247,6 +9247,10 @@ impl App {
     pub(crate) fn fotograma(&mut self, ctx: &egui::Context) {
         let now = Instant::now();
         self.last = now;
+        // EL REFUERZO DE BORDES DEL TEXTO, el del tema que se ve. Cada fotograma y
+        // no solo al cambiar de tema: el modo Auto cambia solo, y la comprobación
+        // de la copia de `egui_glow` es una comparación de enteros si no cambió.
+        egui_glow::pon_gamma_del_texto(theme::gamma_del_texto());
         // LOS ATAJOS, LO PRIMERO: un campo de texto con el foco borra con Ctrl+K y
         // Ctrl+W, y el Intro de la caja manda el mensaje. Lo que es de los atajos
         // se quita de la cola antes de que se pinte ningún campo. Ver `atajos.rs`.
@@ -10952,11 +10956,12 @@ impl App {
                             // que se le cambia AHÍ y solo ahí: en un ámbito
                             // propio, para que las acciones del mensaje y las
                             // tarjetas que vienen debajo sigan a su tamaño.
+                            //
+                            // Y EL CÓDIGO, EN LA FAMILIA DEL HILO: con la de siempre,
+                            // un `código` que abría línea quedaba 3 px por encima
+                            // del texto. Ver `theme::estilo_del_hilo`.
                             ui.scope(|ui| {
-                                ui.style_mut().text_styles.insert(
-                                    egui::TextStyle::Body,
-                                    egui::FontId::proportional(theme::FS_LECTURA),
-                                );
+                                theme::estilo_del_hilo(ui.style_mut());
                                 CommonMarkViewer::new().show(ui, &mut self.md_cache, &shown.text);
                             });
                         }

@@ -23,6 +23,12 @@ winresource = "0.1"
 # tests en verde porque prueban la serialización, no el almacén.
 eframe = { version = "0.29", features = ["persistence"] }
 egui = "0.29"
+# El refuerzo de bordes del texto por tema: viene de la copia parcheada de
+# `vendor/egui_glow`, la misma que usa eframe. Ver su `LUCY.md`.
+egui_glow = "0.29"
+# Para leer las medidas de una fuente como las lee egui, que usa esta misma por
+# debajo: `theme::base_desde_el_centro`. No añade nada a la compilación.
+ab_glyph = "0.2.32"
 # Para alcanzar el HWND y pedirle a Windows las esquinas redondeadas y la sombra.
 #
 # NO AÑADE NADA AL ÁRBOL: ya estaba dentro, en la misma versión, porque la usan
