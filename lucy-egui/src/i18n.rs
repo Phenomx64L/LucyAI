@@ -1588,6 +1588,13 @@ pub const FRASES: &[Frase] = &[
         "Au tour précédent, {n} tours de cette conversation n'ont pas tenu : s'il te faut ce qui précède, résume ou ouvre un autre onglet.",
         "Im letzten Zug haben {n} Züge dieses Gesprächs nicht gepasst: wenn du das Frühere brauchst, fasse zusammen oder öffne einen weiteren Tab.",
     ),
+    f!(
+        "En «{t}» hay un comando corriendo. Ciérrala cuando termine: su salida se guarda con ella.",
+        "A command is running in “{t}”. Close it when it finishes: its output is saved with it.",
+        "Há um comando a correr em «{t}». Feche-a quando terminar: a saída é guardada com ela.",
+        "Une commande est en cours dans « {t} ». Fermez-la quand elle aura fini : sa sortie est enregistrée avec elle.",
+        "In „{t}“ läuft ein Befehl. Schließen Sie es, wenn er fertig ist: seine Ausgabe wird mitgespeichert.",
+    ),
     f!("Encendido hace {t}", "Uptime {t}", "Ligado há {t}", "Allumé depuis {t}", "Läuft seit {t}"),
     f!(
         "Enseñar también qué pensó el agente y qué se le mandó: Trace y Prompt (Ctrl+O)",
@@ -2599,6 +2606,7 @@ pub const FRASES: &[Frase] = &[
         "Aucun modèle ne correspond",
         "Kein Modell passt",
     ),
+    f!("No", "No", "Não", "Non", "Nein"),
     f!(
         "No conozco el modelo `{id}`. El selector de modelos enseña los que hay, incluidos los de Ollama instalados en este equipo.",
         "I don’t know the model `{id}`. The model selector shows the ones available, including the Ollama models installed on this machine.",
@@ -4933,6 +4941,13 @@ pub const FRASES: &[Frase] = &[
         "«{nombre}» ficou pesquisável por palavras ({hechos} de {total} com vetor): {e}",
         "«{nombre}» est resté recherchable par mots ({hechos} sur {total} avec vecteur) : {e}",
         "«{nombre}» ist per Wortsuche auffindbar ({hechos} von {total} mit Vektor): {e}",
+    ),
+    f!(
+        "«{t}» tiene algo escrito sin mandar. Mándalo o bórralo antes de cerrarla.",
+        "“{t}” has something written and not sent. Send it or delete it before closing.",
+        "«{t}» tem algo escrito por enviar. Envie-o ou apague-o antes de a fechar.",
+        "« {t} » contient un texte non envoyé. Envoyez-le ou effacez-le avant de la fermer.",
+        "„{t}“ enthält ungesendeten Text. Senden oder löschen Sie ihn vor dem Schließen.",
     ),
     f!(
         "· de ellas, automáticas",

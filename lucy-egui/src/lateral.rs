@@ -423,7 +423,11 @@ impl App {
 
         // La acción de la derecha, solo con el ratón encima: cerrar una abierta
         // —queda en el historial— o borrar una cerrada.
-        let encima = resp.hovered() || ui.rect_contains_pointer(r);
+        // SIN X CUANDO NO HACE NADA: la última abierta no se cierra, y una X que se
+        // resalta y no responde es un control muerto a la vista.
+        let puede_cerrar = e.abierta.is_some() && self.tabs.len() > 1;
+        let con_accion = e.abierta.is_none() || puede_cerrar;
+        let encima = (resp.hovered() || ui.rect_contains_pointer(r)) && con_accion;
         let ancho_accion = if encima { 24.0 } else { 0.0 };
         let mut accion = None;
         if encima {
@@ -436,8 +440,7 @@ impl App {
                 ui.painter().rect_filled(x, egui::Rounding::same(theme::R_XS), theme::bg3());
             }
             icons::draw(ui.painter(), icons::Icon::Close, x.center(), 11.0, theme::txt3());
-            let puede_cerrar = e.abierta.is_some() && self.tabs.len() > 1;
-            if e.abierta.is_none() || puede_cerrar {
+            {
                 let rx = rx.on_hover_text(if e.abierta.is_some() {
                     i18n::tr("Cerrar — queda en el historial")
                 } else {
@@ -518,15 +521,104 @@ impl App {
         self.lateral_pie(ui);
         ui.add_space(4.0);
         if let Some(v) = ir {
-            self.view = v;
-            // Lo que hacía el carril al cambiar de pantalla: el histórico de
-            // gasto se vuelve a pedir al entrar.
-            self.gasto_hist = None;
+            self.ir_a(v);
         }
     }
 }
 
 impl App {
+    /// Ir a una pantalla. EL ÚNICO CAMINO, para que todos hagan lo mismo: el
+    /// histórico de gasto se vuelve a pedir al entrar —lo que hacía el carril—, y
+    /// Ctrl+, se lo saltaba (revisión de la fase 2).
+    pub(crate) fn ir_a(&mut self, v: View) {
+        self.view = v;
+        self.gasto_hist = None;
+    }
+
+    /// La bandeja de avisos, en Configuración.
+    pub(crate) fn abre_los_avisos(&mut self) {
+        self.ir_a(View::Configuracion);
+        self.avisos_abiertos = true;
+        self.avisos_l = None;
+    }
+
+    /// Lo del pie del lateral, en pequeño, para la barra de título con el lateral
+    /// plegado: los avisos sin leer, un punto del color del estado del equipo
+    /// —el nombre, el estado y cuánto lleva encendido, al pasar el ratón— y el PTY
+    /// si no arrancó.
+    ///
+    /// PLEGADO NO ES ESCONDIDO. Sin esto, con el lateral plegado —y se guarda
+    /// plegado entre arranques— los avisos del vigilante no se veían en ningún
+    /// sitio. Lo encontró la revisión de la fase 2.
+    pub(crate) fn estado_compacto(&mut self, ui: &mut egui::Ui) {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        if self.avisos_sin_ver > 0 {
+            let texto = i18n::trf("◆ {n} sin leer", &[("n", &self.avisos_sin_ver.to_string())]);
+            if ui
+                .add(
+                    egui::Label::new(egui::RichText::new(texto).size(theme::FS_FOOTNOTE).color(theme::amber()))
+                        .sense(egui::Sense::click()),
+                )
+                .on_hover_text(i18n::tr(
+                    "Avisos del vigilante que no has marcado como leídos. Se gestionan en Configuración.",
+                ))
+                .clicked()
+            {
+                self.abre_los_avisos();
+            }
+        }
+        use lucy_core::thresholds::Nivel;
+        let (color, _) = color_nivel(self.salud.nivel);
+        let estado = match self.salud.nivel {
+            Nivel::Critico => "Crítico",
+            Nivel::Aviso => "Atención",
+            Nivel::Ok => "Saludable",
+        };
+        let encendido = self.sys.snapshot().uptime_secs;
+        let (p, resp) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+        ui.painter().circle_filled(p.center(), 3.5, color);
+        resp.on_hover_text(format!(
+            "{} · {} · {}",
+            lucy_core::system::hostname(),
+            i18n::tr(estado),
+            i18n::trf("Encendido hace {t}", &[("t", &fmt_uptime(encendido))])
+        ));
+        if self.pty.is_none() {
+            ui.label(egui::RichText::new("✕ PTY").size(theme::FS_CAPTION).color(theme::amber()))
+                .on_hover_text(i18n::tr("El terminal de este equipo no arrancó: NexShell local no está disponible."));
+        }
+    }
+
+    /// Lo de la línea de bajo la caja que es de todo el programa —el modo privado,
+    /// el fijado, el automático de la conversación—, en la barra de título cuando
+    /// la caja no se ve: en el tablero con Lucy plegada, por ejemplo. Lo decía la
+    /// barra de estado en todas las vistas, y al quitarla se quedó sin sitio.
+    ///
+    /// Se pinta de derecha a izquierda, dentro de la zona derecha de la barra.
+    pub(crate) fn marcas_de_la_barra(&self, ui: &mut egui::Ui) {
+        let t = &self.tabs[self.tab];
+        let marca = |ui: &mut egui::Ui, texto: String, color: egui::Color32| {
+            ui.label(egui::RichText::new(texto).size(theme::FS_CAPTION).color(color))
+        };
+        if self.privacy {
+            marca(ui, i18n::tr("privado").to_string(), theme::acc()).on_hover_text(i18n::tr(
+                "Modo privacidad: nada sale de este equipo. Solo modelos locales de Ollama. Se apaga con /privacy.",
+            ));
+        }
+        if let Some(p) = &self.preset {
+            marca(ui, i18n::trf("modo {p}", &[("p", p)]), theme::acc()).on_hover_text(i18n::tr(
+                "Un skill fijado enmarca todas las respuestas. Se quita con /preset clear.",
+            ));
+        }
+        if t.auto {
+            let (usados, tope) = (t.loops, self.max_loops);
+            marca(ui, format!("auto {usados}/{tope}"), if usados >= tope { theme::amber() } else { theme::acc() })
+                .on_hover_text(i18n::tr(
+                    "Pasos que Lucy ha encadenado sola en esta orden. Al llegar al tope se apaga y sigue aprobando el operador.",
+                ));
+        }
+    }
+
     /// El pie del lateral: los avisos sin leer, y el equipo con su estado.
     ///
     /// ── LO QUE ERA DE LA BARRA DE ESTADO Y DE LA CABECERA ──────────────────────
@@ -553,9 +645,7 @@ impl App {
                 ))
                 .clicked()
             {
-                self.view = View::Configuracion;
-                self.avisos_abiertos = true;
-                self.avisos_l = None;
+                self.abre_los_avisos();
             }
         }
         use lucy_core::thresholds::Nivel;
@@ -795,10 +885,15 @@ mod tests {
     /// La ventana entera, pintada con `fotograma` como la pinta `update`, a
     /// 1280×800: cada texto con su rectángulo.
     fn ventana(app: &mut App) -> Vec<(String, egui::Rect)> {
+        ventana_de(app, 1280.0)
+    }
+
+    /// Lo mismo, a `ancho`×800.
+    fn ventana_de(app: &mut App, ancho: f32) -> Vec<(String, egui::Rect)> {
         let ctx = egui::Context::default();
         theme::apply(&ctx);
         let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))),
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(ancho, 800.0))),
             ..Default::default()
         };
         let mut textos: Vec<(String, egui::Rect)> = Vec::new();
@@ -943,6 +1038,138 @@ mod tests {
         });
         assert!(empieza(&plegado_con_plan, "Plan ▸ 1"), "plegado con un plan, no hay cómo volver a abrirlo");
         i18n::set(previo);
+    }
+
+    /// Los textos que empiezan por `p`, con su rectángulo.
+    fn los(t: &[(String, egui::Rect)], p: &str) -> Vec<egui::Rect> {
+        t.iter().filter(|(s, _)| s.starts_with(p)).map(|(_, r)| *r).collect()
+    }
+
+    #[test]
+    fn plegado_el_lateral_los_avisos_siguen_en_la_barra() {
+        // Lo que llevaba el pie del lateral no se veía en ningún sitio con el
+        // lateral plegado, y se guarda plegado entre arranques.
+        let _t = crate::layout::turno_del_acento();
+        let _i = i18n::turno_del_idioma();
+        let previo = i18n::lang();
+        i18n::set(i18n::Lang::Es);
+        let mut app = app_con_dos();
+        app.lateral_plegado = true;
+        app.avisos_sin_ver = 3;
+        let t = ventana(&mut app);
+        i18n::set(previo);
+        let avisos = los(&t, "◆ 3 sin leer");
+        assert!(avisos.iter().any(|r| r.top() < BARRA_TITULO), "plegado, los avisos no se ven: {avisos:?}");
+    }
+
+    #[test]
+    fn sin_la_caja_a_la_vista_el_modo_privado_sale_en_la_barra() {
+        // En el tablero con Lucy plegada no hay caja, ni línea debajo: «privado»
+        // lo decía la barra de estado en todas las vistas.
+        let _t = crate::layout::turno_del_acento();
+        let _i = i18n::turno_del_idioma();
+        let previo = i18n::lang();
+        i18n::set(i18n::Lang::Es);
+        let mut tablero = app_con_dos();
+        tablero.view = View::Dashboard;
+        tablero.lucy_plegada = true;
+        tablero.privacy = true;
+        let t = ventana(&mut tablero);
+        let mut charla = app_con_dos();
+        charla.view = View::TerminalIa;
+        charla.privacy = true;
+        let c = ventana(&mut charla);
+        i18n::set(previo);
+        assert!(los(&t, "privado").iter().any(|r| r.top() < BARRA_TITULO), "sin caja, «privado» no se ve");
+        // Y con la caja a la vista, una vez y bajo la caja: no dos.
+        let en_charla = los(&c, "privado");
+        assert_eq!(en_charla.len(), 1, "«privado» sale {} veces en la conversación", en_charla.len());
+        assert!(en_charla[0].top() > BARRA_TITULO);
+    }
+
+    #[test]
+    fn las_pestanas_del_panel_caben_y_el_detalle_no_se_monta_encima() {
+        let _t = crate::layout::turno_del_acento();
+        let _i = i18n::turno_del_idioma();
+        let previo = i18n::lang();
+        i18n::set(i18n::Lang::Es);
+        let mut app = app_con_dos();
+        app.view = View::TerminalIa;
+        app.tab = 0;
+        app.detalle = true;
+        app.ws_width = 0.0; // al mínimo que deje el panel
+        let ws = &mut app.tabs[0].ws;
+        let _ = ws.plan_append(lucy_core::agent::PlanStep {
+            label: "Ejecutar (EXECUTE)".into(),
+            detail: "Get-Service".into(),
+            ..Default::default()
+        });
+        ws.exec_push(lucy_core::agent::ExecEntry { cmd: "Get-Service".into(), ..Default::default() });
+        ws.trace_push(lucy_core::agent::TraceEntry { phase: "info".into(), label: "x".into(), ..Default::default() });
+        // LAS CINCO, que son las que no caben en una fila: con tres, sí.
+        ws.artifact_push(lucy_core::agent::Artifact {
+            id: String::new(),
+            kind: lucy_core::agent::ArtifactKind::Memory,
+            path: "nota".into(),
+            summary: "una nota".into(),
+            before: String::new(),
+            after: "x".into(),
+            ts: 0,
+            applied: false,
+            blocked: String::new(),
+        });
+        app.tabs[0].prompt = Some(lucy_core::prompt::Informe::default());
+        let ancho = 1000.0;
+        let t = ventana_de(&mut app, ancho);
+        i18n::set(previo);
+        let mut pestanas = Vec::new();
+        for p in ["Plan  ", "Ejecución  ", "Trace  ", "Artefactos  ", "Prompt"] {
+            let r = los(&t, p);
+            assert!(!r.is_empty(), "no se pinta la pestaña «{p}»");
+            pestanas.extend(r);
+        }
+        for r in &pestanas {
+            assert!(r.right() <= ancho + 0.5, "una pestaña se sale del panel: {r:?}");
+        }
+        let detalle = los(&t, "Detalle");
+        assert_eq!(detalle.len(), 1, "«Detalle» no está, o está dos veces");
+        let abajo = pestanas.iter().map(|r| r.bottom()).fold(0.0_f32, f32::max);
+        assert!(detalle[0].top() >= abajo, "«Detalle» se monta sobre las pestañas: {:?} y {abajo}", detalle[0]);
+        assert!(detalle[0].right() <= ancho, "«Detalle» se sale del panel");
+    }
+
+    #[test]
+    fn el_titulo_no_se_mete_debajo_del_boton_del_plan() {
+        // A 900 de ventana, con el lateral abierto y el plan plegado, el título se
+        // recortaba dejando 190 px fijos a la derecha, y el botón ocupa más.
+        let _t = crate::layout::turno_del_acento();
+        let _i = i18n::turno_del_idioma();
+        let previo = i18n::lang();
+        i18n::set(i18n::Lang::Es);
+        let mut app = app_con_dos();
+        app.view = View::TerminalIa;
+        app.tab = 0;
+        app.ws_plegado = true;
+        app.tabs[0].title = "Diagnosticar Windows Update en los equipos de la planta baja".into();
+        let _ = app.tabs[0].ws.plan_append(lucy_core::agent::PlanStep {
+            label: "Ejecutar (EXECUTE)".into(),
+            detail: "Get-Service".into(),
+            ..Default::default()
+        });
+        let t = ventana_de(&mut app, 900.0);
+        i18n::set(previo);
+        let boton = los(&t, "Plan ▸");
+        assert_eq!(boton.len(), 1, "no está el botón del plan");
+        // El de la barra; el lateral lo lleva también, en su fila.
+        let titulo: Vec<egui::Rect> =
+            los(&t, "Diagnosticar").into_iter().filter(|r| r.top() < BARRA_TITULO).collect();
+        assert_eq!(titulo.len(), 1, "no está el título en la barra");
+        assert!(
+            titulo[0].right() < boton[0].left(),
+            "el título acaba en {} y el botón empieza en {}",
+            titulo[0].right(),
+            boton[0].left()
+        );
     }
 
     #[test]

@@ -82,7 +82,15 @@ pub(crate) fn recoge(eventos: &mut Vec<egui::Event>) -> Vec<Atajo> {
             let mayus_vale = *key == egui::Key::Slash;
             if modifiers.ctrl && (mayus_vale || !modifiers.shift) && !modifiers.alt && !modifiers.mac_cmd {
                 if let Some(a) = Atajo::de_tecla(*key) {
-                    v.push(a);
+                    // LA REPETICIÓN DEL TECLADO SE QUITA PERO NO CUENTA. Con la
+                    // tecla apretada, Windows repite, y cada repetición era el
+                    // atajo otra vez: Ctrl+W mantenido cerraba una conversación
+                    // tras otra. Se quita igual de la cola, porque si llegara al
+                    // campo de texto borraría una palabra.
+                    let repite = matches!(e, egui::Event::Key { repeat: true, .. });
+                    if !repite {
+                        v.push(a);
+                    }
                     return false;
                 }
             }
@@ -165,7 +173,7 @@ impl App {
                 Atajo::Lateral => self.lateral_plegado = !self.lateral_plegado,
                 Atajo::Ajustes => {
                     self.buscador.abierto = false;
-                    self.view = View::Configuracion;
+                    self.ir_a(View::Configuracion);
                 }
                 // Cerrar la que se está mirando, si es la conversación: en el
                 // tablero, Ctrl+W cerrando una conversación que no se ve sería
@@ -293,10 +301,7 @@ impl App {
                 }
             }
             Destino::Cerrada(id) => self.reabre(&id),
-            Destino::Pantalla(v) => {
-                self.view = v;
-                self.gasto_hist = None;
-            }
+            Destino::Pantalla(v) => self.ir_a(v),
             Destino::Nueva => self.nueva_conversacion(),
             Destino::Lateral => self.lateral_plegado = !self.lateral_plegado,
             Destino::Hoja => self.hoja_abierta = true,
@@ -340,6 +345,18 @@ impl App {
                             ui.memory_mut(|m| m.request_focus(id));
                             self.buscador.enfocar = false;
                         }
+                        // EL TAB SE QUEDA EN EL CAMPO. egui mueve el foco con Tab al
+                        // empezar el fotograma, antes de que aquí se pueda quitar
+                        // nada; sin esto el foco saltaba a la caja de escribir y lo
+                        // que se tecleaba como búsqueda acababa en la conversación
+                        // (revisión de la fase 2). `TextEdit::lock_focus` no sirve:
+                        // en egui 0.29.1 solo vale para los de varias líneas.
+                        ui.memory_mut(|m| {
+                            m.set_focus_lock_filter(
+                                id,
+                                egui::EventFilter { tab: true, ..Default::default() },
+                            )
+                        });
                         ui.add_space(6.0);
                         if n == 0 {
                             ui.label(
@@ -464,6 +481,16 @@ mod tests {
         // Lo que no es nuestro se queda: Ctrl+Mayús+K, la K sola y Ctrl+A —que es
         // seleccionar todo en un campo de texto—.
         assert_eq!(ev.len(), 3, "se ha tragado lo que no era suyo");
+        // LA REPETICIÓN no es el atajo otra vez, pero tampoco llega al campo.
+        let mut ev = vec![egui::Event::Key {
+            key: egui::Key::W,
+            physical_key: None,
+            pressed: true,
+            repeat: true,
+            modifiers: egui::Modifiers { ctrl: true, command: true, ..Default::default() },
+        }];
+        assert!(recoge(&mut ev).is_empty(), "la repetición del teclado dispara el atajo");
+        assert!(ev.is_empty(), "la repetición llega al campo, que borraría una palabra");
         // La barra, con Mayús o sin ella: en un teclado español «/» es Mayús+7.
         let mut ev = vec![tecla(egui::Key::Slash, true, true), tecla(egui::Key::Slash, true, false)];
         assert_eq!(recoge(&mut ev), vec![Atajo::Hoja, Atajo::Hoja], "Ctrl+/ no se abre desde un teclado español");
@@ -495,8 +522,10 @@ mod tests {
         assert!(app.lateral_plegado, "Ctrl+B no pliega el lateral");
         pulsa(&mut app, vec![tecla(egui::Key::O, true, false)]);
         assert!(app.detalle, "Ctrl+O no enciende el detalle");
+        app.gasto_hist = Some(lucy_core::usage::Resumen::default());
         pulsa(&mut app, vec![tecla(egui::Key::Comma, true, false)]);
         assert!(app.view == View::Configuracion, "Ctrl+, no lleva a Configuración");
+        assert!(app.gasto_hist.is_none(), "Ctrl+, enseña el gasto de una visita anterior");
         pulsa(&mut app, vec![tecla(egui::Key::K, true, false)]);
         assert!(app.buscador.abierto, "Ctrl+K no abre el buscador");
         pulsa(&mut app, vec![tecla(egui::Key::Slash, true, false)]);
@@ -669,11 +698,17 @@ mod tests {
         let (esperado, _) = todas.into_iter().nth(app.buscador.sel).unwrap();
         pulsa_y_teclas(&mut app, vec![flecha(egui::Key::Enter)]);
         assert!(!app.buscador.abierto, "Intro no cierra el buscador");
+        // SIN BRAZO `_`: con uno, la acción que se añadió después —el detalle—
+        // caía en él, la prueba no comprobaba nada y su mutación sobrevivía. Un
+        // destino nuevo tiene que decir aquí qué se espera de él.
         match esperado {
             Destino::Pantalla(v) => assert!(app.view == v, "Intro no lleva a la pantalla elegida"),
-            Destino::Hoja => assert!(app.hoja_abierta),
-            Destino::Lateral => assert!(app.lateral_plegado),
-            _ => {}
+            Destino::Hoja => assert!(app.hoja_abierta, "Intro no abre la hoja"),
+            Destino::Lateral => assert!(app.lateral_plegado, "Intro no pliega el lateral"),
+            Destino::Detalle => assert!(app.detalle, "Intro no enciende el detalle"),
+            Destino::Nueva => assert_eq!(app.tabs.len(), 1, "Intro no deja una conversación nueva"),
+            Destino::Abierta(i) => assert_eq!(app.tab, i, "Intro no lleva a la conversación"),
+            Destino::Cerrada(_) => assert!(app.archivo.fichas().is_empty(), "Intro no reabre la conversación"),
         }
     }
 
@@ -714,6 +749,123 @@ mod tests {
         });
         i18n::set(previo);
         assert!(app.buscador.abierto, "la fila «Buscar» no deja el buscador abierto");
+    }
+
+    #[test]
+    fn cerrar_no_tira_lo_escrito_ni_deja_un_comando_sin_dueno() {
+        let mut app = App::new_con(None, false);
+        app.view = View::TerminalIa;
+        app.tabs.push(ChatTab::new(1));
+        app.tabs_opened = 2;
+        app.tab = 1;
+        // Nueva y sin mensajes, con un borrador: Ctrl+W por costumbre.
+        app.tabs[1].input = "un borrador largo que no quiero perder".into();
+        pulsa(&mut app, vec![tecla(egui::Key::W, true, false)]);
+        assert_eq!(app.tabs.len(), 2, "Ctrl+W ha cerrado una conversación con algo escrito");
+        assert_eq!(app.tabs[1].input, "un borrador largo que no quiero perder");
+        // Sin borrador pero con su comando corriendo: tampoco.
+        app.tabs[1].input.clear();
+        app.tabs[1].log.push(ChatMsg::new(true, "para el spooler".into()));
+        let (_tx, rx) = std::sync::mpsc::channel();
+        app.exec_rx = Some((app.tabs[1].uid, String::new(), rx));
+        app.cerrar_conversacion(1);
+        assert_eq!(app.tabs.len(), 2, "se ha cerrado con su comando corriendo: la salida no tendría dónde ir");
+        // Y cuando termina, sí.
+        app.exec_rx = None;
+        app.cerrar_conversacion(1);
+        assert_eq!(app.tabs.len(), 1);
+    }
+
+    #[test]
+    fn cerrar_una_de_arriba_no_cambia_la_que_se_mira() {
+        let mut app = App::new_con(None, false);
+        // CUATRO, Y LA QUE SE MIRA EN MEDIO: con la última, el recorte final al
+        // número de pestañas tapaba el fallo y la prueba pasaba sin el arreglo.
+        for k in 1..4 {
+            app.tabs.push(ChatTab::new(k));
+        }
+        app.tabs_opened = 4;
+        for (k, t) in app.tabs.iter_mut().enumerate() {
+            t.title = format!("conversación {k}");
+            t.log.push(ChatMsg::new(true, "x".into()));
+        }
+        app.tab = 2;
+        app.cerrar_conversacion(0);
+        assert_eq!(app.tabs[app.tab].title, "conversación 2", "cerrar otra ha cambiado la que se mira");
+    }
+
+    #[test]
+    fn el_tab_en_el_buscador_no_ejecuta_la_orden_de_la_caja() {
+        // Con «/clear» en la caja, un Tab en el buscador elegía la orden de la
+        // paleta de debajo y vaciaba la conversación. Aquí con «/model», que no
+        // borra nada si la prueba falla.
+        let _t = crate::layout::turno_del_acento();
+        let _i = i18n::turno_del_idioma();
+        let mut app = App::new_con(None, false);
+        app.view = View::TerminalIa;
+        app.tabs[0].input = "/model".into();
+        let tab = egui::Event::Key {
+            key: egui::Key::Tab,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let _ = ventana_con(&mut app, |k| match k {
+            2 => vec![tecla(egui::Key::K, true, false)],
+            3 => vec![tab.clone()],
+            _ => vec![],
+        });
+        assert!(app.buscador.abierto);
+        assert_eq!(app.tabs[0].input, "/model", "el Tab del buscador ha ejecutado la paleta de la caja");
+    }
+
+    #[test]
+    fn el_tab_no_saca_el_foco_del_buscador() {
+        // Lo que se escribe después de un Tab sigue yendo a la búsqueda. Sin
+        // quitarlo, egui pasa el foco al siguiente campo —la caja—, y lo que se
+        // tecleaba como búsqueda acababa escrito en la conversación.
+        let _t = crate::layout::turno_del_acento();
+        let _i = i18n::turno_del_idioma();
+        let mut app = App::new_con(None, false);
+        app.view = View::TerminalIa;
+        let tab = egui::Event::Key {
+            key: egui::Key::Tab,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let _ = ventana_con(&mut app, |k| match k {
+            // El Tab, DOS fotogramas después de abrir: egui solo acepta que un
+            // campo se quede el Tab cuando ya tenía el foco en el fotograma
+            // anterior. Uno de por medio es más rápido de lo que pulsa nadie.
+            1 => vec![tecla(egui::Key::K, true, false)],
+            3 => vec![tab.clone()],
+            4 => vec![egui::Event::Text("disco".into())],
+            _ => vec![],
+        });
+        assert_eq!(app.buscador.texto, "disco", "tras un Tab, lo tecleado no va a la búsqueda");
+        assert!(app.tabs[0].input.is_empty(), "lo tecleado en el buscador ha acabado en la caja");
+    }
+
+    #[test]
+    fn con_la_hoja_de_atajos_encima_la_paleta_de_la_caja_no_coge_teclas() {
+        let _t = crate::layout::turno_del_acento();
+        let _i = i18n::turno_del_idioma();
+        let mut app = App::new_con(None, false);
+        app.view = View::TerminalIa;
+        app.tabs[0].input = "/model".into();
+        app.hoja_abierta = true;
+        let tab = egui::Event::Key {
+            key: egui::Key::Tab,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let _ = ventana_con(&mut app, |k| if k == 3 { vec![tab.clone()] } else { vec![] });
+        assert_eq!(app.tabs[0].input, "/model", "con la hoja encima, el Tab ha ejecutado la paleta de la caja");
     }
 
     fn pulsa_y_teclas(app: &mut App, ev: Vec<egui::Event>) {

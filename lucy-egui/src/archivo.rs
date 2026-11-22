@@ -74,9 +74,28 @@ impl Archivo {
 
     /// El archivo del directorio dado. Si no existe todavía, empieza vacío; si el
     /// índice no se entiende, se reconstruye leyendo los ficheros que haya.
+    ///
+    /// ── Y LO QUE ESTÁ EN DISCO Y NO EN EL ÍNDICE, TAMBIÉN ──────────────────────
+    ///
+    /// Reabrir una conversación la saca del índice en el acto (`saca`), y hasta el
+    /// siguiente guardado de eframe —cada treinta segundos— la lista de abiertas
+    /// de `app.ron` todavía no la tiene. Si la aplicación moría en ese hueco, al
+    /// arrancar no estaba en ninguna de las dos listas: el fichero seguía en disco
+    /// y nada lo enseñaba. Lo encontró la revisión de la fase 2. Ahora un fichero
+    /// que el índice no nombra se lee y se lista; si resulta que está abierta, el
+    /// lateral ya no la repite (`lateral::entradas`).
+    ///
+    /// Lee solo los que faltan: los del índice no se abren.
     pub fn abre(dir: PathBuf) -> Self {
         let mut a = Self { dir: Some(dir), fichas: Vec::new(), memoria: Vec::new() };
-        a.fichas = a.lee_indice().unwrap_or_else(|| a.reconstruye());
+        a.fichas = match a.lee_indice() {
+            Some(mut f) => {
+                let sueltas = a.reconstruye_salvo(&f);
+                f.extend(sueltas);
+                f
+            }
+            None => a.reconstruye_salvo(&[]),
+        };
         a.ordena();
         a
     }
@@ -172,9 +191,10 @@ impl Archivo {
         v.get("fichas")?.as_array()?.iter().map(ficha_de).collect()
     }
 
-    /// Sin índice —borrado, de otra versión, a medio escribir—, la lista sale de
-    /// los ficheros. Lo que no se entienda se deja donde está y no se lista.
-    fn reconstruye(&self) -> Vec<Ficha> {
+    /// Las fichas de los ficheros que no están en `conocidas`. Sin índice
+    /// —borrado, de otra versión, a medio escribir— son todas. Lo que no se
+    /// entienda se deja donde está y no se lista.
+    fn reconstruye_salvo(&self, conocidas: &[Ficha]) -> Vec<Ficha> {
         let Some(dir) = &self.dir else { return Vec::new() };
         let Ok(entradas) = std::fs::read_dir(dir) else { return Vec::new() };
         entradas
@@ -183,6 +203,10 @@ impl Archivo {
             .filter(|p| {
                 p.extension().is_some_and(|x| x == "json")
                     && p.file_name().is_some_and(|n| n != "indice.json")
+                    && !p
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .is_some_and(|s| conocidas.iter().any(|f| f.id == s))
             })
             .filter_map(|p| {
                 let v: serde_json::Value =
@@ -346,6 +370,22 @@ mod tests {
         assert!(!d.join("q.json").exists(), "el fichero sigue ahí");
         assert!(a.fichas().is_empty());
         assert!(Archivo::abre(d.clone()).fichas().is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn una_reabierta_que_no_llego_a_app_ron_vuelve_a_salir_al_arrancar() {
+        // La reabierta sale del índice en el acto; si la aplicación muere antes
+        // de que eframe guarde, al arrancar no estaba en ninguna lista.
+        let d = dir_de_prueba("reabierta-perdida");
+        let mut a = Archivo::abre(d.clone());
+        a.guarda(ficha("r", 1), &tab("r", 4)).unwrap();
+        a.guarda(ficha("s", 2), &tab("s", 2)).unwrap();
+        a.saca("r").unwrap();
+        let otra = Archivo::abre(d.clone());
+        let ids: Vec<&str> = otra.fichas().iter().map(|f| f.id.as_str()).collect();
+        assert!(ids.contains(&"r"), "la reabierta se ha perdido: {ids:?}");
+        assert_eq!(ids.len(), 2, "alguna sale dos veces: {ids:?}");
         let _ = std::fs::remove_dir_all(&d);
     }
 

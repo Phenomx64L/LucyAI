@@ -9517,34 +9517,34 @@ impl App {
                     ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                 }
 
-                // EL TÍTULO, CENTRADO EN LA BARRA y no detrás de lo de la izquierda:
-                // así no se mueve al plegar el lateral. Solo en la conversación; las
-                // pantallas de datos llevan su propio título debajo.
-                if self.view == View::TerminalIa {
-                    let t = &self.tabs[self.tab];
-                    let titulo = if t.log.is_empty() {
-                        i18n::tr("Conversación nueva").to_string()
-                    } else {
-                        t.title.clone()
-                    };
-                    let color = theme::txt2();
-                    let mut job = egui::text::LayoutJob::simple_singleline(
-                        titulo,
-                        theme::fuente(theme::Peso::Medio, theme::FS_BODY),
-                        color,
-                    );
-                    job.wrap = egui::text::TextWrapping::truncate_at_width(
-                        (bar.width() - 2.0 * 190.0).max(80.0),
-                    );
-                    let galera = ui.fonts(|f| f.layout_job(job));
-                    let pos = bar.center() - galera.size() / 2.0;
-                    ui.painter().galley(pos, galera, color);
-                }
-
+                // LO DE LOS LADOS PRIMERO, Y EL TÍTULO DESPUÉS, en el hueco que dejan.
+                // Antes el título se recortaba dejando 190 px fijos a cada lado, y
+                // a la derecha, con el botón del plan, hay más: en una ventana de
+                // 900 el final del título quedaba debajo del botón (revisión de la
+                // fase 2). Ahora se mide lo que ocupó cada lado.
+                let mut izq = bar.left();
+                let mut der = bar.right();
+                let pantalla = ctx.screen_rect();
+                // La caja de escribir, y con ella su línea de debajo, se ve en la
+                // conversación y con Lucy acoplada. Si no se ve, lo que lleva esa
+                // línea y es de todo el programa —el modo privado, el modo fijado,
+                // el automático— sale aquí: la barra de estado que lo decía en
+                // todas las vistas ya no existe.
+                let caja_visible = self.view == View::TerminalIa
+                    || carril_lucy::carril_derecho(
+                        self.view,
+                        pantalla.width(),
+                        pantalla.height(),
+                        self.ws_plegado,
+                        true,
+                        self.lucy_plegada,
+                    ) == carril_lucy::Derecha::Lucy;
                 ui.horizontal_centered(|ui| {
                     if self.lateral_plegado {
-                        // Plegado, la barra recoge lo que el lateral llevaba arriba:
-                        // el botón para volver a abrirlo y la marca.
+                        // Plegado, la barra recoge lo que el lateral llevaba arriba
+                        // —el botón para volver a abrirlo y la marca— y lo que
+                        // llevaba abajo: los avisos y el estado del equipo, que si
+                        // no, con el lateral plegado no se veían en ningún sitio.
                         if ghost_icon(ui, icons::Icon::ChevronRight)
                             .on_hover_text(i18n::tr("Mostrar el lateral"))
                             .clicked()
@@ -9557,6 +9557,9 @@ impl App {
                                 .color(theme::acc())
                                 .font(theme::fuente(theme::Peso::Fuerte, theme::FS_BODY)),
                         );
+                        ui.add_space(8.0);
+                        self.estado_compacto(ui);
+                        izq = ui.min_rect().right();
                     }
                     right(ui, 30.0, |ui| {
                         self.window_buttons(ui);
@@ -9567,8 +9570,39 @@ impl App {
                             ui.add_space(8.0);
                             self.boton_del_plan(ui);
                         }
+                        if !caja_visible {
+                            ui.add_space(8.0);
+                            self.marcas_de_la_barra(ui);
+                        }
+                        der = ui.min_rect().left();
                     });
                 });
+
+                // EL TÍTULO, CENTRADO EN LA BARRA y no detrás de lo de la izquierda:
+                // así no se mueve al plegar el lateral. Solo en la conversación; las
+                // pantallas de datos llevan su propio título debajo. Cabe lo que deja
+                // el lado más ocupado, a los dos lados, para seguir centrado.
+                if self.view == View::TerminalIa {
+                    let hueco = 2.0 * (bar.center().x - izq).min(der - bar.center().x) - 24.0;
+                    if hueco >= 60.0 {
+                        let t = &self.tabs[self.tab];
+                        let titulo = if t.log.is_empty() {
+                            i18n::tr("Conversación nueva").to_string()
+                        } else {
+                            t.title.clone()
+                        };
+                        let color = theme::txt2();
+                        let mut job = egui::text::LayoutJob::simple_singleline(
+                            titulo,
+                            theme::fuente(theme::Peso::Medio, theme::FS_BODY),
+                            color,
+                        );
+                        job.wrap = egui::text::TextWrapping::truncate_at_width(hueco);
+                        let galera = ui.fonts(|f| f.layout_job(job));
+                        let pos = bar.center() - galera.size() / 2.0;
+                        ui.painter().galley(pos, galera, color);
+                    }
+                }
             });
 
         // ── ficheros soltados en la ventana ──────────────────────────────────
@@ -9900,48 +9934,56 @@ impl App {
     /// caja. Son de la conversación que se está escribiendo, así que van debajo de
     /// ella. Solo lo que tiene algo que decir: el gasto siempre, lo demás cuando
     /// está encendido o cuando avisa.
-    fn linea_de_la_caja(&self, ui: &mut egui::Ui) {
+    fn linea_de_la_caja(&self, ui: &mut egui::Ui, completo: bool) {
         let t = &self.tabs[self.tab];
         ui.add_space(4.0);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 12.0;
-            let pequena = |texto: String, color: egui::Color32| {
-                egui::RichText::new(texto).size(theme::FS_CAPTION).color(color)
+        // ── SE PARTE EN DOS FILAS SI NO CABE, Y LO QUE MÁS IMPORTA VA PRIMERO ──
+        //
+        // Iba en una fila sin partir, de derecha a izquierda. En el carril de Lucy
+        // —320 px a 900 de ventana— no cabía, y lo primero que se salía por la
+        // izquierda era «privado», el último en pintarse. Lo midió la revisión de
+        // la fase 2. Ahora la fila se parte, cada marca entera, y el orden es el
+        // de importancia: el modo privado, el fijado, el automático, la ventana y
+        // el gasto.
+        //
+        // DE IZQUIERDA A DERECHA, y no de derecha a izquierda con salto: así, en
+        // egui 0.29 la segunda fila no se pintaba (medido en el carril a 320).
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(12.0, 2.0);
+            let pequena = |ui: &mut egui::Ui, texto: String, color: egui::Color32, mono: bool| {
+                let mut rt = egui::RichText::new(texto).size(theme::FS_CAPTION).color(color);
+                if mono {
+                    rt = rt.monospace();
+                }
+                ui.add(egui::Label::new(rt).extend())
             };
-            match t.coste {
-                Some(c) => {
-                    ui.label(
-                        pequena(lucy_core::pricing::fmt_usd(c), if c > 0.0 { theme::txt3() } else { theme::faint() })
-                            .monospace(),
-                    )
-                    .on_hover_text(i18n::trf(
-                        "{ent} tokens de entrada, {sal} de salida en esta terminal",
-                        &[("ent", &t.tokens_in.to_string()), ("sal", &t.tokens_out.to_string())],
-                    ));
-                }
-                None => {
-                    ui.label(pequena(i18n::tr("coste n/d").to_string(), theme::faint()))
-                        .on_hover_text(i18n::tr("Este modelo no tiene precio en el catálogo"));
-                }
+            if self.privacy {
+                pequena(ui, i18n::tr("privado").to_string(), theme::acc(), false).on_hover_text(i18n::tr(
+                    "Modo privacidad: nada sale de este equipo. Solo modelos locales de Ollama. Se apaga con /privacy.",
+                ));
+            }
+            if let Some(p) = &self.preset {
+                pequena(ui, i18n::trf("modo {p}", &[("p", p)]), theme::acc(), false).on_hover_text(i18n::tr(
+                    "Un skill fijado enmarca todas las respuestas. Se quita con /preset clear.",
+                ));
             }
             if t.auto {
                 let (usados, tope) = (t.loops, self.max_loops);
-                ui.label(
-                    pequena(format!("auto {usados}/{tope}"), if usados >= tope { theme::amber() } else { theme::acc() })
-                        .monospace(),
+                pequena(
+                    ui,
+                    format!("auto {usados}/{tope}"),
+                    if usados >= tope { theme::amber() } else { theme::acc() },
+                    true,
                 )
-                .on_hover_text(
-                    "Pasos que Lucy ha encadenado sola en esta orden. Al \
-                     llegar al tope se apaga y sigue aprobando el operador.",
-                );
+                .on_hover_text(i18n::tr(
+                    "Pasos que Lucy ha encadenado sola en esta orden. Al llegar al tope se apaga y sigue aprobando el operador.",
+                ));
             }
             if let Some(r) = t.contexto {
                 if let Some(pct) = r.porcentaje().filter(|p| *p >= 50) {
                     let aviso = pct >= 85 || r.omitidos > 0;
-                    let mut ayuda = i18n::tr(
-                        "Cuánto de la ventana del modelo iba ocupado en el último turno.",
-                    )
-                    .to_string();
+                    let mut ayuda =
+                        i18n::tr("Cuánto de la ventana del modelo iba ocupado en el último turno.").to_string();
                     if r.omitidos > 0 {
                         ayuda.push(' ');
                         ayuda.push_str(&i18n::trf(
@@ -9949,24 +9991,41 @@ impl App {
                             &[("n", &r.omitidos.to_string())],
                         ));
                     }
-                    ui.label(pequena(
+                    pequena(
+                        ui,
                         i18n::trf("ventana {pct} %", &[("pct", &pct.to_string())]),
                         if aviso { theme::amber() } else { theme::txt3() },
-                    ))
+                        false,
+                    )
                     .on_hover_text(ayuda);
                 }
             }
-            if let Some(p) = &self.preset {
-                ui.label(pequena(i18n::trf("modo {p}", &[("p", p)]), theme::acc())).on_hover_text(
-                    "Un skill fijado enmarca todas las respuestas. Se quita con \
-                     /preset clear.",
-                );
+            match t.coste {
+                Some(c) => {
+                    pequena(
+                        ui,
+                        lucy_core::pricing::fmt_usd(c),
+                        if c > 0.0 { theme::txt3() } else { theme::faint() },
+                        true,
+                    )
+                    .on_hover_text(i18n::trf(
+                        "{ent} tokens de entrada, {sal} de salida en esta terminal",
+                        &[("ent", &t.tokens_in.to_string()), ("sal", &t.tokens_out.to_string())],
+                    ));
+                }
+                None => {
+                    pequena(ui, i18n::tr("coste n/d").to_string(), theme::faint(), false)
+                        .on_hover_text(i18n::tr("Este modelo no tiene precio en el catálogo"));
+                }
             }
-            if self.privacy {
-                ui.label(pequena(i18n::tr("privado").to_string(), theme::acc())).on_hover_text(i18n::tr(
-                    "Modo privacidad: nada sale de este equipo. Solo modelos \
-                     locales de Ollama. Se apaga con /privacy.",
-                ));
+            // EL MODELO, EN LA CAJA COMPACTA. La del carril de Lucy no lleva su
+            // selector, y la barra de estado que lo decía en todas las vistas ya no
+            // existe: le escribías a Lucy desde el tablero sin ver quién iba a
+            // contestar. El nombre corto; el entero, al pasar el ratón.
+            if !completo {
+                let nombre = i18n::modelo(lucy_core::models::describe(&self.chat_model)).to_string();
+                let corto = nombre.split(" — ").next().unwrap_or(&nombre).to_string();
+                pequena(ui, corto, theme::txt3(), false).on_hover_text(nombre);
             }
         });
     }
@@ -10085,6 +10144,41 @@ impl App {
         if self.tabs.len() <= 1 || i >= self.tabs.len() {
             return;
         }
+        let t = &self.tabs[i];
+        let titulo = if t.log.is_empty() {
+            i18n::tr("Conversación nueva").to_string()
+        } else {
+            t.title.clone()
+        };
+        // ── LO ESCRITO SIN MANDAR NO SE TIRA ────────────────────────────────
+        //
+        // El archivo guarda el título y los mensajes; el borrador de la caja y los
+        // adjuntos no son ninguna de las dos cosas. Y una conversación sin mensajes
+        // no se archiva. Con Ctrl+W —que en un campo de texto es «borrar la
+        // palabra anterior», así que se pulsa por costumbre— se perdía todo sin
+        // aviso. Lo encontró la revisión de la fase 2.
+        if !t.input.trim().is_empty() || !t.attachments.is_empty() {
+            let m = i18n::trf(
+                "«{t}» tiene algo escrito sin mandar. Mándalo o bórralo antes de cerrarla.",
+                &[("t", &titulo)],
+            );
+            self.di(&m);
+            return;
+        }
+        // ── NI CON UN COMANDO EN VUELO ──────────────────────────────────────
+        //
+        // El comando aprobado corre igual —no hay cómo pararlo—, pero su salida
+        // vuelve a la pestaña por su `uid`, y cerrada no la recoge nadie: el
+        // archivo, que es el rastro de por qué se ejecutó lo que se ejecutó, se
+        // quedaba sin la única orden que cambió la máquina.
+        if self.exec_rx.as_ref().is_some_and(|(uid, _, _)| *uid == t.uid) {
+            let m = i18n::trf(
+                "En «{t}» hay un comando corriendo. Ciérrala cuando termine: su salida se guarda con ella.",
+                &[("t", &titulo)],
+            );
+            self.di(&m);
+            return;
+        }
         if let Err(e) = self.archiva(i) {
             let m = i18n::trf(
                 "No se pudo guardar la conversación al cerrarla ({e}). Sigue abierta.",
@@ -10130,6 +10224,14 @@ impl App {
                 self.gasto_cerradas += x;
             }
             self.tabs.remove(i);
+            // LA QUE SE MIRA NO CAMBIA. Cerrar una de más arriba corre una
+            // posición a todas las de debajo; sin esto, la vista saltaba en
+            // silencio a la siguiente, con su caja y su paso pendiente, y un Intro
+            // ejecutaba lo de otra conversación. Desde el lateral, que ordena por
+            // fecha y no por posición, se llega con un clic en cualquier fila.
+            if i < self.tab {
+                self.tab -= 1;
+            }
             self.tab = self.tab.min(self.tabs.len().saturating_sub(1));
         }
     }
@@ -11763,7 +11865,7 @@ impl App {
         // La paleta se dibuja DESPUÉS del compositor y encima: tiene que quedar
         // por delante del hilo, y en modo inmediato lo último que se pinta es lo
         // que está arriba.
-        self.linea_de_la_caja(ui);
+        self.linea_de_la_caja(ui, completo);
         self.slash_palette(ui);
 
         if let Some(i) = quitar {
@@ -14091,7 +14193,11 @@ impl App {
         let forks = self.tabs[self.tab].ws.forks_running();
 
         // ── pestañas ─────────────────────────────────────────────────────────
-        row_align(ui, 30.0, egui::Align::Center, |ui| {
+        //
+        // EN DOS FILAS SI NO CABEN. Las cinco, con su número, piden unos 446 px y
+        // el panel en su tope de 340 tiene 312 por dentro: la última se salía y el
+        // panel la recortaba (revisión de la fase 2).
+        ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             for t in &visibles {
                 let i = WsTab::ALL.iter().position(|x| x == t).unwrap_or(0);
@@ -14129,33 +14235,36 @@ impl App {
                     self.ws_tab = *t;
                 }
             }
-            // EL INTERRUPTOR DEL DETALLE, a la vista además de en Ctrl+O: un nivel
-            // que solo se cambia con una tecla no lo descubre nadie.
-            right(ui, 26.0, |ui| {
-                let b = egui::Button::new(
-                    egui::RichText::new(i18n::tr("Detalle"))
-                        .size(theme::FS_CAPTION)
-                        .color(if self.detalle { theme::acc() } else { theme::faint() }),
-                )
-                .fill(egui::Color32::TRANSPARENT)
-                .stroke(egui::Stroke::NONE);
-                if ui
-                    .add(b)
-                    .on_hover_text(i18n::tr(
-                        "Enseñar también qué pensó el agente y qué se le mandó: Trace y Prompt (Ctrl+O)",
-                    ))
-                    .clicked()
-                {
-                    self.detalle = !self.detalle;
-                }
-            });
         });
         ui.add_space(4.0);
         ui.separator();
 
-        // ── herramientas: solo cuando hay algo que exportar o limpiar ─────────
-        if !self.tabs[self.tab].ws.is_empty() {
-            row_align(ui, 22.0, egui::Align::Center, |ui| {
+        // ── herramientas ─────────────────────────────────────────────────────
+        //
+        // EL INTERRUPTOR DEL DETALLE, a la izquierda, a la vista además de en
+        // Ctrl+O: un nivel que solo se cambia con una tecla no lo descubre nadie.
+        // Iba al final de la fila de pestañas, y las pestañas ya la llenaban: se
+        // montaba encima de «Artefactos» o salía del panel —y con el detalle
+        // encendido, justo cuando hacía falta para apagarlo—. Limpiar y exportar,
+        // a la derecha, solo cuando hay algo que exportar o limpiar.
+        row_align(ui, 22.0, egui::Align::Center, |ui| {
+            let b = egui::Button::new(
+                egui::RichText::new(i18n::tr("Detalle"))
+                    .size(theme::FS_CAPTION)
+                    .color(if self.detalle { theme::acc() } else { theme::faint() }),
+            )
+            .fill(egui::Color32::TRANSPARENT)
+            .stroke(egui::Stroke::NONE);
+            if ui
+                .add(b)
+                .on_hover_text(i18n::tr(
+                    "Enseñar también qué pensó el agente y qué se le mandó: Trace y Prompt (Ctrl+O)",
+                ))
+                .clicked()
+            {
+                self.detalle = !self.detalle;
+            }
+            if !self.tabs[self.tab].ws.is_empty() {
                 right(ui, 22.0, |ui| {
                     if ghost_icon(ui, icons::Icon::Close).on_hover_text(i18n::tr("Limpiar el workspace")).clicked() {
                         self.tabs[self.tab].ws.reset();
@@ -14178,8 +14287,8 @@ impl App {
                         ui.ctx().copy_text(r);
                     }
                 });
-            });
-        }
+            }
+        });
         ui.add_space(4.0);
 
         let tab = self.ws_tab;
@@ -24903,6 +25012,15 @@ mod las_ocho_vistas {
     /// Lo que pinta Lucy acoplada —el carril de la derecha de las demás
     /// pantallas—, que no es una `View` y `pinta_con` no sabe pintar.
     fn pinta_carril(ancho: f32, alto: f32) -> Vec<(String, egui::Rect, egui::Rect)> {
+        pinta_carril_con(ancho, alto, con_un_paso_pendiente)
+    }
+
+    /// Lo mismo, preparando la `App` con `preparar`.
+    fn pinta_carril_con(
+        ancho: f32,
+        alto: f32,
+        preparar: impl FnOnce(&mut App),
+    ) -> Vec<(String, egui::Rect, egui::Rect)> {
         let _t = crate::layout::turno_del_acento();
         let _i = i18n::turno_del_idioma();
         let idioma_previo = i18n::lang();
@@ -24911,7 +25029,7 @@ mod las_ocho_vistas {
         theme::apply(&ctx);
         let mut app = App::new_con(None, false);
         app.view = View::Dashboard;
-        con_un_paso_pendiente(&mut app);
+        preparar(&mut app);
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(ancho, alto))),
             ..Default::default()
@@ -25173,6 +25291,30 @@ mod las_ocho_vistas {
         // la mano en la caja —que la recupera sola cuando nadie tiene el foco—, el
         // mismo Esc sí rechaza.
         assert_eq!(esc_con_el_foco(false), StepStatus::Error, "Esc desde la caja no rechaza");
+    }
+
+    #[test]
+    fn con_lucy_acoplada_se_ve_el_modelo_y_la_linea_de_la_caja_cabe() {
+        // La caja compacta no lleva el selector de modelo, y la barra de estado
+        // que lo decía ya no existe. Y la línea de debajo, en una fila sin partir,
+        // perdía «privado» por la izquierda a 320 px.
+        let t = pinta_carril_con(320.0, 900.0, |app| {
+            app.privacy = true;
+            app.preset = Some("dns-troubleshoot".into());
+            app.tabs[0].auto = true;
+            app.tabs[0].contexto = Some(lucy_core::turns::Recorte {
+                chars: 90_000,
+                ventana: Some(100_000),
+                ..Default::default()
+            });
+        });
+        let nombre = i18n::modelo(lucy_core::models::describe(DEFAULT_MODEL)).to_string();
+        let corto = nombre.split(" — ").next().unwrap_or(&nombre).to_string();
+        assert!(t.iter().any(|(s, _, _)| *s == corto), "no se ve con qué modelo habla Lucy: {corto}");
+        for aguja in ["privado", "modo dns-troubleshoot", "auto ", "ventana "] {
+            let r = empieza(&t, aguja);
+            assert!(r.left() >= -0.5 && r.right() <= 320.5, "«{aguja}» se sale del carril: {r:?}");
+        }
     }
 
     #[test]

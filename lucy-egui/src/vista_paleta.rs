@@ -50,8 +50,16 @@ impl App {
         // Enter se atrapa aquí porque con la paleta abierta es lo que espera
         // cualquiera: elegir de la lista, no mandar `/kg` como si fuera una
         // pregunta. El compositor lo mira DESPUÉS y ya no lo encuentra.
+        //
+        // CON EL BUSCADOR O LA HOJA DE ATAJOS ENCIMA, LAS TECLAS NO SON SUYAS: la
+        // paleta se pinta aunque la caja no tenga el foco, y elegía y ejecutaba
+        // una orden con lo que se tecleaba en lo de encima.
+        let teclas = !self.buscador.abierto && !self.hoja_abierta;
         let sel = &mut self.slash_sel;
         ui.input_mut(|i| {
+            if !teclas {
+                return;
+            }
             if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) {
                 *sel = (*sel + 1) % hits.len();
             }
@@ -64,10 +72,12 @@ impl App {
         let sel = recorta_sel(*sel, hits.len());
         self.slash_sel = sel;
         let mut elegido: Option<&str> = None;
-        if ui.input_mut(|i| {
-            i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
-                || i.consume_key(egui::Modifiers::NONE, egui::Key::Tab)
-        }) {
+        if teclas
+            && ui.input_mut(|i| {
+                i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
+                    || i.consume_key(egui::Modifiers::NONE, egui::Key::Tab)
+            })
+        {
             elegido = Some(hits[sel].0);
         }
 
