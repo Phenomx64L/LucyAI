@@ -253,10 +253,10 @@ macro_rules! f {
 /// El orden no es estético: lo exige la búsqueda binaria, y hay un test que lo
 /// vigila y dice dónde se ha roto.
 ///
-/// LOS NOMBRES PROPIOS NO SE TRADUCEN. NexShell, Log Viewer y Terminal IA son
-/// partes de Lucy con nombre, no descripciones, así que no están en esta tabla:
-/// `tr` devuelve el español, que es lo que se quiere. Que falten es la decisión,
-/// no un olvido.
+/// LOS NOMBRES PROPIOS NO SE TRADUCEN: «Lucy» está en la tabla con el mismo
+/// texto en los cinco idiomas. Las pantallas que antes tenían nombre propio
+/// —NexShell, Terminal IA— pasaron en la fase 3 a llamarse por lo que son
+/// (Terminal, Lucy), y esas sí se traducen.
 pub const FRASES: &[Frase] = &[
     // ── Visor de logs ───────────────────────────────────────────────────────
     f!(
@@ -962,7 +962,6 @@ pub const FRASES: &[Frase] = &[
         "Comparer cet instantané avec la ligne de base",
         "Diese Aufnahme mit der Baseline vergleichen",
     ),
-    f!("Compliance", "Compliance", "Conformidade", "Conformité", "Compliance"),
     f!(
         "Comprobación",
         "Check",
@@ -1099,6 +1098,7 @@ pub const FRASES: &[Frase] = &[
         "Kristalle und Muster",
     ),
     f!("Crítico", "Critical", "Crítico", "Critique", "Kritisch"),
+    f!("Cumplimiento", "Compliance", "Conformidade", "Conformité", "Compliance"),
     f!(
         "Cumplimiento CIS",
         "CIS compliance",
@@ -1531,11 +1531,11 @@ pub const FRASES: &[Frase] = &[
         "Die Fernabfrage (`get_remote_health_windows` / `_linux`)",
     ),
     f!(
-        "El terminal de este equipo no arrancó: NexShell local no está disponible.",
-        "This machine's terminal did not start: local NexShell is unavailable.",
-        "O terminal deste equipamento não arrancou: o NexShell local não está disponível.",
-        "Le terminal de cette machine n'a pas démarré : NexShell local n'est pas disponible.",
-        "Das Terminal dieses Rechners ist nicht gestartet: lokales NexShell ist nicht verfügbar.",
+        "El terminal de este equipo no arrancó: la pantalla Terminal no está disponible.",
+        "This machine's terminal did not start: the Terminal screen is unavailable.",
+        "O terminal deste equipamento não arrancou: o ecrã Terminal não está disponível.",
+        "Le terminal de cette machine n'a pas démarré : l'écran Terminal n'est pas disponible.",
+        "Das Terminal dieses Rechners ist nicht gestartet: die Ansicht Terminal ist nicht verfügbar.",
     ),
     f!(
         "El turno terminó sin respuesta. Puedes pedirla otra vez.",
@@ -3244,6 +3244,7 @@ pub const FRASES: &[Frase] = &[
         "Jetzt reflektieren",
     ),
     f!("Reflexión", "Reflection", "Reflexão", "Réflexion", "Reflexion"),
+    f!("Registro", "Log", "Registo", "Journal", "Protokoll"),
     f!(
         "Reglas que aplico siempre:\n\n{lista}\n\nPara añadir una: `/principio en producción avisa antes de reiniciar un servicio`.",
         "Rules I always apply:\n\n{lista}\n\nTo add one: `/principio in production warn before restarting a service`.",
@@ -3556,6 +3557,7 @@ pub const FRASES: &[Frase] = &[
         "Thème : **{tema}**.",
         "Design: **{tema}**.",
     ),
+    f!("Terminal", "Terminal", "Terminal", "Terminal", "Terminal"),
     f!("Terminales", "Terminals", "Terminais", "Terminaux", "Terminals"),
     f!(
         "Todavía no hay nada en el núcleo. Pon aquí lo que Lucy tenga que saber siempre, o súbelo desde una memoria.",
@@ -3800,7 +3802,6 @@ pub const FRASES: &[Frase] = &[
     f!("Ver las alertas", "Show alerts", "Ver os alertas", "Voir les alertes", "Warnungen anzeigen"),
     f!("Ver sus logs", "View its logs", "Ver os seus logs", "Voir ses logs", "Logs ansehen"),
     f!("Versión", "Version", "Versão", "Version", "Version"),
-    f!("Visor de logs", "Log viewer", "Visor de logs", "Journaux", "Log-Ansicht"),
     f!(
         "Volver a abrir el carril del agente",
         "Reopen the agent rail",

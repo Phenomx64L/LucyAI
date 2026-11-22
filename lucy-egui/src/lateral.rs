@@ -585,7 +585,7 @@ impl App {
         ));
         if self.pty.is_none() {
             ui.label(egui::RichText::new("✕ PTY").size(theme::FS_CAPTION).color(theme::amber()))
-                .on_hover_text(i18n::tr("El terminal de este equipo no arrancó: NexShell local no está disponible."));
+                .on_hover_text(i18n::tr("El terminal de este equipo no arrancó: la pantalla Terminal no está disponible."));
         }
     }
 
@@ -670,7 +670,7 @@ impl App {
             if self.pty.is_none() {
                 ui.label(egui::RichText::new("✕ PTY").size(theme::FS_CAPTION).color(theme::amber()))
                     .on_hover_text(i18n::tr(
-                        "El terminal de este equipo no arrancó: NexShell local no está disponible.",
+                        "El terminal de este equipo no arrancó: la pantalla Terminal no está disponible.",
                     ));
             }
         });
@@ -877,6 +877,14 @@ mod tests {
         assert!(y("los servicios") < y("Antes") && y("Antes") < y("la vieja"));
         assert!(y("la vieja") < y("Este equipo"), "las herramientas no van debajo");
         assert!(y("Este equipo") < y("Dashboard") && y("Dashboard") < y("Configuración"));
+        // LOS NOMBRES DE LA FASE 3: cada pantalla por lo que es. «NexShell» era el
+        // terminal y «Terminal IA» la conversación, al revés de lo que decían.
+        for nuevo in ["Terminal", "Registro", "Cumplimiento"] {
+            assert!(textos.iter().any(|(s, _)| s == nuevo), "el lateral no dice «{nuevo}»");
+        }
+        for viejo in ["NexShell", "Visor de logs", "Compliance", "Terminal IA"] {
+            assert!(!textos.iter().any(|(s, _)| s == viejo), "el lateral sigue diciendo «{viejo}»");
+        }
         // La vacía sale como lo que es, no como «Terminal 2».
         assert!(textos.iter().any(|(s, _)| s == "Conversación nueva"));
         assert!(!textos.iter().any(|(s, _)| s.starts_with("Terminal 2")));

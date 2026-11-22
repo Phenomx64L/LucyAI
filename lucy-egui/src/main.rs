@@ -344,17 +344,26 @@ impl View {
     /// Viewer» y el encabezado de esa misma pantalla, «Log-Ansicht». Ahora las dos
     /// usan la misma clave.
     ///
-    /// «Dashboard» y «Compliance» se quedan como están y no es un descuido: las
-    /// dos están en la tabla, y su traducción al español es la palabra en inglés
-    /// porque es la que se usa. En portugués, francés y alemán sí cambian.
+    /// «Dashboard» se queda como está y no es un descuido: está en la tabla, y su
+    /// traducción al español es la palabra en inglés porque es la que se usa. En
+    /// portugués, francés y alemán sí cambia.
+    ///
+    /// ── LOS NOMBRES DE LA FASE 3 (22-NOV-2026) ─────────────────────────────────
+    ///
+    /// Hay dos «terminales» y ninguna era lo que su nombre decía a un recién
+    /// llegado: «Terminal IA» era la conversación y «NexShell» el terminal. La
+    /// auditoría UI/UX propuso, y el dueño del producto aprobó: la conversación es
+    /// Lucy; NexShell, Terminal; Visor de logs, Registro; Compliance,
+    /// Cumplimiento. Los nombres internos (`View::TerminalIa`, `View::NexShell`…)
+    /// no cambian: son código, no pantalla.
     fn label(self) -> &'static str {
         i18n::tr(match self {
             View::Dashboard => "Dashboard",
-            View::TerminalIa => "Terminal IA",
-            View::NexShell => "NexShell",
-            View::LogViewer => "Visor de logs",
+            View::TerminalIa => "Lucy",
+            View::NexShell => "Terminal",
+            View::LogViewer => "Registro",
             View::Inventario => "Inventario",
-            View::Compliance => "Compliance",
+            View::Compliance => "Cumplimiento",
             View::Memoria => "Memoria",
             View::Configuracion => "Configuración",
         })
@@ -374,11 +383,11 @@ impl View {
     fn titulo(self) -> &'static str {
         i18n::tr(match self {
             View::Dashboard => "Dashboard de sistema",
-            View::TerminalIa => "Terminal IA",
-            View::NexShell => "NexShell",
-            View::LogViewer => "Visor de logs",
+            View::TerminalIa => "Lucy",
+            View::NexShell => "Terminal",
+            View::LogViewer => "Registro",
             View::Inventario => "Inventario",
-            View::Compliance => "Compliance",
+            View::Compliance => "Cumplimiento",
             View::Memoria => "Memoria",
             View::Configuracion => "Configuración",
         })
