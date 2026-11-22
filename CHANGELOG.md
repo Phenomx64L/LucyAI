@@ -74,6 +74,71 @@ arriba y ninguna abajo, siete atajos de teclado donde no había ninguno, un busc
 Ctrl+K, y el panel de la derecha solo cuando tiene algo que enseñar. Con una
 conversación sin plan, la conversación pasa del 54 % de la ventana al 85 %.
 
+Y **la letra**: el tema claro se veía negro y pesado por cómo egui pintaba los
+bordes de cada letra, no por la fuente. Se corrige con un ajuste por tema, y la
+interfaz pasa a Segoe UI, la de Windows, que eligió el dueño del producto tras
+compararla con Inter y con Segoe UI Variable.
+
+### Fix — el tema claro se veía negro y pesado, y la letra pasa a Segoe UI
+
+Al usar el tema claro, el dueño del producto vio la letra «en negro, muy oscuro» y
+«extraña», y pidió una tipografía «neutra pero limpia» para los dos temas.
+
+**La causa principal no era la fuente, era cómo se pinta.** egui 0.29.1 sube cada
+letra a la tarjeta gráfica reforzando sus bordes con una constante —0,55— que su
+propio código dice que se eligió «a ojo». Sobre fondo oscuro ese refuerzo compensa
+que el texto claro se vea flaco; sobre fondo claro engorda y ennegrece el texto
+oscuro. Medido: con la misma tinta en los dos temas, en el claro los trazos
+verticales salían con un borde oscuro que en el oscuro no existe. Las versiones
+nuevas de egui lo resolvieron con un ajuste por tema; Lucy lo hace ya, con una
+copia parcheada de la pieza de egui que sube las letras (`vendor/egui_glow` en
+`lucy-native-proto`, con un `LUCY.md` que explica el parche). En claro, la cobertura tal cual; en oscuro, la de siempre. Al cambiar de
+tema con la aplicación abierta, el atlas de letras se vuelve a subir solo:
+comprobado midiendo la misma zona antes y después, igual al cuarto decimal.
+
+**Con el pintado ya corregido, la fuente.** Se compararon tres candidatas en un
+banco de pruebas con el mismo egui y los colores de los dos temas: Inter, la de
+ahora; Segoe UI, la de la interfaz de Windows; y Segoe UI Variable, la de Windows
+11. A igual tamaño, Segoe UI lleva un 30 % menos de tinta que Inter, es más
+abierta, y es la que el operador ve en el resto de su Windows. La eligió el dueño
+del producto. Segoe UI Variable se descartó porque egui solo puede usar el peso
+normal de un fichero variable.
+
+Segoe UI no se puede redistribuir, así que se lee de `C:\Windows\Fonts`, en sus
+tres pesos: Regular, Semibold y Bold. Inter sigue dentro del ejecutable, detrás de
+cada peso, para los glifos que Segoe no trae y para un equipo sin Segoe. Y ahora
+su licencia va también como fichero aparte en los instaladores.
+
+**Lo que destapó el cambio: el código en línea flotaba.** Con Segoe, `tasklist`
+dentro de una respuesta quedaba hasta 4,7 px por encima de las palabras de al lado.
+Dos causas, las dos de cómo egui coloca trozos de fuentes distintas en una misma
+línea:
+
+- Centra cada trozo según su propia fuente, y Segoe guarda mucho hueco arriba para
+  las tildes de las mayúsculas. Se sube la letra de Segoe lo que le sobra, medido
+  de los propios ficheros; de paso, el texto de los botones queda centrado de
+  verdad en su caja.
+- Cuando un trozo de código abre línea, egui le da la altura de fila de su fuente,
+  más baja que la del texto. El hilo pinta ahora su código en una monoespaciada
+  con la misma fila que su texto. Solo en el hilo: el terminal y el registro
+  conservan su densidad. Efecto secundario: un bloque de código dentro de una
+  respuesta sale con más aire entre líneas.
+
+En la aplicación, las dos líneas base caen ahora en el mismo píxel.
+
+**Qué garantía tiene.** 428 pruebas en el shell y 4 en la copia de egui_glow. Hay
+pruebas que comprueban:
+
+- que cada fotograma pide el refuerzo del tema que se ve;
+- que los tres pesos son Segoe con Inter detrás;
+- que el código en línea cae en la línea base del texto, en veinte anchos de
+  párrafo distintos para que el corte caiga en sitios distintos;
+- que la conversación de verdad pinta su código en la familia del hilo.
+
+Trece mutaciones, y cada una tira su prueba. Tres sobrevivieron al principio: la
+prueba pintaba a 150 % y el error que metían cabía en un píxel físico. Ahora mide
+a escala 8.
+
 ### Feat — la cara, fase 2: el armazón
 
 La tercera fase del plan de
