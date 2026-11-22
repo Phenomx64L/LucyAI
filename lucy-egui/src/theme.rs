@@ -1582,6 +1582,10 @@ const FAMILIA_MEDIO: &str = "lucy-medio";
 const FAMILIA_FUERTE: &str = "lucy-fuerte";
 /// La monoespaciada del hilo. Ver `estilo_del_hilo`.
 const FAMILIA_MONO_HILO: &str = "lucy-mono-hilo";
+/// El texto del hilo, con su interlineado. Ver `estilo_del_hilo`.
+const FAMILIA_HILO: &str = "lucy-hilo";
+/// La negrita y los títulos del hilo, con grosor de verdad. Ver `estilo_del_hilo`.
+const FAMILIA_HILO_FUERTE: &str = "lucy-hilo-fuerte";
 
 /// El estilo del hilo de la conversación, que es lo único que pinta Markdown: el
 /// texto a `FS_LECTURA` y el código en su familia propia.
@@ -1599,11 +1603,25 @@ const FAMILIA_MONO_HILO: &str = "lucy-mono-hilo";
 /// registro y la tarjeta de aprobación siguen con la monoespaciada de siempre, que
 /// es densa a propósito. Lo que cambia con ello: un bloque de código dentro del
 /// hilo sale con más aire entre líneas.
+///
+/// ── EL INTERLINEADO Y LA NEGRITA DEL HILO ───────────────────────────────────
+///
+/// El texto va en su propia familia con `INTERLINEA_HILO` (1,55), y la negrita y
+/// los títulos del Markdown en otra, con el Semibold. Lo segundo necesita la copia
+/// parcheada de `egui_commonmark_backend` (`vendor/…/LUCY.md`): en egui 0.29
+/// `strong()` solo cambia el color, y la negrita no pesaba más que el texto.
 pub fn estilo_del_hilo(estilo: &mut egui::Style) {
-    estilo.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(FS_LECTURA));
+    estilo.text_styles.insert(
+        egui::TextStyle::Body,
+        egui::FontId::new(FS_LECTURA, egui::FontFamily::Name(FAMILIA_HILO.into())),
+    );
     estilo.text_styles.insert(
         egui::TextStyle::Monospace,
         egui::FontId::new(FS_FOOTNOTE, egui::FontFamily::Name(FAMILIA_MONO_HILO.into())),
+    );
+    estilo.text_styles.insert(
+        egui::TextStyle::Name("strong".into()),
+        egui::FontId::new(FS_LECTURA, egui::FontFamily::Name(FAMILIA_HILO_FUERTE.into())),
     );
 }
 
@@ -1632,6 +1650,12 @@ pub fn estilo_del_hilo(estilo: &mut egui::Style) {
 /// que `linea` reserva sitio en todas las tarjetas de altura fija, así que lo que
 /// estaba presupuestado con `linea` sigue cabiendo por construcción.
 pub const INTERLINEA: f32 = 1.4;
+
+/// El interlineado del HILO: más aire que la interfaz, porque es lo único que se
+/// lee de corrido. Es el que pedía el plan de la auditoría («cuerpo del hilo: 15,
+/// interlínea 1,55»); se quedó en 1,4 hasta la verificación del 22-nov-2026. Lo
+/// usan las familias del hilo (`estilo_del_hilo`), no los controles.
+pub const INTERLINEA_HILO: f32 = 1.55;
 
 /// Los bytes de una fuente con el hueco entre líneas puesto para que la fila
 /// mida `interlinea` cuerpos, y cuánto hay que bajar la línea base para que el
@@ -1832,9 +1856,9 @@ fn carga_las_fuentes(ctx: &egui::Context) {
 
     // Con el interlineado de la interfaz puesto; si el fichero no se deja, tal
     // cual —un texto algo más apretado es mejor que una aplicación sin letras—.
-    let con_aire = |nombre: &str, bytes: std::borrow::Cow<'static, [u8]>| -> FontData {
+    let con_aire = |nombre: &str, bytes: std::borrow::Cow<'static, [u8]>, interlinea: f32| -> FontData {
         let sube = subida_para_el_codigo(&bytes, mono_bytes.as_deref());
-        match con_interlinea(&bytes, INTERLINEA) {
+        match con_interlinea(&bytes, interlinea) {
             Some((copia, baja)) => FontData::from_owned(copia).tweak(egui::FontTweak {
                 baseline_offset_factor: baja - sube,
                 ..Default::default()
@@ -1855,22 +1879,32 @@ fn carga_las_fuentes(ctx: &egui::Context) {
         }
     };
 
+    // Las tres de la interfaz, y las dos del hilo —texto y negrita— con su
+    // interlineado: `(peso en SEGOE/INTER, familia, interlineado, sufijo)`.
     let mut sin_segoe = Vec::new();
-    for (((segoe, ruta), (inter, bytes)), familia) in SEGOE.iter().zip(INTER.iter()).zip([
-        FontFamily::Proportional,
-        FontFamily::Name(FAMILIA_MEDIO.into()),
-        FontFamily::Name(FAMILIA_FUERTE.into()),
-    ]) {
+    for (i, familia, interlinea, sufijo) in [
+        (0, FontFamily::Proportional, INTERLINEA, ""),
+        (1, FontFamily::Name(FAMILIA_MEDIO.into()), INTERLINEA, ""),
+        (2, FontFamily::Name(FAMILIA_FUERTE.into()), INTERLINEA, ""),
+        (0, FontFamily::Name(FAMILIA_HILO.into()), INTERLINEA_HILO, "-hilo"),
+        (1, FontFamily::Name(FAMILIA_HILO_FUERTE.into()), INTERLINEA_HILO, "-hilo"),
+    ] {
+        let ((segoe, ruta), (inter, bytes)) = (SEGOE[i], INTER[i]);
+        let (segoe, inter) = (format!("{segoe}{sufijo}"), format!("{inter}{sufijo}"));
         let mut cadena = Vec::new();
         match std::fs::read(ruta) {
             Ok(b) => {
-                fonts.font_data.insert((*segoe).into(), con_aire(segoe, b.into()));
-                cadena.push((*segoe).to_string());
+                fonts.font_data.insert(segoe.clone(), con_aire(&segoe, b.into(), interlinea));
+                cadena.push(segoe);
             }
-            Err(_) => sin_segoe.push(*ruta),
+            Err(_) => {
+                if !sin_segoe.contains(&ruta) {
+                    sin_segoe.push(ruta);
+                }
+            }
         }
-        fonts.font_data.insert((*inter).into(), con_aire(inter, std::borrow::Cow::Borrowed(*bytes)));
-        cadena.push((*inter).to_string());
+        fonts.font_data.insert(inter.clone(), con_aire(&inter, std::borrow::Cow::Borrowed(bytes), interlinea));
+        cadena.push(inter);
         cadena.extend(respaldo.iter().cloned());
         // LAS TRES FAMILIAS SE REGISTRAN SIEMPRE, cargue lo que cargue: pedir una
         // familia con nombre que egui no conoce es un pánico en mitad del
@@ -1894,7 +1928,7 @@ fn carga_las_fuentes(ctx: &egui::Context) {
         fonts.families.get(&FontFamily::Monospace).cloned().unwrap_or_default();
     if let Some((nombre, bytes)) = mono {
         let del_hilo = format!("{nombre}-hilo");
-        let interlinea = FS_LECTURA * INTERLINEA / FS_FOOTNOTE;
+        let interlinea = FS_LECTURA * INTERLINEA_HILO / FS_FOOTNOTE;
         if let Some((copia, baja)) = con_interlinea(&bytes, interlinea) {
             fonts.font_data.insert(
                 del_hilo.clone(),
@@ -4327,6 +4361,66 @@ mod tests {
             (codigo - texto).abs() <= 1.0 / 8.0 + 0.001,
             "el código en línea cae en {codigo} y el texto en {texto}"
         );
+    }
+
+    #[test]
+    fn el_hilo_se_lee_a_1_55_y_su_negrita_pesa() {
+        // Lo que pedía el plan para el cuerpo del hilo y quedó pendiente de la
+        // fase 1: interlínea 1,55, y una negrita que pese más que el texto —en
+        // egui 0.29 `strong()` solo cambia el color—.
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        let mut cache = egui_commonmark::CommonMarkCache::default();
+        let mut alto_fila = 0.0;
+        let mut familias: Vec<(String, egui::FontFamily)> = Vec::new();
+        for _ in 0..2 {
+            familias.clear();
+            let salida = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    estilo_del_hilo(ui.style_mut());
+                    egui_commonmark::CommonMarkViewer::new().show(ui, &mut cache, "Texto y **negrita** juntos.\n\n## Un título");
+                });
+            });
+            fn recorre(s: &egui::Shape, f: &mut Vec<(String, egui::FontFamily)>, alto: &mut f32) {
+                match s {
+                    egui::Shape::Text(t) => {
+                        if let Some(x) = t.galley.job.sections.first() {
+                            f.push((t.galley.text().trim().to_string(), x.format.font_id.family.clone()));
+                        }
+                        if t.galley.text().starts_with("Texto") {
+                            *alto = t.galley.rows[0].rect.height();
+                        }
+                    }
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| recorre(s, f, alto)),
+                    _ => {}
+                }
+            }
+            for cs in &salida.shapes {
+                recorre(&cs.shape, &mut familias, &mut alto_fila);
+            }
+        }
+        // CON EL NÚMERO DEL PLAN, no con la constante: comparar con
+        // `INTERLINEA_HILO` dejaba pasar que alguien la bajara (su mutación
+        // sobrevivió). Y más alta que una fila de la interfaz.
+        const DEL_PLAN: f32 = 1.55;
+        assert!(
+            (alto_fila - FS_LECTURA * DEL_PLAN).abs() <= 1.0,
+            "la fila del hilo mide {alto_fila} y el plan pide {}",
+            FS_LECTURA * DEL_PLAN
+        );
+        assert!(alto_fila > FS_LECTURA * INTERLINEA + 1.0, "el hilo no tiene más aire que la interfaz");
+        let de = |t: &str| familias.iter().find(|(s, _)| s == t).map(|(_, f)| f.clone());
+        let fuerte = Some(egui::FontFamily::Name(FAMILIA_HILO_FUERTE.into()));
+        assert_eq!(de("negrita"), fuerte, "la negrita no pesa: {familias:?}");
+        assert_eq!(de("Un título"), fuerte, "el título no pesa: {familias:?}");
+        assert_eq!(de("Texto y"), Some(egui::FontFamily::Name(FAMILIA_HILO.into())), "{familias:?}");
+        // Y QUE LA FAMILIA FUERTE SEA EL SEMIBOLD, no el regular con otro nombre.
+        let d = ctx.fonts(|f| f.lock().fonts.definitions().clone());
+        let primera = |fam: &str| d.families[&egui::FontFamily::Name(fam.into())][0].clone();
+        let hay_segoe = std::path::Path::new(SEGOE[1].1).exists();
+        let (normal, semibold) = if hay_segoe { (SEGOE[0].0, SEGOE[1].0) } else { (INTER[0].0, INTER[1].0) };
+        assert!(primera(FAMILIA_HILO).starts_with(normal), "el texto del hilo no es el peso normal");
+        assert!(primera(FAMILIA_HILO_FUERTE).starts_with(semibold), "la negrita del hilo no es el Semibold");
     }
 
     #[test]

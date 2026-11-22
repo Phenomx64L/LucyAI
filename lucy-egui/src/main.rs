@@ -6138,12 +6138,19 @@ fn celda(ui: &mut egui::Ui, texto: &str, ancho: f32, color: egui::Color32, mono:
 /// es el problema.
 /// El ancho máximo de la columna de lectura de la conversación, en píxeles.
 ///
-/// 760: a 15 de cuerpo con Inter son unos 95 caracteres por línea contando el
-/// sangrado de la marca de Lucy, y unos 85 de texto de verdad. Lo cómodo son 65
-/// a 80; las referencias se mueven entre 720 y 800 —Antigravity ofrece 960 como
-/// opción «ancha»—. Por debajo se partiría un comando de PowerShell normal en
-/// tres líneas.
-const COLUMNA_LECTURA: f32 = 760.0;
+/// 600: A 15 DE CUERPO CON SEGOE UI SON UNOS 81 CARACTERES POR LÍNEA de texto de
+/// verdad —medido con tres párrafos de respuestas de Lucy: 74 a 86—, y el plan de
+/// la auditoría pedía «de ~190 a 80».
+///
+/// Eran 760, elegidos con Inter cuando se contaban 85 caracteres. Al pasar a
+/// Segoe UI, que es más estrecha, salían 99: fuera de lo cómodo (65 a 80). Lo
+/// encontró la verificación del plan del 22-nov-2026; ver
+/// `la_columna_de_lectura_da_unos_ochenta_caracteres`.
+///
+/// El coste, a sabiendas: un comando de PowerShell largo se parte en más líneas
+/// en la tarjeta de aprobación, que va del mismo ancho. No se esconde nada —la
+/// tarjeta enseña el comando entero, con desplazamiento—.
+const COLUMNA_LECTURA: f32 = 600.0;
 
 /// Lo que ocupa la barra de desplazamiento del hilo, que no se descuenta sola.
 const BARRA_HILO: f32 = 12.0;
@@ -25329,6 +25336,43 @@ mod las_ocho_vistas {
             let r = empieza(&t, aguja);
             assert!(r.left() >= -0.5 && r.right() <= 320.5, "«{aguja}» se sale del carril: {r:?}");
         }
+    }
+
+    #[test]
+    fn la_columna_de_lectura_da_unos_ochenta_caracteres() {
+        // La meta de la fase 1 era «línea máxima: de ~190 a 80 caracteres». Se
+        // mide con la fuente que pinta, al cuerpo del hilo y al ancho de un
+        // mensaje en la columna, contando solo las filas llenas.
+        let _t = crate::layout::turno_del_acento();
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let parrafos = [
+            "Para ver los procesos en ejecución y su tiempo de CPU desde la línea de comandos, propongo ejecutar tasklist con los filtros especificados. Si el servicio de cola de impresión está parado, Lucy puede arrancarlo cuando lo apruebes.",
+            "Estos servicios fallaron al arrancar en este equipo: MSI Sendevsvc. Mira si tienen una causa común, revisa sus últimos eventos y dime qué haría falta para levantarlos sin reiniciar el equipo entero.",
+            "El disco del sistema está al noventa y dos por ciento. Los ficheros temporales de Windows Update ocupan casi once gigas; se pueden borrar con la limpieza de componentes sin tocar nada del usuario.",
+        ];
+        let mut filas: Vec<usize> = Vec::new();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            for p in parrafos {
+                let g = ctx.fonts(|f| {
+                    f.layout(
+                        p.to_string(),
+                        egui::FontId::proportional(theme::FS_LECTURA),
+                        egui::Color32::WHITE,
+                        ancho_de_mensaje(COLUMNA_LECTURA),
+                    )
+                });
+                let n = g.rows.len();
+                // Las llenas: todas menos la última de cada párrafo.
+                filas.extend(g.rows.iter().take(n.saturating_sub(1)).map(|r| r.glyphs.len()));
+            }
+        });
+        let media = filas.iter().sum::<usize>() as f32 / filas.len().max(1) as f32;
+        assert!(
+            (70.0..=86.0).contains(&media),
+            "la columna da {media:.1} caracteres por línea de media ({filas:?}): lo cómodo son 65 a 80"
+        );
+        assert!(filas.iter().all(|n| *n <= 92), "una línea pasa de 92 caracteres: {filas:?}");
     }
 
     #[test]
