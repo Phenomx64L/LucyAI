@@ -105,6 +105,17 @@
       </Component>
 
       <!--
+        La licencia de Inter, que va dentro del ejecutable: la SIL OFL pide que
+        viaje con la fuente. Ya iba en la tabla `name` de cada fichero; aquí,
+        además, a la vista. Segoe UI no se empaqueta —se lee del Windows del
+        operador— y no lleva. GUID fijo, como todos: es lo que deja que una
+        actualización sepa que es el mismo componente.
+      -->
+      <Component Id="CmpLicenciaInter" Guid="34326564-7549-4C68-A623-0ECDD913FEBB">
+        <File Id="FilLicenciaInter" Source="$(var.LicenciaInterRuta)" Name="Inter-LICENSE.txt" KeyPath="yes" />
+      </Component>
+
+      <!--
         El idioma elegido, para que LUCY lo lea y no solo el instalador. Sin
         esto, elegir alemán aquí cambiaría el instalador durante dos minutos y
         la aplicación arrancaría en español igual.
@@ -128,6 +139,7 @@
     <Feature Id="Principal" Title="!(loc.NombreProducto)" Level="1" Absent="disallow">
       <ComponentRef Id="CmpLucyExe" />
       <ComponentRef Id="CmpLicencia" />
+      <ComponentRef Id="CmpLicenciaInter" />
       <ComponentRef Id="CmpIdioma" />
       <ComponentRef Id="CmpCarpetaMenu" />
     </Feature>

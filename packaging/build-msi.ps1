@@ -24,11 +24,12 @@ $exe     = Join-Path $raiz 'target\release\lucy-egui.exe'
 # instalador de la cara nueva dependía de la cara que se está retirando.
 $icono   = Join-Path $aqui 'assets\icon.ico'
 $licencia= Join-Path $aqui 'assets\LICENSE'
+$inter   = Join-Path $raiz 'lucy-egui\assets\fonts\Inter-LICENSE.txt'
 $rtf     = Join-Path $aqui 'license.rtf'
 $dist    = Join-Path $raiz 'dist'
 $obj     = Join-Path $aqui 'obj'
 
-foreach ($f in @($exe, $icono, $licencia, $rtf)) {
+foreach ($f in @($exe, $icono, $licencia, $inter, $rtf)) {
     if (-not (Test-Path $f)) { throw "falta: $f" }
 }
 New-Item -ItemType Directory -Force -Path $dist, $obj | Out-Null
@@ -50,7 +51,7 @@ foreach ($i in $idiomas) {
     & "$wix\candle.exe" -nologo -arch x64 `
         -dVersion="$version" -dLang="$lcid" -dCodigoIdioma="$codigo" `
         -dExeRuta="$exe" -dIconoRuta="$icono" `
-        -dLicenciaRuta="$licencia" -dRtfRuta="$rtf" `
+        -dLicenciaRuta="$licencia" -dLicenciaInterRuta="$inter" -dRtfRuta="$rtf" `
         -out $wixobj (Join-Path $aqui 'lucy.wxs')
     if ($LASTEXITCODE -ne 0) { throw "candle fallo en $cultura" }
 

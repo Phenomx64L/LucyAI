@@ -112,6 +112,10 @@ Section "Lucy" SecPrincipal
     SetOutPath "$INSTDIR"
     File "..\..\lucy-native-proto\target\release\${EXE}"
     File "assets\LICENSE"
+    ; LA LICENCIA DE INTER, que va dentro del ejecutable: la SIL OFL pide que viaje
+    ; con la fuente. Ya iba en la tabla `name` de cada fichero; aquí, además, a la
+    ; vista. Segoe UI no se empaqueta —se lee del Windows del operador— y no lleva.
+    File "..\lucy-egui\assets\fonts\Inter-LICENSE.txt"
 
     ; EL IDIOMA ELEGIDO SE LE PASA A LUCY. Sin esto, el selector solo cambiaría
     ; el idioma del instalador — cinco minutos de vida— y la aplicación
@@ -181,6 +185,7 @@ FunctionEnd
 Section "Uninstall"
     Delete "$INSTDIR\${EXE}"
     Delete "$INSTDIR\LICENSE"
+    Delete "$INSTDIR\Inter-LICENSE.txt"
     Delete "$INSTDIR\uninstall.exe"
     RMDir  "$INSTDIR"
     Delete "$SMPROGRAMS\Lucy\Lucy.lnk"
