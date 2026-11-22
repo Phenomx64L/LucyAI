@@ -32,6 +32,7 @@
 
 mod archivo;
 mod atajos;
+mod reproponer;
 mod avatar;
 mod drain;
 mod i18n;
@@ -5813,6 +5814,9 @@ enum MsgAction {
     /// Devolver una orden al compositor y borrar desde ahí. Es "me expliqué
     /// mal", no "añade esto".
     Edit,
+    /// Volver a proponer los comandos de una respuesta cuyo paso ya no está en
+    /// el plan. Ver `reproponer.rs`.
+    Reproponer,
 }
 
 /// Un comando ejecutado, en UNA línea plegable.
@@ -11018,6 +11022,21 @@ impl App {
                                             theme::acc()
                                         }),
                                     );
+                                    // VOLVER A PROPONERLO, cuando ya no espera nada y
+                                    // no hay un motivo que lo impida. Ver
+                                    // `reproponer.rs`: solo los comandos, otra vez por
+                                    // el guardarraíl, y siempre con el clic.
+                                    if !hay_plan
+                                        && pausa.is_none()
+                                        && ui
+                                            .small_button(i18n::tr("Volver a proponer"))
+                                            .on_hover_text(i18n::tr(
+                                                "Lo devuelve encima de la caja para aprobarlo o rechazarlo. No se ejecuta nada sin tu clic.",
+                                            ))
+                                            .clicked()
+                                    {
+                                        accion = Some((i, MsgAction::Reproponer));
+                                    }
                                 });
                         }
                         // El razonamiento se GUARDA y se enseña plegado, nunca
@@ -11087,6 +11106,10 @@ impl App {
                     let t = &mut self.tabs[self.tab];
                     t.input = t.log[i].text.clone();
                     t.log.truncate(i);
+                }
+                MsgAction::Reproponer => {
+                    let texto = self.tabs[self.tab].log[i].text.clone();
+                    self.vuelve_a_proponer(self.tab, &texto);
                 }
                 _ => {}
             }

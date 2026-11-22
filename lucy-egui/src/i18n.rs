@@ -2219,6 +2219,13 @@ pub const FRASES: &[Frase] = &[
         "Du hast in dieser Sitzung {gastado} verbraucht, das Limit liegt bei {tope}. Der Automatikmodus geht aus; erhöhe es unter Einstellungen oder geh Schritt für Schritt vor.",
     ),
     f!(
+        "Lo devuelve encima de la caja para aprobarlo o rechazarlo. No se ejecuta nada sin tu clic.",
+        "Puts it back above the box to approve or reject. Nothing runs without your click.",
+        "Volta a pô-lo acima da caixa para o aprovar ou rejeitar. Nada é executado sem o seu clique.",
+        "Le remet au-dessus de la zone de saisie pour l'approuver ou le refuser. Rien ne s'exécute sans votre clic.",
+        "Legt ihn wieder über das Eingabefeld zum Genehmigen oder Ablehnen. Nichts läuft ohne Ihren Klick.",
+    ),
+    f!(
         "Lo ingerido alimenta el recuerdo y a pdf_search. Los secretos se redactan al entrar.",
         "What goes in feeds recall and pdf_search. Secrets are redacted on the way in.",
         "O que é ingerido alimenta a memória e o pdf_search. Os segredos são ocultados à entrada.",
@@ -3832,11 +3839,32 @@ pub const FRASES: &[Frase] = &[
         "Auf Standard zurücksetzen",
     ),
     f!(
+        "Volver a proponer",
+        "Propose again",
+        "Propor novamente",
+        "Proposer à nouveau",
+        "Erneut vorschlagen",
+    ),
+    f!(
         "Volver al inventario",
         "Back to inventory",
         "Voltar ao inventário",
         "Retour à l'inventaire",
         "Zurück zum Inventar",
+    ),
+    f!(
+        "Vuelto a proponer por el operador",
+        "Proposed again by the operator",
+        "Proposto novamente pelo operador",
+        "Proposé à nouveau par l'opérateur",
+        "Vom Operator erneut vorgeschlagen",
+    ),
+    f!(
+        "Vuelto a proponer: no se sabe si llegó a ejecutarse antes, así que se aprueba con el clic.",
+        "Proposed again: it is unknown whether it ran before, so it is approved with a click.",
+        "Proposto novamente: não se sabe se chegou a ser executado, por isso aprova-se com o clique.",
+        "Proposé à nouveau : on ne sait pas s'il a déjà été exécuté, il s'approuve donc d'un clic.",
+        "Erneut vorgeschlagen: Ob er schon lief, ist unbekannt, daher wird er per Klick genehmigt.",
     ),
     f!(
         "Vulnerabilidades",
@@ -4815,6 +4843,7 @@ pub const FRASES: &[Frase] = &[
         "{n} Messwerte seit {plazo}",
     ),
     f!("{n} núcleos", "{n} cores", "{n} núcleos", "{n} cœurs", "{n} Kerne"),
+    f!("{n} pasos", "{n} steps", "{n} passos", "{n} étapes", "{n} Schritte"),
     f!(
         "{n} pasos corren seguidos sin otro clic.",
         "{n} steps run back to back with no further click.",
@@ -5327,6 +5356,7 @@ mod tests {
         include_str!("carril_lucy.rs"),
         include_str!("lateral.rs"),
         include_str!("atajos.rs"),
+        include_str!("reproponer.rs"),
     ];
 
     /// Los fuentes SIN los módulos de test, pegados.
