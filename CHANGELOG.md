@@ -68,6 +68,144 @@ en las demás pantallas, donde hasta ahora no había dónde aprobar—, con Rech
 y Esc; el hilo en una columna de 760 px; la caja con el modelo y la carpeta dentro; y
 la caja en el centro al abrir una conversación nueva.
 
+Y **la fase 2 de la cara**, el armazón: un lateral con las conversaciones —cerrar ya
+no borra, queda en el historial y se reabre de un clic—, una sola barra de 36 px
+arriba y ninguna abajo, siete atajos de teclado donde no había ninguno, un buscador en
+Ctrl+K, y el panel de la derecha solo cuando tiene algo que enseñar. Con una
+conversación sin plan, la conversación pasa del 54 % de la ventana al 85 %.
+
+### Feat — la cara, fase 2: el armazón
+
+La tercera fase del plan de
+[`docs/AUDITORIA_UI_UX_2026-11-13.md`](docs/AUDITORIA_UI_UX_2026-11-13.md). La
+fase 1 cambió la conversación; ésta cambia lo que la rodea, que es lo que hacía
+que Lucy pareciera un laberinto de módulos: ocho pantallas en un carril de iconos,
+una fila de pestañas que borraba al cerrar, una cabecera y una barra de estado que
+decían lo mismo, y un panel de 373 px abierto desde el primer segundo diciendo
+«Sin plan todavía».
+
+**El lateral.** Sustituye al carril de ocho módulos y a la fila de pestañas de
+Terminal IA. Arriba, «Nueva conversación», «Buscar» y las conversaciones —abiertas
+y cerradas juntas, por fecha, agrupadas en Hoy, Ayer, Esta semana y Antes—; debajo,
+«Este equipo» con las seis pantallas de herramientas y Configuración; al pie, los
+avisos sin leer y el equipo con su estado. Llega de arriba abajo, se pliega con su
+botón o con Ctrl+B, y se queda plegado entre arranques.
+
+**Cerrar ya no borra.** Hasta ahora cerrar una pestaña la quitaba de `app.ron` y
+se perdía: no había historial. Ahora una conversación cerrada se guarda en su
+propio fichero (`%APPDATA%\lucy-egui\data\conversaciones`), sale en el lateral
+con las demás y se reabre con su identidad —las memorias y el cristal que ya tenía
+siguen siendo suyos—, sin el plan ni el automático, que eran de antes del cierre.
+Borrar para siempre es otra cosa, solo para las cerradas, y pide confirmación en
+la propia fila. Nunca se queda sin ninguna abierta, y «Nueva conversación» reusa
+la vacía en vez de apilar otra.
+
+**Una barra arriba y ninguna abajo.** La cabecera de 44 px llevaba seis cosas y la
+barra de estado de 26 otras nueve, y el mismo dato vivía en tres y cuatro sitios.
+Ahora hay una barra de título de 36 con el título de la conversación centrado y
+los controles de ventana. Lo demás se fue a donde se usa:
+
+- el equipo, su estado, el PTY —solo si no arrancó— y los avisos, al pie del
+  lateral; con el lateral plegado, en la barra;
+- el gasto, la ventana de contexto, el modo privado, el fijado y los pasos del
+  automático, en una línea bajo la caja de escribir, que es donde se decide el
+  turno; cuando la caja no se ve —en el tablero con Lucy plegada—, lo que es de
+  todo el programa sale en la barra;
+- el modelo, en la caja; con Lucy acoplada, que no lleva su selector, en esa
+  línea de debajo;
+- la versión, en Configuración.
+
+Encima del primer mensaje había cuatro bandas de cromo —cabecera, título «Terminal
+IA», pestañas y la fila «Conversación»—, 178 px. Queda una.
+
+**Atajos de teclado.** No había ninguno: lo único que miraba Ctrl era pegar.
+
+| Tecla | Qué hace |
+| --- | --- |
+| Ctrl+N | Conversación nueva |
+| Ctrl+K | Buscar conversaciones, pantallas y acciones |
+| Ctrl+W | Cerrar la conversación —queda en el historial— |
+| Ctrl+B | Mostrar u ocultar el lateral |
+| Ctrl+O | Mostrar u ocultar el detalle del agente: Trace y Prompt |
+| Ctrl+, | Configuración |
+| Ctrl+/ | La hoja de atajos |
+
+Más Intro y Esc en la tarjeta de aprobación, que ya estaban y ahora salen en la
+hoja. Tres cosas que no se ven y que costó dejar bien:
+
+- **Se quitan de la cola antes de que se pinte nada.** En egui un campo con el foco
+  borra con Ctrl+K y Ctrl+W; sin eso, buscar con la mano en la caja se llevaba lo
+  escrito.
+- **Los modificadores se miran uno a uno**, salvo en la barra: en un teclado
+  español «/» es Mayús+7, y exigiendo Ctrl a secas la hoja no se abría en el
+  teclado de quien la usa. Se vio en la ventana de verdad, no en las pruebas.
+- **La repetición del teclado no cuenta.** Ctrl+W mantenido cerraba una
+  conversación tras otra.
+
+**El buscador de Ctrl+K** encuentra conversaciones abiertas y cerradas, pantallas y
+acciones, sin distinguir tildes ni el orden de las palabras —«disco serv» encuentra
+«Servicios caídos en el disco»—, con flechas, Intro, Esc y clic fuera. Tiene fila
+en el lateral, con su tecla al lado, porque un atajo que no se ve en ningún sitio
+no lo descubre nadie.
+
+**El panel de la derecha, solo con algo dentro.** Plan, Ejecución, Trace,
+Artefactos y Prompt estaban abiertos siempre. Ahora el panel no se abre si no tiene
+qué enseñar, y solo se pintan las pestañas que tienen algo. «Trace» y «Prompt» son
+detalle, no trabajo —qué pensó el agente y qué se le mandó—: salen con el nivel de
+detalle, que se enciende con Ctrl+O, con el interruptor «Detalle» del panel o
+desde el buscador, y se queda como se dejó. El panel pasa a ser cosa de cuando
+Lucy trabaja, no un mueble.
+
+**Lo que encontró la revisión, ya arreglado.** Tres revisores leyeron la fase
+entera, cada uno con una lente —estado y datos, teclado y foco, maqueta y textos—,
+y devolvieron dieciséis hallazgos, varios reproducidos en una copia del programa.
+Los dieciséis eran ciertos y eran míos:
+
+- **Una conversación reabierta se podía perder.** Reabrir la sacaba del índice en
+  el acto, y si la aplicación moría antes del siguiente guardado —cada treinta
+  segundos— el fichero seguía en disco y nada lo listaba. Ahora al arrancar se
+  lista también lo que está en disco y no en el índice.
+- **Ctrl+W tiraba lo escrito.** El borrador de la caja y los adjuntos no son ni
+  título ni mensajes, que es lo que se guarda, y una conversación sin mensajes no
+  se archiva: Ctrl+W —que en un campo de texto es «borrar la palabra anterior», así
+  que se pulsa por costumbre— lo perdía todo sin aviso. Ahora no se cierra una
+  conversación con algo escrito sin mandar, ni con un comando suyo corriendo, cuya
+  salida no habría tenido adónde volver; y lo dice.
+- **Cerrar otra cambiaba la que se mira.** Cerrar desde el lateral una de más
+  arriba corría la vista a la siguiente, con su caja y su paso pendiente.
+- **Con el buscador abierto, el Tab ejecutaba la orden de la caja de debajo**: con
+  «/clear» escrito, vaciaba la conversación. Y el Tab sacaba el foco del buscador
+  a la caja, porque egui mueve el foco antes de que el fotograma pueda quitar la
+  tecla; lo arregla un filtro de foco en el campo, no quitarla.
+- **Con el lateral plegado, los avisos no se veían en ningún sitio**, y tampoco el
+  modo privado fuera de la conversación con Lucy plegada, ni el modelo con Lucy
+  acoplada: todo eso lo decía la barra de estado y al quitarla se quedó sin sitio.
+- La línea bajo la caja y las pestañas del panel no se partían y perdían lo de la
+  punta —en el carril, «privado» era lo primero en salirse—; «Detalle» se montaba
+  sobre «Artefactos»; el título se metía bajo el botón del plan a 900 px; Ctrl+,
+  enseñaba el gasto de una visita anterior; una X que no hacía nada; y un «No» y
+  dos ayudas sin traducir.
+
+**Qué garantía tiene.** 422 pruebas en el shell, treinta y ocho más que la fase 1.
+Una docena pintan la **ventana entera** —se separó el cuerpo de `update` en
+`App::fotograma` para poder hacerlo, porque el `Frame` de eframe no se construye
+fuera de eframe— y miden dónde cae cada cosa: la barra de 36 con el título en su
+centro, el lateral de arriba abajo, el equipo una sola vez, la marca y los avisos
+en la barra con el lateral plegado, «privado» donde corresponde, las pestañas
+dentro del panel. Otras pulsan teclas de verdad, con la mano en la caja: Ctrl+W
+con un borrador, Esc del buscador con un paso esperando, Tab en el buscador, el
+clic que lo abre desde el lateral —que egui solo da por clic si el ratón llegó
+antes de apretar—. Sesenta y una mutaciones, y cada una tira su prueba. Cuatro sobrevivieron en
+algún momento, y cada una era una prueba que no medía lo que decía: la
+conversación que se miraba era la última y el recorte final tapaba el fallo; dos
+defensas solapadas se cubrían la una a la otra; con tres pestañas, el panel no
+llegaba a desbordarse; y un brazo `_` dejaba sin comprobar la acción que se
+añadió después al buscador.
+
+Las capturas se hicieron con la aplicación delante y los ajustes del operador. Lo
+que cierra y reabre conversaciones no se probó en la aplicación de verdad: escribe
+en el archivo del operador.
+
 ### Feat — la cara, fase 1: la conversación, y la aprobación encima de la caja
 
 La segunda fase del plan de
