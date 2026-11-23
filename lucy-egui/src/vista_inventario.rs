@@ -219,9 +219,65 @@ impl App {
             });
     }
 
+    /// La tarjeta de Inventario antes de haber mirado nada, o mientras mira la
+    /// primera vez. Ver `tarjeta_de_inicio`.
+    pub(crate) fn inv_inicio(&mut self, ui: &mut egui::Ui) {
+        let equipo = self.inv_nombre_equipo();
+        if let Some(t0) = self.inv_desde.filter(|_| self.inv_rx.is_some()) {
+            if tarjeta_de_inicio(
+                ui,
+                &i18n::trf(
+                    "Escaneando {equipo}… {s} s",
+                    &[("equipo", &equipo), ("s", &t0.elapsed().as_secs().to_string())],
+                ),
+                i18n::tr(
+                    "Suele tardar entre dos y quince segundos; un equipo remoto apagado tarda lo que tarde WinRM en rendirse.",
+                ),
+                None,
+                i18n::tr("Parar"),
+                true,
+            ) {
+                self.inv_parar();
+            }
+            return;
+        }
+        let boton = if !self.inv_error.is_empty() {
+            i18n::tr("Reintentar").to_string()
+        } else if self.inv_host.is_empty() {
+            i18n::tr("Escanear este equipo").to_string()
+        } else {
+            i18n::trf("Escanear {equipo}", &[("equipo", &equipo)])
+        };
+        let nota = (!self.inv_host.is_empty()).then(|| i18n::tr("Se conecta al equipo con la credencial guardada."));
+        if tarjeta_de_inicio(
+            ui,
+            &i18n::trf("Todavía no has mirado qué hay instalado en {equipo}", &[("equipo", &equipo)]),
+            i18n::tr(
+                "Puertos a la escucha, servicios, programas, certificados y tareas programadas. Solo lee: no cambia nada en el equipo.",
+            ),
+            nota,
+            &boton,
+            false,
+        ) {
+            self.inv_escanear();
+        }
+    }
+
+    /// Para el escaneo en marcha. La bandera mata el proceso remoto; soltar el
+    /// canal devuelve la vista al operador ya, sin esperar a que el hilo se entere.
+    pub(crate) fn inv_parar(&mut self) {
+        self.inv_stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.inv_rx = None;
+        self.inv_desde = None;
+        self.inv_error = "Escaneo detenido.".into();
+    }
+
     pub(crate) fn inv_cabecera(&mut self, ui: &mut egui::Ui) {
         let mut escanear = false;
         let mut parar = false;
+        // Sin haber mirado nada, la acción está en la tarjeta (`inv_inicio`): la
+        // cabecera no la repite. Eran dos botones «Escanear» en la misma pantalla.
+        let virgen = self.inv_data.is_empty() && self.inv_last.is_empty();
         row_align(ui, 30.0, egui::Align::Center, |ui| {
             let corriendo = self.inv_rx.is_some();
             let (rect, _) = ui.allocate_exact_size(egui::vec2(9.0, 9.0), egui::Sense::hover());
@@ -243,7 +299,7 @@ impl App {
                 escanear = true;
             }
             ui.add_space(8.0);
-            if let Some(t0) = self.inv_desde {
+            if let Some(t0) = self.inv_desde.filter(|_| !virgen) {
                 ui.add_space(8.0);
                 // El tiempo transcurrido, en segundos. Un escaneo tarda entre dos
                 // y quince, y un botón que no hace nada visible durante quince
@@ -265,6 +321,9 @@ impl App {
                 );
             }
 
+            if virgen {
+                return;
+            }
             right(ui, 30.0, |ui| {
                 // EL BOTÓN A LA DERECHA DEL TODO, como en la vista que se migra:
                 // es la acción principal de la pantalla y ahí es donde se busca.
@@ -274,7 +333,7 @@ impl App {
                 // en rendirse contra un equipo apagado, que es justo cuando el
                 // operador más quiere salir de ahí.
                 let b = egui::Button::new(
-                    egui::RichText::new(i18n::tr(if corriendo { "■  Parar" } else { "⟳  Escanear" }))
+                    egui::RichText::new(i18n::tr(if corriendo { "■  Parar" } else { "Volver a escanear" }))
                         .size(theme::FS_FOOTNOTE)
                         .color(if corriendo { theme::txt() } else { theme::acc_ink() }),
                 )
@@ -311,12 +370,7 @@ impl App {
             });
         });
         if parar {
-            // La bandera mata el proceso remoto; soltar el canal devuelve la
-            // vista al operador ya, sin esperar a que el hilo se entere.
-            self.inv_stop.store(true, std::sync::atomic::Ordering::Relaxed);
-            self.inv_rx = None;
-            self.inv_desde = None;
-            self.inv_error = "Escaneo detenido.".into();
+            self.inv_parar();
         }
         if escanear {
             self.inv_escanear();
@@ -498,18 +552,8 @@ impl App {
             // casa— y éste es la pantalla antes de haber mirado nada. Con el
             // botón a 2.400 px, en la captura del 8-nov-2026, la frase decía qué
             // pulsar y no dejaba pulsarlo. Ver `estado_vacio_con`.
-            if self.inv_data.is_empty() && self.inv_last.is_empty() {
-                if estado_vacio_con(
-                    ui,
-                    View::Inventario.icon(),
-                    i18n::tr("Sin escanear todavía"),
-                    i18n::tr("Pulsa Escanear para hacerle una foto a este equipo."),
-                    Some(i18n::tr("⟳  Escanear")),
-                ) {
-                    self.inv_escanear();
-                }
-                return;
-            }
+            // La primera vez —sin haber mirado nada— ya no llega aquí: la pinta
+            // `inv_inicio`, una tarjeta en el sitio de las pestañas y la tabla.
             // Envuelto donde está el literal, por lo mismo que en el visor.
             let msg = if self.inv_data.len_de(cat) == 0 {
                 match self.inv_data.fallo_de(cat) {

@@ -18,6 +18,10 @@ estilo del `Ui` define un `TextStyle::Name("strong")`, su familia pinta la negri
 y los títulos de nivel 0 a 3. Si no lo define, el comportamiento es el de upstream.
 Lucy lo define solo en el hilo (`theme::estilo_del_hilo`).
 
+Y dos literales `0.6` y `3.0` de `src/elements.rs` llevan ahora su `_f32`. Desde
+crates.io sus avisos salían silenciados; desde `vendor/` se ven, y rustc anuncia
+que serán error.
+
 ## Cuándo quitarla
 
 Cuando egui_commonmark permita elegir la fuente de la negrita, o Lucy pase a una

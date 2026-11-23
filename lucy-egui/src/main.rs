@@ -6195,6 +6195,54 @@ fn ancho_de_mensaje(full: f32) -> f32 {
     (full - 34.0).max(120.0)
 }
 
+/// La tarjeta de una pantalla que todavía no ha mirado nada —Inventario,
+/// Cumplimiento—: qué se va a mirar, que solo lee, y UNA acción. Devuelve si se
+/// pulsó.
+///
+/// ── POR QUÉ NO `estado_vacio_con` ───────────────────────────────────────────
+///
+/// Aquel centra un icono, una frase y un botón en el hueco de la vista, y en la
+/// auditoría UI/UX las dos pantallas salían así: «Inventario sin escanear pinta
+/// cinco baldosas con una raya y dos botones Escanear; Compliance es una pantalla
+/// entera para un botón» (hallazgo D2). Esto va arriba, alineado a la izquierda y
+/// del ancho de la columna, donde luego estarán los datos: el ojo no tiene que
+/// buscarlos.
+///
+/// `parar`: el botón es el secundario —borde ámbar— porque detiene algo en marcha.
+fn tarjeta_de_inicio(
+    ui: &mut egui::Ui,
+    titulo: &str,
+    texto: &str,
+    nota: Option<&str>,
+    boton: &str,
+    parar: bool,
+) -> bool {
+    let mut pulsado = false;
+    marco_continuo(ui, theme::relleno_tarjeta(), theme::filete(), egui::Margin::same(18.0), |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 6.0;
+        ui.label(egui::RichText::new(titulo).font(theme::fuente(theme::Peso::Medio, theme::FS_HEADING)).color(theme::txt()));
+        if !texto.is_empty() {
+            ui.label(egui::RichText::new(texto).size(theme::FS_BODY).color(theme::txt2()));
+        }
+        if let Some(n) = nota {
+            ui.label(egui::RichText::new(n).size(theme::FS_FOOTNOTE).color(theme::faint()));
+        }
+        ui.add_space(6.0);
+        let b = egui::Button::new(
+            egui::RichText::new(boton)
+                .size(theme::FS_BODY)
+                .color(if parar { theme::txt() } else { theme::acc_ink() }),
+        )
+        .fill(if parar { theme::bg4() } else { theme::acc() })
+        .stroke(if parar { egui::Stroke::new(1.0_f32, theme::amber()) } else { egui::Stroke::NONE })
+        .rounding(egui::Rounding::same(theme::R_SM))
+        .min_size(egui::vec2(0.0, 30.0));
+        pulsado = ui.add(b).clicked();
+    });
+    pulsado
+}
+
 fn hace_cuanto(secs: i64) -> String {
     // POR PLANTILLA TRADUCIDA Y NO POR `format!`. El hueco cambia de sitio entre
     // idiomas —«hace 3 días», «vor 3 Tagen», «3 days ago»— y con un `format!` la
@@ -7408,6 +7456,11 @@ struct App {
     /// política, o el hilo se cayó. Con `svc_medidos` en falso, la tarjeta lo
     /// dice en vez de afirmar que todo corre. Ver `pump_services`.
     svc_fallo: bool,
+    /// La última pasada de Cumplimiento guardada para el equipo elegido: `None`
+    /// = sin leer; `Some(None)` = leída y no hay. Se lee una vez, no en cada
+    /// fotograma, y se olvida al cambiar de equipo y al terminar un escaneo. Ver
+    /// `cmp_inicio`.
+    cmp_ultima: Option<Option<lucy_core::posture::Pasada>>,
     /// Cadencias separadas por COSTE, no por gusto: los medidores van a 1 s,
     /// los procesos a 3 s (`refresh_processes` recorre la tabla entera) y los
     /// servicios a 30 s (lanza un PowerShell). Una sola cadencia obligaría a
@@ -8343,6 +8396,9 @@ impl App {
             services: Vec::new(),
             svc_medidos: false,
             svc_fallo: false,
+            // La inerte de las pruebas nace con la pasada «leída y no hay»: así no
+            // abre la base real del equipo donde corren.
+            cmp_ultima: if vivo { None } else { Some(None) },
             // Instantes en el pasado para que las tres cadencias disparen en el
             // primer frame: el dashboard tiene que abrirse con datos, no vacío
             // esperando 30 segundos a que aparezcan los servicios.
@@ -14640,35 +14696,8 @@ impl App {
             aviso_rojo(ui, &self.cmp_error);
         }
         if self.cmp_rs.is_empty() {
-            // UNA VISTA VACIA Y NO UNA LISTA VACIA, y por eso lleva icono y dos
-            // renglones: es la primera pantalla del modulo para quien no lo ha
-            // usado nunca, no el resultado de un filtro.
-            //
-            // El hueco de la frase va CON NOMBRE: en aleman el equipo va antes
-            // que la cuenta, y con `{}` posicional la frase quedaria clavada al
-            // orden del español.
-            if self.cmp_rx.is_some() {
-                estado_vacio(
-                    ui,
-                    View::Compliance.icon(),
-                    &i18n::trf(
-                        "Ejecutando {n} controles CIS en {equipo}…",
-                        &[
-                            ("n", &self.cmp_catalogo().len().to_string()),
-                            ("equipo", &self.cmp_nombre()),
-                        ],
-                    ),
-                    "",
-                );
-            } else if estado_vacio_con(
-                ui,
-                View::Compliance.icon(),
-                i18n::tr("Sin escanear todavía"),
-                i18n::tr("Pulsa Escanear para pasar los controles CIS a este equipo."),
-                Some(i18n::tr("⟳  Escanear")),
-            ) {
-                self.cmp_escanear();
-            }
+            ui.add_space(GAP);
+            self.cmp_inicio(ui);
             return;
         }
         self.cmp_resumen(ui);
@@ -14812,6 +14841,17 @@ impl App {
         // La maquina, antes que sus listas: ver `inv_equipo`.
         ui.add_space(GAP);
         self.inv_equipo(ui);
+        // ── SIN HABER MIRADO, UNA TARJETA Y NADA MÁS ────────────────────────
+        //
+        // En el sitio de las cinco baldosas con «—», el filtro sobre una lista que
+        // no existe y el «Sin escanear todavía» de abajo. Y mientras escanea, la
+        // misma tarjeta con «Parar»: antes el centro seguía diciendo «Sin escanear
+        // todavía» con un botón que no hacía nada. Ver `inv_inicio`.
+        if self.inv_data.is_empty() && self.inv_last.is_empty() {
+            ui.add_space(GAP);
+            self.inv_inicio(ui);
+            return;
+        }
         // La barra de comparación solo aparece con una foto delante: fijar una
         // línea base sin haber escaneado no significa nada, y ofrecerlo sería un
         // botón que solo sabe dar error.
@@ -18647,27 +18687,6 @@ mod layout {
             estado_vacio(ui, icons::Icon::Shield, "Sin memorias todavía", "aquí no hay nada que pulsar");
         });
         assert!(sin.is_empty(), "un estado vacío sin acción pinta un botón");
-    }
-
-    #[test]
-    fn compliance_e_inventario_ofrecen_la_accion_que_su_pista_pide() {
-        // La prueba de arriba mira el AYUDANTE; ésta, que las dos pantallas que
-        // tenían el defecto lo usen con su acción. Es una guardia de fuente —no
-        // se puede montar un `App` sin almacenamiento— y lo que ve es que la
-        // llamada lleva una etiqueta, no que el botón haga lo que dice.
-        for (fichero, fuente, pista) in [
-            ("main.rs", crate::fuente_sin_pruebas::produccion(include_str!("main.rs")),
-             "Pulsa Escanear para pasar los controles CIS a este equipo."),
-            ("vista_inventario.rs", include_str!("vista_inventario.rs").to_string(),
-             "Pulsa Escanear para hacerle una foto a este equipo."),
-        ] {
-            let tras = fuente.split(pista).nth(1).unwrap_or_else(|| panic!("{fichero}: no está la pista"));
-            let hasta = &tras[..tras.len().min(140)];
-            assert!(
-                hasta.contains("Some(i18n::tr(\"⟳  Escanear\"))"),
-                "{fichero}: la pista pide pulsar Escanear y no ofrece el botón: {hasta}"
-            );
-        }
     }
 
     #[test]
@@ -25434,6 +25453,54 @@ mod las_ocho_vistas {
         tx.send(Some(Vec::new())).unwrap();
         app.pump_services();
         assert!(!app.svc_fallo && app.svc_medidos, "una medida buena no borra el fallo");
+    }
+
+    #[test]
+    fn inventario_sin_escanear_tiene_una_sola_accion_y_ninguna_baldosa_vacia() {
+        // Hallazgo D2: cinco baldosas con «—», un filtro sobre una lista que no
+        // existe y dos botones «Escanear». Ahora una tarjeta con una acción, arriba.
+        let t = pinta(View::Inventario, 1136.0, 820.0);
+        // Sin distinguir mayúsculas: «Volver a escanear» también es escanear.
+        let escanear: Vec<_> = t.iter().filter(|(s, _, _)| s.to_lowercase().contains("escanear")).collect();
+        assert_eq!(escanear.len(), 1, "Inventario sin escanear ofrece {} botones de escanear", escanear.len());
+        assert!(!t.iter().any(|(s, _, _)| s == "—"), "quedan baldosas vacías");
+        assert!(!t.iter().any(|(s, _, _)| s.starts_with('⌕')), "queda el filtro sobre una lista que no existe");
+        let boton = empieza(&t, "Escanear este equipo");
+        assert!(boton.top() < 400.0, "la acción cae en {}: hay que buscarla", boton.top());
+    }
+
+    #[test]
+    fn inventario_escaneando_no_ofrece_escanear_ni_dice_que_no_ha_escaneado() {
+        // Durante el primer escaneo, el centro seguía diciendo «Sin escanear
+        // todavía» con un botón que no hacía nada.
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let t = pinta_con(View::Inventario, 1136.0, 820.0, |a| {
+            a.inv_rx = Some((String::new(), rx));
+            a.inv_desde = Some(Instant::now());
+        });
+        assert!(!t.iter().any(|(s, _, _)| s.contains("Escanear")), "escaneando, ofrece escanear");
+        assert!(!t.iter().any(|(s, _, _)| s.starts_with("Todavía no has mirado")), "escaneando, dice que no ha mirado");
+        assert_eq!(t.iter().filter(|(s, _, _)| s == "Parar").count(), 1, "«Parar» no sale, o sale dos veces");
+    }
+
+    #[test]
+    fn cumplimiento_recuerda_el_ultimo_escaneo_y_si_no_lo_hay_lo_ofrece_arriba() {
+        use lucy_core::compliance::Estado;
+        let nunca = pinta_con(View::Compliance, 1136.0, 820.0, |a| a.cmp_ultima = Some(None));
+        assert!(nunca.iter().any(|(s, _, _)| s.starts_with("Comprobar ")), "sin pasadas, no ofrece comprobar");
+        assert_eq!(nunca.iter().filter(|(s, _, _)| s.contains("scanear")).count(), 1, "dos botones de escanear");
+        assert!(empieza(&nunca, "Escanear este equipo").top() < 400.0, "la acción queda lejos");
+        assert!(!nunca.iter().any(|(s, _, _)| s.contains("checks")), "«checks» en inglés");
+        let mut estados: Vec<(String, Estado)> = (0..14).map(|i| (format!("p{i}"), Estado::Pasa)).collect();
+        estados.extend((0..4).map(|i| (format!("f{i}"), Estado::Falla)));
+        estados.extend((0..2).map(|i| (format!("e{i}"), Estado::Error)));
+        let guardada = pinta_con(View::Compliance, 1136.0, 820.0, |a| {
+            a.cmp_ultima = Some(Some(lucy_core::posture::Pasada { ts: ahora_epoch() - 3 * 86_400, estados }))
+        });
+        assert!(guardada.iter().any(|(s, _, _)| s.starts_with("14 de 18 cumplían")), "no dice cómo salió la última");
+        assert!(guardada.iter().any(|(s, _, _)| s.starts_with("Último escaneo de ")), "no dice cuándo");
+        assert!(guardada.iter().any(|(s, _, _)| s == "Volver a escanear"));
+        assert!(!guardada.iter().any(|(s, _, _)| s.starts_with("Comprobar ")), "dice que nunca se escaneó");
     }
 
     #[test]

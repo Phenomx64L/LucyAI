@@ -148,10 +148,112 @@ impl App {
         }
     }
 
+    /// La tarjeta de Cumplimiento sin resultados en pantalla: nunca escaneado,
+    /// escaneando, o con una pasada guardada de otra vez. Ver `tarjeta_de_inicio`.
+    ///
+    /// LO QUE LA PANTALLA SABÍA Y NO DECÍA: las pasadas anteriores están guardadas
+    /// (`posture`, hasta 30 por equipo), y quien escaneó ayer abría Cumplimiento y
+    /// leía «Sin escanear todavía». Ahora dice cuándo fue y cómo salió; el detalle
+    /// y la evidencia no se guardan, y lo dice también.
+    pub(crate) fn cmp_inicio(&mut self, ui: &mut egui::Ui) {
+        let equipo = self.cmp_nombre();
+        let n = self.cmp_catalogo().len();
+        if let Some(t0) = self.cmp_desde.filter(|_| self.cmp_rx.is_some()) {
+            if tarjeta_de_inicio(
+                ui,
+                &i18n::trf(
+                    "Ejecutando {n} controles CIS en {equipo}… {s} s",
+                    &[("n", &n.to_string()), ("equipo", &equipo), ("s", &t0.elapsed().as_secs().to_string())],
+                ),
+                "",
+                None,
+                i18n::tr("Parar"),
+                true,
+            ) {
+                self.cmp_parar();
+            }
+            return;
+        }
+        if self.cmp_ultima.is_none() {
+            let host = if self.cmp_host.is_empty() { "local".to_string() } else { self.cmp_host.clone() };
+            self.cmp_ultima = Some(lucy_core::posture::anterior(&host, i64::MAX).ok().flatten());
+        }
+        let reintentar = !self.cmp_error.is_empty();
+        let pulsado = match self.cmp_ultima.clone().flatten() {
+            Some(p) => {
+                use lucy_core::compliance::Estado;
+                let cuenta = |f: &dyn Fn(Estado) -> bool| p.estados.iter().filter(|(_, e)| f(*e)).count();
+                let pasan = cuenta(&|e| e == Estado::Pasa);
+                let no = cuenta(&|e| matches!(e, Estado::Falla | Estado::Aviso));
+                let sin = cuenta(&|e| e == Estado::Error);
+                tarjeta_de_inicio(
+                    ui,
+                    &i18n::trf(
+                        "Último escaneo de {equipo}: {hace}",
+                        &[("equipo", &equipo), ("hace", &hace_cuanto(ahora_epoch() - p.ts))],
+                    ),
+                    &i18n::trf(
+                        "{p} de {m} cumplían · {f} no · {e} sin medir.",
+                        &[
+                            ("p", &pasan.to_string()),
+                            ("m", &(pasan + no).to_string()),
+                            ("f", &no.to_string()),
+                            ("e", &sin.to_string()),
+                        ],
+                    ),
+                    Some(i18n::tr("El detalle y la evidencia no se guardan: vuelve a escanear para verlos.")),
+                    i18n::tr(if reintentar { "Reintentar" } else { "Volver a escanear" }),
+                    false,
+                )
+            }
+            None => {
+                let texto = if self.cmp_host.is_empty() {
+                    i18n::tr(
+                        "Contraseñas y bloqueo de cuentas, cortafuegos, Defender, BitLocker y arranque seguro, actualizaciones, escritorio remoto y registro de eventos. Solo mira: no cambia nada.",
+                    )
+                } else {
+                    i18n::tr("Los controles del catálogo CIS para ese equipo. Solo mira: no cambia nada.")
+                };
+                let boton = if reintentar {
+                    i18n::tr("Reintentar").to_string()
+                } else if self.cmp_host.is_empty() {
+                    i18n::tr("Escanear este equipo").to_string()
+                } else {
+                    i18n::trf("Escanear {equipo}", &[("equipo", &equipo)])
+                };
+                tarjeta_de_inicio(
+                    ui,
+                    &i18n::trf(
+                        "Comprobar {n} controles CIS en {equipo}",
+                        &[("n", &n.to_string()), ("equipo", &equipo)],
+                    ),
+                    texto,
+                    None,
+                    &boton,
+                    false,
+                )
+            }
+        };
+        if pulsado {
+            self.cmp_escanear();
+        }
+    }
+
+    /// Para la revisión en marcha.
+    pub(crate) fn cmp_parar(&mut self) {
+        self.cmp_stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.cmp_rx = None;
+        self.cmp_desde = None;
+        self.cmp_error = i18n::tr("Revisión detenida.").into();
+    }
+
     pub(crate) fn cmp_cabecera(&mut self, ui: &mut egui::Ui) {
         let mut escanear = false;
         let mut parar = false;
         let corriendo = self.cmp_rx.is_some();
+        // Sin resultados en pantalla, la acción está en la tarjeta (`cmp_inicio`):
+        // la cabecera no la repite. Eran dos botones de escanear, con dos glifos.
+        let virgen = self.cmp_rs.is_empty();
         row_align(ui, 30.0, egui::Align::Center, |ui| {
             titulo_modulo(ui, View::Compliance);
             ui.add_space(10.0);
@@ -159,7 +261,12 @@ impl App {
             // falta: sin la norma no se sabe contra qué se mide, y sin el número
             // no se sabe si la lista de abajo está completa.
             let n = self.cmp_catalogo().len();
-            let etiqueta = format!("CIS · {} · {n} checks", self.cmp_nombre());
+            // «controles» y no «checks»: era la única palabra en inglés de la
+            // pantalla.
+            let etiqueta = i18n::trf(
+                "CIS · {equipo} · {n} controles",
+                &[("equipo", &self.cmp_nombre()), ("n", &n.to_string())],
+            );
             let boton = ui.add(
                 egui::Button::new(
                     egui::RichText::new(format!("⛉ {etiqueta}"))
@@ -217,6 +324,8 @@ impl App {
                         self.cmp_last.clear();
                         self.cmp_abierto.clear();
                         self.cmp_filtro = None;
+                        // Y la pasada guardada que se enseñaba era del otro.
+                        self.cmp_ultima = None;
                     }
                 } else if ui.input(|i| i.pointer.any_click()) && !boton.clicked() {
                     let dentro = ui.ctx().pointer_latest_pos().is_some_and(|p| {
@@ -230,7 +339,7 @@ impl App {
                 }
             }
             ui.add_space(10.0);
-            if let Some(t0) = self.cmp_desde {
+            if let Some(t0) = self.cmp_desde.filter(|_| !virgen) {
                 ui.label(
                     egui::RichText::new(i18n::trf(
                         "escaneando… {s}s",
@@ -240,19 +349,20 @@ impl App {
                         .color(theme::amber()),
                 );
             } else if !self.cmp_last.is_empty() {
+                // En minúscula y proporcional, como Inventario: la regla de rótulos
+                // de la fase 0. Iba en versalitas y monoespaciada.
                 ui.label(
-                    egui::RichText::new(i18n::trf(
-                        "● ESCANEADO {hora}",
-                        &[("hora", &self.cmp_last)],
-                    ))
+                    egui::RichText::new(i18n::trf("escaneado {hora}", &[("hora", &self.cmp_last)]))
                         .size(theme::FS_FOOTNOTE)
-                        .monospace()
                         .color(theme::acc()),
                 );
             }
+            if virgen {
+                return;
+            }
             right(ui, 30.0, |ui| {
                 let b = egui::Button::new(
-                    egui::RichText::new(i18n::tr(if corriendo { "■  Parar" } else { "⛨  Escanear" }))
+                    egui::RichText::new(i18n::tr(if corriendo { "■  Parar" } else { "Volver a escanear" }))
                         .size(theme::FS_FOOTNOTE)
                         .color(if corriendo { theme::txt() } else { theme::acc_ink() }),
                 )
@@ -284,10 +394,7 @@ impl App {
             });
         });
         if parar {
-            self.cmp_stop.store(true, std::sync::atomic::Ordering::Relaxed);
-            self.cmp_rx = None;
-            self.cmp_desde = None;
-            self.cmp_error = i18n::tr("Revisión detenida.").into();
+            self.cmp_parar();
         }
         if escanear {
             self.cmp_escanear();

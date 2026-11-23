@@ -837,6 +837,8 @@ impl App {
                         // lo que se acaba de medir sigue en pantalla y lo único
                         // que se pierde es poder compararlo la próxima vez.
                         let _ = lucy_core::posture::guarda(&host, ahora, &rs);
+                        // La pasada que enseña la tarjeta de inicio ya no es la última.
+                        self.cmp_ultima = None;
                         self.cmp_rs = rs;
                         self.cmp_last = lv_hora();
                         self.cmp_abierto.clear();

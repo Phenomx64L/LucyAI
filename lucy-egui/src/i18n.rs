@@ -789,6 +789,13 @@ pub const FRASES: &[Frase] = &[
         "C:\\chemin\\vers\\fichier.log",
         "C:\\Pfad\\zur\\Datei.log",
     ),
+    f!(
+        "CIS · {equipo} · {n} controles",
+        "CIS · {equipo} · {n} controls",
+        "CIS · {equipo} · {n} controlos",
+        "CIS · {equipo} · {n} contrôles",
+        "CIS · {equipo} · {n} Kontrollen",
+    ),
     f!("CPU al {pct}%", "CPU at {pct}%", "CPU a {pct}%", "CPU à {pct} %", "CPU bei {pct}%"),
     f!("CPU alta ({pct}%)", "High CPU ({pct}%)", "CPU alta ({pct}%)", "CPU élevé ({pct}%)", "Hohe CPU-Last ({pct}%)"),
     f!("CPU · aviso", "CPU · warning", "CPU · aviso", "CPU · avertissement", "CPU · Warnung"),
@@ -984,6 +991,13 @@ pub const FRASES: &[Frase] = &[
         "Erreichbarkeit und System prüfen",
     ),
     f!(
+        "Comprobar {n} controles CIS en {equipo}",
+        "Check {n} CIS controls on {equipo}",
+        "Verificar {n} controlos CIS em {equipo}",
+        "Vérifier {n} contrôles CIS sur {equipo}",
+        "{n} CIS-Kontrollen auf {equipo} prüfen",
+    ),
+    f!(
         "Con la caja vacía, ejecutar el paso que espera (si no lo marcó el guardarraíl)",
         "With the box empty, run the waiting step (unless the guardrail flagged it)",
         "Com a caixa vazia, executar o passo pendente (se o guarda-corpos não o marcou)",
@@ -1026,6 +1040,13 @@ pub const FRASES: &[Frase] = &[
         "Container (Docker)",
     ),
     f!("Contraseña", "Password", "Palavra-passe", "Mot de passe", "Passwort"),
+    f!(
+        "Contraseñas y bloqueo de cuentas, cortafuegos, Defender, BitLocker y arranque seguro, actualizaciones, escritorio remoto y registro de eventos. Solo mira: no cambia nada.",
+        "Passwords and account lockout, firewall, Defender, BitLocker and secure boot, updates, remote desktop and event logging. Read-only: it changes nothing.",
+        "Palavras-passe e bloqueio de contas, firewall, Defender, BitLocker e arranque seguro, atualizações, ambiente de trabalho remoto e registo de eventos. Só observa: não altera nada.",
+        "Mots de passe et verrouillage des comptes, pare-feu, Defender, BitLocker et démarrage sécurisé, mises à jour, bureau à distance et journal des événements. Lecture seule : rien n'est modifié.",
+        "Kennwörter und Kontosperre, Firewall, Defender, BitLocker und sicherer Start, Updates, Remotedesktop und Ereignisprotokoll. Nur lesend: es wird nichts geändert.",
+    ),
     f!("Conversación", "Conversation", "Conversa", "Conversation", "Gespräch"),
     f!(
         "Conversación nueva",
@@ -1390,6 +1411,13 @@ pub const FRASES: &[Frase] = &[
         "Exécution de {n} contrôles CIS sur {equipo}…",
         "{n} CIS-Prüfungen laufen auf {equipo}…",
     ),
+    f!(
+        "Ejecutando {n} controles CIS en {equipo}… {s} s",
+        "Running {n} CIS controls on {equipo}… {s} s",
+        "A executar {n} controlos CIS em {equipo}… {s} s",
+        "Exécution de {n} contrôles CIS sur {equipo}… {s} s",
+        "{n} CIS-Kontrollen auf {equipo} werden ausgeführt… {s} s",
+    ),
     f!("Ejecutar", "Run", "Executar", "Exécuter", "Ausführen"),
     f!(
         "Ejecutar consolidación ahora",
@@ -1411,6 +1439,13 @@ pub const FRASES: &[Frase] = &[
         "Executar — também com Enter, com a caixa vazia",
         "Exécuter — aussi avec Entrée, quand la zone est vide",
         "Ausführen — auch mit Enter, wenn das Feld leer ist",
+    ),
+    f!(
+        "El detalle y la evidencia no se guardan: vuelve a escanear para verlos.",
+        "The detail and the evidence are not kept: scan again to see them.",
+        "O detalhe e a evidência não são guardados: analise novamente para os ver.",
+        "Le détail et les preuves ne sont pas conservés : relancez l'analyse pour les voir.",
+        "Details und Belege werden nicht gespeichert: erneut scannen, um sie zu sehen.",
     ),
     f!(
         "El dictado necesita el modelo de voz {modelo}, que no viene con Lucy: pesa cientos de megas, muchas veces más que el instalador entero. Descárgalo y deja sus tres ficheros en «{ruta}».",
@@ -1662,6 +1697,27 @@ pub const FRASES: &[Frase] = &[
         "Analisa o software instalado à procura de vulnerabilidades conhecidas e diz-me como as corrigir.",
         "Analyse les logiciels installés à la recherche de vulnérabilités connues et dis-moi comment les corriger.",
         "Scanne die installierte Software auf bekannte Schwachstellen und sag mir, wie ich sie patche.",
+    ),
+    f!(
+        "Escaneando {equipo}… {s} s",
+        "Scanning {equipo}… {s} s",
+        "A analisar {equipo}… {s} s",
+        "Analyse de {equipo}… {s} s",
+        "{equipo} wird gescannt… {s} s",
+    ),
+    f!(
+        "Escanear este equipo",
+        "Scan this machine",
+        "Analisar este equipamento",
+        "Analyser cette machine",
+        "Diesen Rechner scannen",
+    ),
+    f!(
+        "Escanear {equipo}",
+        "Scan {equipo}",
+        "Analisar {equipo}",
+        "Analyser {equipo}",
+        "{equipo} scannen",
     ),
     f!(
         "Escribe la ruta de un fichero y pulsa Enter.",
@@ -2300,6 +2356,13 @@ pub const FRASES: &[Frase] = &[
         "Os ficheiros que a Lucy edita ou escreve aparecem aqui com o respetivo diff.",
         "Les fichiers que Lucy modifie ou écrit apparaissent ici avec leur diff.",
         "Dateien, die Lucy bearbeitet oder schreibt, erscheinen hier mit Diff.",
+    ),
+    f!(
+        "Los controles del catálogo CIS para ese equipo. Solo mira: no cambia nada.",
+        "The CIS catalogue controls for that machine. Read-only: it changes nothing.",
+        "Os controlos do catálogo CIS para esse equipamento. Só observa: não altera nada.",
+        "Les contrôles du catalogue CIS pour cette machine. Lecture seule : rien n'est modifié.",
+        "Die CIS-Katalogkontrollen für diesen Rechner. Nur lesend: es wird nichts geändert.",
     ),
     f!(
         "Los dos trabajos corren solos por vencimiento — también si el programa estuvo cerrado cuando tocaba. Esto es para no esperar al plazo.",
@@ -2982,6 +3045,7 @@ pub const FRASES: &[Frase] = &[
         "S'arrête avant le suivant : {motivo}",
         "Stoppt vor dem nächsten: {motivo}",
     ),
+    f!("Parar", "Stop", "Parar", "Arrêter", "Anhalten"),
     f!(
         "Pasa los controles CIS al equipo y te dice cuáles no cumple y con qué se ha \
          mirado cada uno. Hay que pulsar Escanear. Señala lo que está flojo; arreglarlo \
@@ -3134,6 +3198,13 @@ pub const FRASES: &[Frase] = &[
     ),
     f!("Puerto", "Port", "Porta", "Port", "Port"),
     f!("Puertos", "Ports", "Portas", "Ports", "Ports"),
+    f!(
+        "Puertos a la escucha, servicios, programas, certificados y tareas programadas. Solo lee: no cambia nada en el equipo.",
+        "Listening ports, services, programs, certificates and scheduled tasks. Read-only: it changes nothing on the machine.",
+        "Portas à escuta, serviços, programas, certificados e tarefas agendadas. Só lê: não altera nada no equipamento.",
+        "Ports en écoute, services, programmes, certificats et tâches planifiées. Lecture seule : rien n'est modifié sur la machine.",
+        "Lauschende Ports, Dienste, Programme, Zertifikate und geplante Aufgaben. Nur lesend: am Rechner wird nichts geändert.",
+    ),
     f!(
         "Pulsa Escanear para hacerle una foto a este equipo.",
         "Press Scan to take a snapshot of this machine.",
@@ -3400,6 +3471,13 @@ pub const FRASES: &[Frase] = &[
         "Das Budget des Automatikmodus ist aufgebraucht ({gastado} von {max}). Den nächsten Schritt gibst du frei — Nachsehen kostet 1 Punkt, etwas ändern {cambio}.",
     ),
     f!(
+        "Se conecta al equipo con la credencial guardada.",
+        "It connects to the machine with the saved credential.",
+        "Liga-se ao equipamento com a credencial guardada.",
+        "Il se connecte à la machine avec l'identifiant enregistré.",
+        "Die Verbindung zum Rechner nutzt die gespeicherten Anmeldedaten.",
+    ),
+    f!(
         "Se guardan en el Credential Manager de Windows, en el mismo sitio del que las lee la app de escritorio. Ollama no necesita clave: es local.",
         "They're saved in the Windows Credential Manager, the same place the desktop app reads them from. Ollama needs no key: it's local.",
         "Guardam-se no Credential Manager do Windows, no mesmo sítio de onde a app de desktop as lê. O Ollama não precisa de chave: é local.",
@@ -3570,6 +3648,13 @@ pub const FRASES: &[Frase] = &[
     f!("Sondear", "Probe", "Sondar", "Sonder", "Abfragen"),
     f!("Sub-agentes", "Sub-agents", "Subagentes", "Sous-agents", "Sub-Agenten"),
     f!(
+        "Suele tardar entre dos y quince segundos; un equipo remoto apagado tarda lo que tarde WinRM en rendirse.",
+        "It usually takes two to fifteen seconds; a remote machine that is off takes as long as WinRM takes to give up.",
+        "Costuma demorar entre dois e quinze segundos; um equipamento remoto desligado demora o que o WinRM demorar a desistir.",
+        "Cela prend en général deux à quinze secondes ; une machine distante éteinte prend le temps que WinRM met à abandonner.",
+        "Das dauert meist zwei bis fünfzehn Sekunden; ein ausgeschalteter Remote-Rechner so lange, bis WinRM aufgibt.",
+    ),
+    f!(
         "Síntesis forense de incidente",
         "Forensic incident synthesis",
         "Síntese forense de incidente",
@@ -3587,6 +3672,13 @@ pub const FRASES: &[Frase] = &[
     ),
     f!("Terminal", "Terminal", "Terminal", "Terminal", "Terminal"),
     f!("Terminales", "Terminals", "Terminais", "Terminaux", "Terminals"),
+    f!(
+        "Todavía no has mirado qué hay instalado en {equipo}",
+        "You haven't looked at what is installed on {equipo} yet",
+        "Ainda não viu o que está instalado em {equipo}",
+        "Vous n'avez pas encore regardé ce qui est installé sur {equipo}",
+        "Sie haben noch nicht nachgesehen, was auf {equipo} installiert ist",
+    ),
     f!(
         "Todavía no hay nada en el núcleo. Pon aquí lo que Lucy tenga que saber siempre, o súbelo desde una memoria.",
         "The core is empty. Put here what Lucy must always know, or promote it from a memory.",
@@ -3836,6 +3928,13 @@ pub const FRASES: &[Frase] = &[
         "Voltar a abrir o carril do agente",
         "Rouvrir le rail de l'agent",
         "Die Agenten-Leiste wieder öffnen",
+    ),
+    f!(
+        "Volver a escanear",
+        "Scan again",
+        "Analisar novamente",
+        "Analyser à nouveau",
+        "Erneut scannen",
     ),
     // ── La ayuda de cada módulo ──────────────────────────────────────────────
     f!(
@@ -4955,6 +5054,13 @@ pub const FRASES: &[Frase] = &[
         "{pista} · ungeprüft: {m}",
     ),
     f!(
+        "{p} de {m} cumplían · {f} no · {e} sin medir.",
+        "{p} of {m} passed · {f} did not · {e} not measured.",
+        "{p} de {m} cumpriam · {f} não · {e} sem medir.",
+        "{p} sur {m} conformes · {f} non · {e} non mesurés.",
+        "{p} von {m} erfüllt · {f} nicht · {e} nicht gemessen.",
+    ),
+    f!(
         "{usado} de {total} MB",
         "{usado} of {total} MB",
         "{usado} de {total} MB",
@@ -5066,6 +5172,13 @@ pub const FRASES: &[Frase] = &[
         "Zuletzt {cuando} · {plazo}",
     ),
     f!("Última vuelta", "Last lap", "Última volta", "Dernier tour", "Letzte Runde"),
+    f!(
+        "Último escaneo de {equipo}: {hace}",
+        "Last scan of {equipo}: {hace}",
+        "Última análise de {equipo}: {hace}",
+        "Dernière analyse de {equipo} : {hace}",
+        "Letzter Scan von {equipo}: {hace}",
+    ),
     f!(
         "Últimos 30 días: {apr} comandos los aprobó una persona, {solos} los lanzó el automático, {desc} se propusieron y no se ejecutaron.",
         "Last 30 days: {apr} commands were approved by a person, {solos} were launched by auto mode, {desc} were proposed and never ran.",
