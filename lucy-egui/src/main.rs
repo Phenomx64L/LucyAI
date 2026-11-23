@@ -7404,6 +7404,10 @@ struct App {
     /// una cadena que existe para la interfaz es pedir que la próxima persona que
     /// cambie el guion por otra cosa rompa el vigilante sin saberlo.
     svc_medidos: bool,
+    /// La última sonda de servicios terminó sin lista: PowerShell bloqueado por
+    /// política, o el hilo se cayó. Con `svc_medidos` en falso, la tarjeta lo
+    /// dice en vez de afirmar que todo corre. Ver `pump_services`.
+    svc_fallo: bool,
     /// Cadencias separadas por COSTE, no por gusto: los medidores van a 1 s,
     /// los procesos a 3 s (`refresh_processes` recorre la tabla entera) y los
     /// servicios a 30 s (lanza un PowerShell). Una sola cadencia obligaría a
@@ -8338,6 +8342,7 @@ impl App {
             proc_by_cpu: false,
             services: Vec::new(),
             svc_medidos: false,
+            svc_fallo: false,
             // Instantes en el pasado para que las tres cadencias disparen en el
             // primer frame: el dashboard tiene que abrirse con datos, no vacío
             // esperando 30 segundos a que aparezcan los servicios.
@@ -15745,6 +15750,7 @@ impl App {
                 // todo se ha arreglado — por haber cambiado de equipo en un
                 // panel. Ver `svc_medidos`.
                 self.svc_medidos = false;
+                self.svc_fallo = false;
                 self.dash_shown = Some(Instant::now());
             }
         }
@@ -16516,6 +16522,7 @@ impl App {
                         });
 
                         let svc_stamp = self.svc_stamp.clone();
+                        let (svc_medidos, svc_fallo) = (self.svc_medidos, self.svc_fallo);
                         card(ui, egui::vec2(svw, alto), 14.0, |ui| {
                             row_align(ui, 16.0, egui::Align::Center, |ui| {
                                 panel_title(ui, icons::Icon::Server, "Servicios detenidos");
@@ -16535,14 +16542,30 @@ impl App {
                                 });
                             });
                             ui.add_space(10.0);
+                            // ── UNA LISTA VACÍA NO ES «TODO CORRE» ─────────────
+                            //
+                            // Vacía sale tanto si se midió y no hay nada parado
+                            // como si la sonda NUNCA contestó —PowerShell
+                            // bloqueado por política deja `svc_medidos` en falso
+                            // para siempre—, y la tarjeta decía «✓ Todos los
+                            // servicios automáticos en ejecución» en los dos casos.
+                            // Lo encontró el estudio de la fase 3: cualquier
+                            // «nada necesita atención» puesto encima repetiría la
+                            // mentira.
                             if services.is_empty() {
-                                ui.label(
-                                    egui::RichText::new(i18n::tr(
-                                        "✓ Todos los servicios automáticos en ejecución",
-                                    ))
-                                    .size(theme::FS_FOOTNOTE)
-                                    .color(theme::acc()),
-                                );
+                                let (texto, color) = if svc_medidos {
+                                    (i18n::tr("✓ Todos los servicios automáticos en ejecución"), theme::acc())
+                                } else if svc_fallo {
+                                    (i18n::tr("No se pudieron leer los servicios"), theme::amber())
+                                } else {
+                                    (i18n::tr("Comprobando los servicios…"), theme::faint())
+                                };
+                                let r = ui.label(egui::RichText::new(texto).size(theme::FS_FOOTNOTE).color(color));
+                                if svc_fallo && !svc_medidos {
+                                    r.on_hover_text(i18n::tr(
+                                        "La sonda de PowerShell no devolvió la lista. Se vuelve a intentar sola cada medio minuto.",
+                                    ));
+                                }
                                 return;
                             }
                             // El reparto ya está hecho arriba, antes de reservar
@@ -25396,6 +25419,40 @@ mod las_ocho_vistas {
             "la columna da {media:.1} caracteres por línea de media ({filas:?}): lo cómodo son 65 a 80"
         );
         assert!(filas.iter().all(|n| *n <= 92), "una línea pasa de 92 caracteres: {filas:?}");
+    }
+
+    #[test]
+    fn una_sonda_de_servicios_sin_lista_se_apunta_como_fallo() {
+        let mut app = App::new_con(None, false);
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.svc_rx = Some(rx);
+        tx.send(None).unwrap();
+        app.pump_services();
+        assert!(app.svc_fallo && !app.svc_medidos, "la sonda vacía no se apunta como fallo");
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.svc_rx = Some(rx);
+        tx.send(Some(Vec::new())).unwrap();
+        app.pump_services();
+        assert!(!app.svc_fallo && app.svc_medidos, "una medida buena no borra el fallo");
+    }
+
+    #[test]
+    fn la_tarjeta_de_servicios_no_afirma_lo_que_no_ha_medido() {
+        // Lista vacía y sonda sin contestar —PowerShell bloqueado— decía «✓ Todos
+        // los servicios automáticos en ejecución». Tres casos, tres textos.
+        let todos = "✓ Todos los servicios automáticos en ejecución";
+        let hay = |t: &[(String, egui::Rect, egui::Rect)], s: &str| t.iter().any(|(x, _, _)| x == s);
+        let sin_medir = pinta_con(View::Dashboard, 1136.0, ALTO_ENTERO, |_| {});
+        assert!(!hay(&sin_medir, todos), "sin medir, afirma que todo corre");
+        assert!(hay(&sin_medir, "Comprobando los servicios…"));
+        let fallo = pinta_con(View::Dashboard, 1136.0, ALTO_ENTERO, |a| a.svc_fallo = true);
+        assert!(!hay(&fallo, todos), "con la sonda caída, afirma que todo corre");
+        assert!(hay(&fallo, "No se pudieron leer los servicios"));
+        let medido = pinta_con(View::Dashboard, 1136.0, ALTO_ENTERO, |a| {
+            a.svc_medidos = true;
+            a.svc_fallo = true; // una sonda vieja falló, pero hay una medida buena
+        });
+        assert!(hay(&medido, todos), "medido y sin parados, no lo dice");
     }
 
     #[test]

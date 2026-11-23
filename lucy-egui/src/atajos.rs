@@ -868,6 +868,58 @@ mod tests {
         assert_eq!(app.tabs[0].input, "/model", "con la hoja encima, el Tab ha ejecutado la paleta de la caja");
     }
 
+    #[test]
+    fn el_boton_volver_a_proponer_trae_solo_el_comando_y_con_el_clic() {
+        // El aviso de una respuesta cuyo paso ya no está lleva «Volver a
+        // proponer». Esto lo PULSA, en la ventana entera: que traiga el comando, que
+        // pida el clic, y que no traiga lo demás de la respuesta —aquí un fichero
+        // propuesto, que solo crea un artefacto en memoria; una memoria se
+        // escribiría en la base real, y por eso no se usa—.
+        let _t = crate::layout::turno_del_acento();
+        let _i = i18n::turno_del_idioma();
+        let previo = i18n::lang();
+        i18n::set(i18n::Lang::Es);
+        let respuesta = "Propongo esto.\n<EXECUTE>Get-Service Spooler</EXECUTE>\n\
+            <TOOL>writefile:C:\\temp\\lucy-prueba.txt|||hola</TOOL>";
+        let prepara = |app: &mut App| {
+            app.view = View::TerminalIa;
+            app.tabs[0].log.push(ChatMsg::new(true, "mira el spooler".into()));
+            app.tabs[0].log.push(ChatMsg::new(false, respuesta.into()));
+        };
+        let mut a = App::new_con(None, false);
+        prepara(&mut a);
+        let textos = ventana_con(&mut a, |_| vec![]);
+        let boton = textos
+            .iter()
+            .find(|(s, _)| s == "Volver a proponer")
+            .unwrap_or_else(|| panic!("el aviso no lleva «Volver a proponer»"))
+            .1
+            .center();
+        let mut app = App::new_con(None, false);
+        prepara(&mut app);
+        let _ = ventana_con(&mut app, |k| match k {
+            1 => vec![egui::Event::PointerMoved(boton)],
+            2 => vec![egui::Event::PointerButton {
+                pos: boton,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            3 => vec![egui::Event::PointerButton {
+                pos: boton,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            _ => vec![],
+        });
+        i18n::set(previo);
+        let plan = &app.tabs[0].ws.plan;
+        assert_eq!(plan.len(), 1, "el botón no trae el comando: {plan:?}");
+        assert!(plan[0].needs_human.is_some(), "el comando vuelto a proponer no pide el clic");
+        assert!(app.tabs[0].ws.artifacts.is_empty(), "el botón ha vuelto a proponer el fichero");
+    }
+
     fn pulsa_y_teclas(app: &mut App, ev: Vec<egui::Event>) {
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput { events: ev, ..Default::default() }, |ctx| app.atajos(ctx));

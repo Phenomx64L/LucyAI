@@ -1029,12 +1029,16 @@ impl App {
             Ok(Some(v)) => {
                 self.services = v;
                 self.svc_medidos = true;
+                self.svc_fallo = false;
                 self.svc_stamp = stamp_now();
                 self.svc_rx = None;
             }
             // Sonda fallida o hilo caído: se cierra el turno y se deja intacta
             // la última lista conocida.
-            Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected) => self.svc_rx = None,
+            Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.svc_rx = None;
+                self.svc_fallo = true;
+            }
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
         }
     }

@@ -970,6 +970,13 @@ pub const FRASES: &[Frase] = &[
         "Prüfung",
     ),
     f!(
+        "Comprobando los servicios…",
+        "Checking services…",
+        "A verificar os serviços…",
+        "Vérification des services…",
+        "Dienste werden geprüft…",
+    ),
+    f!(
         "Comprobar que responde y con qué sistema",
         "Check it responds and on what system",
         "Verificar se responde e com que sistema",
@@ -2118,6 +2125,13 @@ pub const FRASES: &[Frase] = &[
         "Die Ausgabe jedes Befehls erscheint hier live, während der Agent arbeitet.",
     ),
     f!(
+        "La sonda de PowerShell no devolvió la lista. Se vuelve a intentar sola cada medio minuto.",
+        "The PowerShell probe returned no list. It retries on its own every half minute.",
+        "A sonda do PowerShell não devolveu a lista. Volta a tentar sozinha a cada meio minuto.",
+        "La sonde PowerShell n'a renvoyé aucune liste. Elle réessaie toute seule toutes les trente secondes.",
+        "Die PowerShell-Sonde lieferte keine Liste. Sie versucht es alle dreißig Sekunden erneut.",
+    ),
+    f!(
         "La sonda terminó sin contestar.",
         "The probe ended without answering.",
         "A sonda terminou sem responder.",
@@ -2718,6 +2732,13 @@ pub const FRASES: &[Frase] = &[
         "Essa saída não se envia ao modelo: {motivo}. Revê-la tu aqui.",
         "Cette sortie n'est pas envoyée au modèle : {motivo}. Examine-la toi-même ici.",
         "Diese Ausgabe geht nicht an das Modell: {motivo}. Sieh sie dir hier selbst an.",
+    ),
+    f!(
+        "No se pudieron leer los servicios",
+        "Could not read the services",
+        "Não foi possível ler os serviços",
+        "Impossible de lire les services",
+        "Die Dienste konnten nicht gelesen werden",
     ),
     f!(
         "No se pudieron leer: {e}",
