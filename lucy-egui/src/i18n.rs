@@ -397,6 +397,13 @@ pub const FRASES: &[Frase] = &[
         "1 Warnung",
     ),
     f!(
+        "1 aviso del vigilante sin leer",
+        "1 unread watcher alert",
+        "1 aviso do vigilante por ler",
+        "1 alerte de la sentinelle non lue",
+        "1 ungelesener Hinweis des Wächters",
+    ),
+    f!(
         "1 comando propuesto — apruébalo abajo, encima de la caja",
         "1 proposed command — approve it below, above the box",
         "1 comando proposto — aprova-o em baixo, por cima da caixa",
@@ -409,6 +416,13 @@ pub const FRASES: &[Frase] = &[
         "1 comando proposto — já não espera aprovação",
         "1 commande proposée — n'attend plus d'approbation",
         "1 vorgeschlagener Befehl — wartet nicht mehr auf Freigabe",
+    ),
+    f!(
+        "1 cosa necesita atención",
+        "1 thing needs attention",
+        "1 coisa precisa de atenção",
+        "1 élément demande votre attention",
+        "1 Sache braucht Aufmerksamkeit",
     ),
     f!(
         "1 crítica",
@@ -480,6 +494,27 @@ pub const FRASES: &[Frase] = &[
         "Abre a Lucy pelo menos uma vez para criar a DB, ou corre a partir do mesmo utilizador.",
         "Ouvre Lucy au moins une fois pour créer la DB, ou lance-la depuis le même utilisateur.",
         "Öffne Lucy mindestens einmal, um die DB anzulegen, oder starte als derselbe Benutzer.",
+    ),
+    f!(
+        "Abre una conversación con la pregunta escrita, sin mandarla.",
+        "Opens a conversation with the question written, without sending it.",
+        "Abre uma conversa com a pergunta escrita, sem a enviar.",
+        "Ouvre une conversation avec la question écrite, sans l'envoyer.",
+        "Öffnet ein Gespräch mit der vorbereiteten Frage, ohne sie zu senden.",
+    ),
+    f!(
+        "Abre una conversación y le cuenta a Lucy lo que marca el tablero.",
+        "Opens a conversation and tells Lucy what the dashboard shows.",
+        "Abre uma conversa e conta à Lucy o que o painel assinala.",
+        "Ouvre une conversation et indique à Lucy ce que signale le tableau de bord.",
+        "Öffnet ein Gespräch und teilt Lucy mit, was die Übersicht anzeigt.",
+    ),
+    f!(
+        "Abrir la bandeja",
+        "Open the inbox",
+        "Abrir a caixa",
+        "Ouvrir la boîte",
+        "Posteingang öffnen",
     ),
     f!("Acción", "Action", "Ação", "Action", "Aktion"),
     f!("Activadas", "On", "Ativadas", "Activées", "Ein"),
@@ -1531,6 +1566,13 @@ pub const FRASES: &[Frase] = &[
         "Das Reasoning des Agenten — denken · handeln · beobachten — wird hier protokolliert.",
     ),
     f!(
+        "El servicio {svc} falló al arrancar",
+        "The {svc} service failed to start",
+        "O serviço {svc} falhou ao arrancar",
+        "Le service {svc} n'a pas démarré",
+        "Der Dienst {svc} konnte nicht starten",
+    ),
+    f!(
         "El servicio «{svc}» es de inicio automático y está parado en este equipo. Dime \
          para qué sirve, si importa que esté parado y qué haría falta para arrancarlo.",
         "The «{svc}» service is set to start automatically and is stopped on this machine. \
@@ -1870,6 +1912,13 @@ pub const FRASES: &[Frase] = &[
         "Dieser braucht deinen Klick: Enter gibt ihn nicht frei",
     ),
     f!(
+        "Esto es lo que el tablero marca en {equipo}: {filas}. Dime por dónde empezarías y qué propones.",
+        "This is what the dashboard shows on {equipo}: {filas}. Tell me where you would start and what you propose.",
+        "Isto é o que o painel assinala em {equipo}: {filas}. Diga-me por onde começaria e o que propõe.",
+        "Voici ce que signale le tableau de bord sur {equipo} : {filas}. Dis-moi par où tu commencerais et ce que tu proposes.",
+        "Das zeigt die Übersicht auf {equipo}: {filas}. Sag mir, wo du anfangen würdest und was du vorschlägst.",
+    ),
+    f!(
         "Esto es lo que recordaría con «{consulta}»:{como}\n\n{bloque}",
         "This is what I'd recall for «{consulta}»:{como}\n\n{bloque}",
         "Isto é o que recordaria com «{consulta}»:{como}\n\n{bloque}",
@@ -1948,6 +1997,20 @@ pub const FRASES: &[Frase] = &[
         "Text wird extrahiert…",
     ),
     f!("Falla", "Failure", "Falha", "Échec", "Fehler"),
+    f!(
+        "Fallaron al arrancar: {lista}",
+        "Failed to start: {lista}",
+        "Falharam ao arrancar: {lista}",
+        "N'ont pas démarré : {lista}",
+        "Nicht gestartet: {lista}",
+    ),
+    f!(
+        "Fallaron al arrancar: {lista} y {n} más",
+        "Failed to start: {lista} and {n} more",
+        "Falharam ao arrancar: {lista} e mais {n}",
+        "N'ont pas démarré : {lista} et {n} autres",
+        "Nicht gestartet: {lista} und {n} weitere",
+    ),
     f!("Fallas", "Failures", "Falhas", "Échecs", "Fehler"),
     f!(
         "Falta: {campos}",
@@ -2621,6 +2684,13 @@ pub const FRASES: &[Frase] = &[
     f!("NVIDIA Flagship", "NVIDIA Flagship", "NVIDIA de Topo", "NVIDIA Flagship", "NVIDIA Flagship"),
     f!("NVIDIA Máximo", "NVIDIA Max", "NVIDIA Máximo", "NVIDIA Maximum", "NVIDIA Maximum"),
     f!(
+        "Nada a la vista, pero no se pudieron leer los servicios",
+        "Nothing in sight, but the services could not be read",
+        "Nada à vista, mas não foi possível ler os serviços",
+        "Rien en vue, mais les services n'ont pas pu être lus",
+        "Nichts in Sicht, aber die Dienste konnten nicht gelesen werden",
+    ),
+    f!(
         "Nada coincide.",
         "Nothing matches.",
         "Nada corresponde.",
@@ -3148,6 +3218,7 @@ pub const FRASES: &[Frase] = &[
         "PowerShell · PTY",
         "PowerShell · PTY",
     ),
+    f!("Preguntar a Lucy", "Ask Lucy", "Perguntar à Lucy", "Demander à Lucy", "Lucy fragen"),
     f!(
         "Pregúntame sobre lo que tienes delante — veo el mismo equipo que tú.",
         "Ask me about whatever is in front of you — I see the same machine you do.",
@@ -3243,6 +3314,13 @@ pub const FRASES: &[Frase] = &[
         "Sag es in eigenen Worten: Lucy schlägt den Befehl vor, führt ihn nach deiner \
          Freigabe aus und berichtet, was herauskam. Jeder Tab ist ein eigenes Gespräch mit \
          eigenem Plan und eigener Spur. Alles Ausgeführte steht im Log Viewer.",
+    ),
+    f!(
+        "Que Lucy lo mire",
+        "Have Lucy look at it",
+        "Que a Lucy veja",
+        "Que Lucy s'en occupe",
+        "Lucy nachsehen lassen",
     ),
     f!(
         "Que Lucy lo olvide",
@@ -3905,6 +3983,7 @@ pub const FRASES: &[Frase] = &[
         "Gedächtnis-Crystals ansehen",
     ),
     f!("Ver detalle", "Show details", "Ver detalhe", "Voir le détail", "Details anzeigen"),
+    f!("Ver discos", "See disks", "Ver discos", "Voir les disques", "Laufwerke anzeigen"),
     f!(
         "Ver la evidencia",
         "View the evidence",
@@ -3920,6 +3999,13 @@ pub const FRASES: &[Frase] = &[
         "Letzte Routing-Entscheidung ansehen",
     ),
     f!("Ver las alertas", "Show alerts", "Ver os alertas", "Voir les alertes", "Warnungen anzeigen"),
+    f!(
+        "Ver quién la usa",
+        "See who is using it",
+        "Ver quem a usa",
+        "Voir qui l'utilise",
+        "Zeigen, wer sie nutzt",
+    ),
     f!("Ver sus logs", "View its logs", "Ver os seus logs", "Voir ses logs", "Logs ansehen"),
     f!("Versión", "Version", "Versão", "Version", "Version"),
     f!(
@@ -4896,6 +4982,13 @@ pub const FRASES: &[Frase] = &[
         "{n} Warnungen",
     ),
     f!(
+        "{n} avisos del vigilante sin leer",
+        "{n} unread watcher alerts",
+        "{n} avisos do vigilante por ler",
+        "{n} alertes de la sentinelle non lues",
+        "{n} ungelesene Hinweise des Wächters",
+    ),
+    f!(
         "{n} comandos propuestos — apruébalos abajo, encima de la caja",
         "{n} proposed commands — approve them below, above the box",
         "{n} comandos propostos — aprova-os em baixo, por cima da caixa",
@@ -4908,6 +5001,13 @@ pub const FRASES: &[Frase] = &[
         "{n} comandos propostos — já não esperam aprovação",
         "{n} commandes proposées — n'attendent plus d'approbation",
         "{n} vorgeschlagene Befehle — warten nicht mehr auf Freigabe",
+    ),
+    f!(
+        "{n} cosas necesitan atención",
+        "{n} things need attention",
+        "{n} coisas precisam de atenção",
+        "{n} éléments demandent votre attention",
+        "{n} Dinge brauchen Aufmerksamkeit",
     ),
     f!(
         "{n} críticas",
@@ -5054,6 +5154,13 @@ pub const FRASES: &[Frase] = &[
         "{pista} · ungeprüft: {m}",
     ),
     f!(
+        "{p} de {m} cumplían",
+        "{p} of {m} passed",
+        "{p} de {m} cumpriam",
+        "{p} sur {m} conformes",
+        "{p} von {m} erfüllt",
+    ),
+    f!(
         "{p} de {m} cumplían · {f} no · {e} sin medir.",
         "{p} of {m} passed · {f} did not · {e} not measured.",
         "{p} de {m} cumpriam · {f} não · {e} sem medir.",
@@ -5107,6 +5214,13 @@ pub const FRASES: &[Frase] = &[
         "„{t}“ enthält ungesendeten Text. Senden oder löschen Sie ihn vor dem Schließen.",
     ),
     f!(
+        "· CPU, memoria, discos y servicios en orden",
+        "· CPU, memory, disks and services in order",
+        "· CPU, memória, discos e serviços em ordem",
+        "· processeur, mémoire, disques et services en ordre",
+        "· CPU, Speicher, Laufwerke und Dienste in Ordnung",
+    ),
+    f!(
         "· de ellas, automáticas",
         "· of those, automatic",
         "· delas, automáticas",
@@ -5121,6 +5235,13 @@ pub const FRASES: &[Frase] = &[
         "· seit {plazo}",
     ),
     f!("· en uso", "· in use", "· em uso", "· utilisé", "· in Gebrauch"),
+    f!(
+        "· los servicios se están comprobando",
+        "· services are being checked",
+        "· os serviços estão a ser verificados",
+        "· les services sont en cours de vérification",
+        "· die Dienste werden geprüft",
+    ),
     f!(
         "· {n} dinámicos ignorados",
         "· {n} dynamic ones ignored",
@@ -5141,6 +5262,13 @@ pub const FRASES: &[Frase] = &[
         "Eliminar {nombre}?",
         "Supprimer {nombre} ?",
         "{nombre} löschen?",
+    ),
+    f!(
+        "¿Cómo está {equipo}? Repasa lo que ves y dime si hay algo que deba vigilar.",
+        "How is {equipo} doing? Go over what you see and tell me if there is anything I should watch.",
+        "Como está {equipo}? Reveja o que vê e diga-me se há algo que deva vigiar.",
+        "Comment va {equipo} ? Passe en revue ce que tu vois et dis-moi s'il y a quelque chose à surveiller.",
+        "Wie steht es um {equipo}? Sieh dir an, was du siehst, und sag mir, ob ich etwas im Blick behalten sollte.",
     ),
     f!(
         "¿Qué servicios de inicio automático están detenidos ahora mismo? Muéstramelos.",
@@ -5296,6 +5424,20 @@ pub const FRASES: &[Frase] = &[
         "✓ Conectado em {ms} ms{so}",
         "✓ Connecté en {ms} ms{so}",
         "✓ Verbunden in {ms} ms{so}",
+    ),
+    f!(
+        "✓ Nada necesita atención en {equipo}",
+        "✓ Nothing needs attention on {equipo}",
+        "✓ Nada precisa de atenção em {equipo}",
+        "✓ Rien ne demande votre attention sur {equipo}",
+        "✓ Auf {equipo} braucht nichts Aufmerksamkeit",
+    ),
+    f!(
+        "✓ Nada necesita atención por ahora",
+        "✓ Nothing needs attention for now",
+        "✓ Nada precisa de atenção por agora",
+        "✓ Rien ne demande votre attention pour l'instant",
+        "✓ Vorerst braucht nichts Aufmerksamkeit",
     ),
     f!(
         "✓ Todos los servicios automáticos en ejecución",

@@ -4976,37 +4976,8 @@ fn cuando_se_llena(t: &lucy_core::history::Tendencia, pct: f32) -> Option<String
         .map(|dias| i18n::trf("se llena en ~{dias} días", &[("dias", &format!("{dias:.0}"))]))
 }
 
-/// La cabecera de la tira de alertas: «⚠ 1 crítica · 2 avisos».
-///
-/// DECÍA «⚠ 1 avisos». Lo enseñó la captura del tablero el 8-nov-2026, con un
-/// servicio caído: la plantilla no tenía rama singular. Y la de las críticas
-/// decía «· 0 avisos» cuando todas eran críticas. Es la primera línea que se lee
-/// cuando algo va mal, y un plural sin resolver ahí se lee como una plantilla a
-/// medio rellenar.
-///
-/// Con el mismo patrón que «1 servicio con fallo de arranque»: el singular es su
-/// propia clave, porque en cada idioma es una frase distinta y no una `s` menos.
-fn cabecera_alertas(criticas: usize, avisos: usize) -> String {
-    let cuenta = |n: usize, uno: &'static str, varios: &'static str| {
-        if n == 1 {
-            i18n::tr(uno).to_string()
-        } else {
-            i18n::trf(varios, &[("n", &n.to_string())])
-        }
-    };
-    let mut partes = Vec::new();
-    if criticas > 0 {
-        partes.push(cuenta(criticas, "1 crítica", "{n} críticas"));
-    }
-    if avisos > 0 || criticas == 0 {
-        partes.push(cuenta(avisos, "1 aviso", "{n} avisos"));
-    }
-    format!("⚠ {}", partes.join(" · "))
-}
-
-/// Alto de un chip de alerta, y el hueco entre filas de chips.
+/// Alto de un chip de alerta.
 const ALERTA_H: f32 = 20.0;
-const ALERTA_GAP: f32 = 5.0;
 
 /// Los colores de una banda: `(texto, fondo)`.
 ///
@@ -5029,41 +5000,6 @@ fn alerta_ancho(ui: &egui::Ui, texto: &str) -> f32 {
     let t = ui.fonts(|f| f.layout_no_wrap(texto.to_string(), font, theme::txt()).size().x);
     // 9 px de relleno a cada lado, como el `Frame` que lo dibuja.
     t + 18.0
-}
-
-/// Reparte los chips en filas que DE VERDAD caben.
-///
-/// ESTO ES LA CORRECCIÓN, y merece la pena decir qué estaba roto. La altura de
-/// la tira salía de `alertas.len() / 3` —tres por fila, siempre— mientras el
-/// contenido se repartía por ancho real con `horizontal_wrapped`. Cuando un
-/// chip no cabía en el resto de la fila, egui lo metía igual en la rendija que
-/// quedara y el texto se partía casi carácter a carácter.
-///
-/// Medido con seis alertas: en español se salía por debajo de 700 px de ancho;
-/// en alemán, a 1000 px la caja decía 70 px y el contenido ocupaba 73, a 900
-/// ocupaba 448 y a 640, mil ciento ocho. Mil cien píxeles de tira de alertas en
-/// una ventana de 1280, que es una ventana de todos los días.
-///
-/// `primera` es lo que hay que dejar libre en la primera fila para la cabecera.
-fn alertas_filas(ui: &egui::Ui, ancho: f32, textos: &[String], primera: f32) -> Vec<Vec<usize>> {
-    let mut filas: Vec<Vec<usize>> = Vec::new();
-    let mut actual: Vec<usize> = Vec::new();
-    let mut usado = primera;
-    for (i, t) in textos.iter().enumerate() {
-        let w = alerta_ancho(ui, t) + 8.0; // 8 = separación entre chips
-        // Un chip más ancho que la fila entera va solo en la suya y se trunca al
-        // pintarse. Sin este caso, el bucle no avanzaría nunca.
-        if !actual.is_empty() && usado + w > ancho {
-            filas.push(std::mem::take(&mut actual));
-            usado = 0.0;
-        }
-        usado += w;
-        actual.push(i);
-    }
-    if !actual.is_empty() {
-        filas.push(actual);
-    }
-    filas
 }
 
 /// Cómo se lee una tendencia: «C:\ sube 0.5 pts/día».
@@ -5094,15 +5030,6 @@ fn nivel_tendencia(t: &lucy_core::history::Tendencia) -> lucy_core::thresholds::
         Rumbo::Sube => lucy_core::thresholds::Nivel::Aviso,
         _ => lucy_core::thresholds::Nivel::Ok,
     }
-}
-
-/// Lo que mide la caja de la tira con `n` filas de chips.
-///
-/// Una función y no la cuenta suelta porque la escribe el que pinta y la lee el
-/// test: separadas, el test comprueba una fórmula que ya no es la que se usa.
-fn alertas_alto(n_filas: usize) -> f32 {
-    let n = n_filas.max(1) as f32;
-    24.0 + n * ALERTA_H + (n - 1.0) * ALERTA_GAP
 }
 
 /// Un chip de alerta. Devuelve si se pulsó.
@@ -6702,6 +6629,14 @@ enum Accion {
     /// es la siguiente pregunta, y la tabla ya está en pantalla.
     PorCpu,
     PorRam,
+    /// La bandeja de avisos del vigilante. Ver `abre_los_avisos`.
+    Avisos,
+    /// «Preguntar a Lucy» con algo en la franja: una conversación nueva con lo
+    /// que marca el tablero, y se manda.
+    Preguntar,
+    /// «Preguntar a Lucy» sin nada en la franja: una conversación nueva con la
+    /// pregunta escrita en la caja, SIN mandar. No gasta un turno que nadie pidió.
+    Rellenar,
 }
 
 /// Una alerta derivada del estado del equipo.
@@ -7456,6 +7391,11 @@ struct App {
     /// política, o el hilo se cayó. Con `svc_medidos` en falso, la tarjeta lo
     /// dice en vez de afirmar que todo corre. Ver `pump_services`.
     svc_fallo: bool,
+    /// Lo último que la franja «Atención» enseñó con algo dentro. Se conserva
+    /// mientras la salud estabilizada no vuelva a sana: las alertas en vivo no
+    /// están estabilizadas, y una CPU rozando el umbral haría crecer y menguar la
+    /// franja a cada segundo, empujando el tablero entero. Ver `franja_atencion`.
+    atencion_ultima: Vec<Alerta>,
     /// La última pasada de Cumplimiento guardada para el equipo elegido: `None`
     /// = sin leer; `Some(None)` = leída y no hay. Se lee una vez, no en cada
     /// fotograma, y se olvida al cambiar de equipo y al terminar un escaneo. Ver
@@ -7497,8 +7437,6 @@ struct App {
     umbrales: lucy_core::thresholds::Umbrales,
     /// La salud del equipo, estabilizada. Ver `Salud`.
     salud: Salud,
-    /// Si la tira de alertas está desplegada. Cerrada enseña el recuento.
-    alertas_abiertas: bool,
     /// Lo que dice el historial. Se recalcula cada pocos minutos, no por frame:
     /// son hasta cuarenta y tres mil filas y una recta por métrica.
     hist: lucy_core::history::Resumen,
@@ -8396,6 +8334,7 @@ impl App {
             services: Vec::new(),
             svc_medidos: false,
             svc_fallo: false,
+            atencion_ultima: Vec::new(),
             // La inerte de las pruebas nace con la pasada «leída y no hay»: así no
             // abre la base real del equipo donde corren.
             cmp_ultima: if vivo { None } else { Some(None) },
@@ -8410,7 +8349,6 @@ impl App {
             svc_stamp: String::from("—"),
             umbrales: lucy_core::thresholds::de(lucy_core::thresholds::LOCAL),
             salud: Salud::nueva(Instant::now()),
-            alertas_abiertas: false,
             hist: lucy_core::history::Resumen::default(),
             // En el pasado para que el primer frame ya calcule: abrir el
             // Dashboard y esperar cinco minutos a saber si el disco sube sería
@@ -15279,10 +15217,14 @@ impl App {
     /// SIN ESCANEAR NO SE INVENTA UN NÚMERO. Un «0 %» afirmaría que el equipo
     /// incumple todo, y lo que pasa es que nadie ha mirado: ahí va el camino para
     /// mirarlo, que es el mismo patrón del guion de Inventario.
+    /// `ultima`: la pasada guardada del equipo local, para cuando no hay
+    /// resultados en pantalla. Decía «Sin escanear todavía» aunque se hubiera
+    /// escaneado hace días: la pasada estaba guardada y no la leía nadie.
     fn kpi_cis(
         ui: &mut egui::Ui,
         size: egui::Vec2,
         rs: &[lucy_core::compliance::Resultado],
+        ultima: Option<&lucy_core::posture::Pasada>,
     ) -> bool {
         use lucy_core::compliance::Estado;
         let hay = !rs.is_empty();
@@ -15299,6 +15241,33 @@ impl App {
                 )));
             });
             ui.add_space(8.0);
+            if let (false, Some(p)) = (hay, ultima) {
+                let pasan = p.estados.iter().filter(|(_, e)| *e == Estado::Pasa).count();
+                let no = p.estados.iter().filter(|(_, e)| matches!(e, Estado::Falla | Estado::Aviso)).count();
+                ui.add_space(6.0);
+                let r = ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(i18n::trf(
+                            "{p} de {m} cumplían",
+                            &[("p", &pasan.to_string()), ("m", &(pasan + no).to_string())],
+                        ))
+                        .size(theme::FS_HEADING)
+                        .color(theme::txt()),
+                    )
+                    .sense(egui::Sense::click()),
+                );
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new(i18n::trf(
+                        "escaneado {hora}",
+                        &[("hora", &hace_cuanto(ahora_epoch() - p.ts))],
+                    ))
+                    .size(theme::FS_FOOTNOTE)
+                    .color(theme::faint()),
+                );
+                ir = r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+                return;
+            }
             if !hay {
                 ui.add_space(6.0);
                 let (rect, resp) = ui.allocate_exact_size(
@@ -16069,6 +16038,173 @@ impl App {
     /// 80 % es una máquina trabajando, un disco al 80 % es una máquina a la que
     /// le queda poco. Un único umbral para todo es cómo un panel acaba avisando
     /// tarde de lo que importa y pronto de lo que no.
+    /// La franja «Atención»: lo primero del tablero. Devuelve la acción pulsada.
+    ///
+    /// Con algo que mirar, UNA FILA POR ASUNTO, todas a la vista y sin plegar,
+    /// cada una con su acción; los servicios caídos, por su nombre. Sin nada, una
+    /// línea —y si no se ha podido medir, lo dice en vez de afirmar que todo va
+    /// bien: ver `svc_medidos` y `svc_fallo`—.
+    fn franja_atencion(&mut self, ui: &mut egui::Ui, full: f32, vivas: &[Alerta]) -> Option<Accion> {
+        use lucy_core::thresholds::Nivel;
+        // La retención: ver `atencion_ultima`.
+        let alertas: Vec<Alerta> = if !vivas.is_empty() {
+            self.atencion_ultima = vivas.to_vec();
+            vivas.to_vec()
+        } else if self.salud.nivel != Nivel::Ok {
+            self.atencion_ultima.clone()
+        } else {
+            self.atencion_ultima.clear();
+            Vec::new()
+        };
+        // Las filas: (nivel, texto, acción, rótulo de la acción). Lo crítico
+        // primero; los servicios, por su nombre; los avisos sin leer, al final.
+        let caidos: Vec<String> =
+            self.services.iter().filter(|s| s.crashed()).map(|s| s.name.clone()).collect();
+        let mut filas: Vec<(Nivel, String, Accion, &str)> = Vec::new();
+        for critico in [true, false] {
+            for a in alertas.iter().filter(|a| (a.nivel == Nivel::Critico) == critico) {
+                let (texto, rotulo) = match a.accion {
+                    Accion::Servicios => (
+                        match caidos.len() {
+                            0 => a.texto.clone(),
+                            1 => i18n::trf("El servicio {svc} falló al arrancar", &[("svc", &caidos[0])]),
+                            2 | 3 => i18n::trf("Fallaron al arrancar: {lista}", &[("lista", &caidos.join(", "))]),
+                            n => i18n::trf(
+                                "Fallaron al arrancar: {lista} y {n} más",
+                                &[("lista", &caidos[..3].join(", ")), ("n", &(n - 3).to_string())],
+                            ),
+                        },
+                        i18n::tr("Que Lucy lo mire"),
+                    ),
+                    Accion::Disco => (a.texto.clone(), i18n::tr("Ver discos")),
+                    Accion::PorCpu | Accion::PorRam => (a.texto.clone(), i18n::tr("Ver quién la usa")),
+                    _ => (a.texto.clone(), ""),
+                };
+                filas.push((a.nivel, texto, a.accion.clone(), rotulo));
+            }
+        }
+        if self.avisos_sin_ver > 0 {
+            let n = self.avisos_sin_ver;
+            filas.push((
+                Nivel::Aviso,
+                if n == 1 {
+                    i18n::tr("1 aviso del vigilante sin leer").to_string()
+                } else {
+                    i18n::trf("{n} avisos del vigilante sin leer", &[("n", &n.to_string())])
+                },
+                Accion::Avisos,
+                i18n::tr("Abrir la bandeja"),
+            ));
+        }
+
+        let mut accion = None;
+        let equipo = lucy_core::system::hostname();
+        marco_continuo(ui, theme::relleno_tarjeta(), theme::filete(), egui::Margin::symmetric(16.0, 12.0), |ui| {
+            ui.set_width(full - 32.0);
+            ui.spacing_mut().item_spacing.y = 8.0;
+            if filas.is_empty() {
+                // ── NADA, EN UNA LÍNEA, Y SOLO SI SE SABE ────────────────────
+                let (texto, cola, color) = if self.svc_medidos {
+                    (
+                        i18n::trf("✓ Nada necesita atención en {equipo}", &[("equipo", &equipo)]),
+                        i18n::tr("· CPU, memoria, discos y servicios en orden"),
+                        theme::acc(),
+                    )
+                } else if self.svc_fallo {
+                    (
+                        i18n::tr("Nada a la vista, pero no se pudieron leer los servicios").to_string(),
+                        "",
+                        theme::amber(),
+                    )
+                } else {
+                    (
+                        i18n::tr("✓ Nada necesita atención por ahora").to_string(),
+                        i18n::tr("· los servicios se están comprobando"),
+                        theme::acc(),
+                    )
+                };
+                row_align(ui, 22.0, egui::Align::Center, |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.label(egui::RichText::new(texto).size(theme::FS_BODY).color(color));
+                    if !cola.is_empty() {
+                        ui.label(egui::RichText::new(cola).size(theme::FS_FOOTNOTE).color(theme::faint()));
+                    }
+                    right(ui, 22.0, |ui| {
+                        if ui
+                            .small_button(i18n::tr("Preguntar a Lucy"))
+                            .on_hover_text(i18n::tr("Abre una conversación con la pregunta escrita, sin mandarla."))
+                            .clicked()
+                        {
+                            accion = Some(Accion::Rellenar);
+                        }
+                    });
+                });
+                return;
+            }
+            // ── CON ALGO: CUÁNTAS, DESDE CUÁNDO, Y CADA UNA CON SU ACCIÓN ───
+            let critico = filas.iter().any(|f| f.0 == Nivel::Critico);
+            let color = if critico { theme::red() } else { theme::amber() };
+            let mut cabecera = if filas.len() == 1 {
+                i18n::tr("1 cosa necesita atención").to_string()
+            } else {
+                i18n::trf("{n} cosas necesitan atención", &[("n", &filas.len().to_string())])
+            };
+            // DESDE CUÁNDO, lo que decía la píldora de la cabecera: «Atención» a
+            // secas no distingue lo que acaba de aparecer de lo que lleva toda la
+            // mañana. Solo si no está sano y hace más de un minuto.
+            let secs = self.salud.desde.elapsed().as_secs();
+            if self.salud.nivel != Nivel::Ok && secs >= 60 {
+                cabecera.push(' ');
+                cabecera.push_str(&i18n::trf("· desde hace {plazo}", &[("plazo", &dentro_de(secs as i64))]));
+            }
+            row_align(ui, 22.0, egui::Align::Center, |ui| {
+                ui.label(
+                    egui::RichText::new(&cabecera)
+                        .font(theme::fuente(theme::Peso::Medio, theme::FS_BODY))
+                        .color(color),
+                );
+                right(ui, 22.0, |ui| {
+                    if ui
+                        .small_button(i18n::tr("Preguntar a Lucy"))
+                        .on_hover_text(i18n::tr("Abre una conversación y le cuenta a Lucy lo que marca el tablero."))
+                        .clicked()
+                    {
+                        accion = Some(Accion::Preguntar);
+                    }
+                });
+            });
+            for (nivel, texto, a, rotulo) in &filas {
+                row_align(ui, 22.0, egui::Align::Center, |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let c = if *nivel == Nivel::Critico { theme::red() } else { theme::amber() };
+                    ui.label(egui::RichText::new(if *a == Accion::Avisos { "◆" } else { "▲" }).size(theme::FS_CAPTION).color(c));
+                    ui.label(egui::RichText::new(texto).size(theme::FS_BODY).color(theme::txt()));
+                    if !rotulo.is_empty() {
+                        right(ui, 22.0, |ui| {
+                            if ui.small_button(*rotulo).clicked() {
+                                accion = Some(a.clone());
+                            }
+                        });
+                    }
+                });
+            }
+        });
+        accion
+    }
+
+    /// Lo que la franja manda a Lucy con «Preguntar a Lucy»: las filas, tal cual.
+    fn pregunta_del_tablero(&self) -> String {
+        let s = self.sys.snapshot();
+        let mut partes: Vec<String> = self.alerts(&s).into_iter().map(|a| a.texto).collect();
+        if self.avisos_sin_ver > 0 {
+            partes.push(i18n::trf("{n} avisos del vigilante sin leer", &[("n", &self.avisos_sin_ver.to_string())]));
+        }
+        i18n::trf(
+            "Esto es lo que el tablero marca en {equipo}: {filas}. Dime por dónde empezarías y qué propones.",
+            &[("equipo", &lucy_core::system::hostname()), ("filas", &partes.join("; "))],
+        )
+    }
+
     fn alerts(&self, s: &lucy_core::system::SysSnapshot) -> Vec<Alerta> {
         use lucy_core::thresholds::Nivel;
         let u = self.umbrales;
@@ -16186,42 +16322,10 @@ impl App {
             titulo_modulo(ui, View::Dashboard);
             self.host_picker(ui);
 
-            use lucy_core::thresholds::Nivel;
-            let sal_txt = match self.salud.nivel {
-                Nivel::Critico => "Crítico",
-                Nivel::Aviso => "Atención",
-                Nivel::Ok => "Saludable",
-            };
-            let (sal_col, sal_bg) = color_nivel(self.salud.nivel);
-            egui::Frame::none()
-                .fill(sal_bg)
-                .rounding(egui::Rounding::same(999.0))
-                .inner_margin(egui::Margin::symmetric(10.0, 3.0))
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    ui.label(egui::RichText::new("●").size(7.0).color(sal_col));
-                    ui.label(
-                        egui::RichText::new(i18n::tr(sal_txt))
-                            .size(theme::FS_FOOTNOTE)
-                            .color(sal_col),
-                    );
-                    // DESDE CUÁNDO. «Atención» a secas no distingue un problema
-                    // que acaba de aparecer de uno que lleva toda la mañana y
-                    // nadie ha mirado, que es la diferencia entre mirarlo ahora
-                    // y mirarlo el lunes. Solo si no está sano: «Saludable desde
-                    // hace 3 h» es ruido.
-                    let secs = self.salud.desde.elapsed().as_secs();
-                    if self.salud.nivel != Nivel::Ok && secs >= 60 {
-                        ui.label(
-                            egui::RichText::new(i18n::trf(
-                                "· desde hace {plazo}",
-                                &[("plazo", &dentro_de(secs as i64))],
-                            ))
-                            .size(theme::FS_FOOTNOTE)
-                            .color(sal_col.gamma_multiply(0.75)),
-                        );
-                    }
-                });
+            // LA PÍLDORA DE SALUD SE FUE DE AQUÍ. El estado del equipo se decía en
+            // cuatro sitios (hallazgo A5): esta píldora, el pie del lateral —o la
+            // barra con el lateral plegado— y la tira de alertas. Ahora lo dice el
+            // pie y, con palabras y «desde hace», la franja «Atención».
             // LAS TENDENCIAS, PEGADAS A LA SALUD. Ver `historial_chips`: antes
             // ocupaban un bloque entero del tablero para decir tres cosas de nueve
             // caracteres, y lo que dicen es el matiz de la píldora de al lado.
@@ -16299,87 +16403,19 @@ impl App {
                 // la última columna queda debajo de ella cuando aparece.
                 let full = (ui.available_width() - 8.0).max(240.0);
 
-                // ── tira de alertas ──────────────────────────────────────────
-                if !alerts.is_empty() {
-                    // UNA SOLA ALERTA NO SE RESUME. «⚠ 1 aviso» es
-                    // estrictamente peor que «Disco C:\ al 95 %», y siempre
-                    // cabe: resumir ahí sería esconder por norma.
-                    let abierta = self.alertas_abiertas || alerts.len() == 1;
-                    let textos: Vec<String> = alerts.iter().map(|a| a.texto.clone()).collect();
-                    let criticas = alerts
-                        .iter()
-                        .filter(|a| a.nivel == lucy_core::thresholds::Nivel::Critico)
-                        .count();
-                    let cabecera = cabecera_alertas(criticas, alerts.len() - criticas);
-                    let cab_w = alerta_ancho(ui, &cabecera) + 8.0;
-
-                    // LA ALTURA SE MIDE, no se estima. Ver `alertas_filas`: la
-                    // estimación era `len/3` y con seis alertas en alemán a 900
-                    // px la caja decía 70 px mientras el contenido ocupaba 448.
-                    let interior = full - 24.0;
-                    // Cerrada es UNA fila sin chips: solo la cabecera. Así el
-                    // bucle de abajo es el mismo en los dos casos.
-                    let filas = if abierta {
-                        alertas_filas(ui, interior, &textos, cab_w)
-                    } else {
-                        vec![Vec::new()]
-                    };
-                    let h = alertas_alto(filas.len());
-
-                    block(ui, ent[0], |ui| {
-                        card(ui, egui::vec2(full, h), 12.0, |ui| {
-                            let mut alternar = false;
-                            for (n, fila) in filas.iter().enumerate() {
-                                if n > 0 {
-                                    ui.add_space(ALERTA_GAP);
-                                }
-                                row(ui, ALERTA_H, |ui| {
-                                    ui.spacing_mut().item_spacing.x = 8.0;
-                                    // La cabecera va en la primera fila y es el
-                                    // botón de abrir y cerrar.
-                                    if n == 0 {
-                                        let (r, resp) = ui.allocate_exact_size(
-                                            egui::vec2(cab_w - 8.0, ALERTA_H),
-                                            egui::Sense::click(),
-                                        );
-                                        ui.painter().text(
-                                            r.left_center(),
-                                            egui::Align2::LEFT_CENTER,
-                                            &cabecera,
-                                            egui::FontId::proportional(theme::FS_BODY),
-                                            if criticas > 0 { theme::red() } else { theme::amber() },
-                                        );
-                                        // Sin desplegable cuando solo hay una:
-                                        // ya está entera a la vista.
-                                        if alerts.len() > 1
-                                            && resp
-                                                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                                .on_hover_text(i18n::tr(if abierta {
-                                                    "Plegar las alertas"
-                                                } else {
-                                                    "Ver las alertas"
-                                                }))
-                                                .clicked()
-                                        {
-                                            alternar = true;
-                                        }
-                                    }
-                                    for &i in fila {
-                                        let w = alerta_ancho(ui, &textos[i])
-                                            .min(ui.available_width());
-                                        if alerta_chip(ui, w, &textos[i], alerts[i].nivel) {
-                                            accion = Some(alerts[i].accion.clone());
-                                        }
-                                    }
-                                });
-                            }
-                            if alternar {
-                                self.alertas_abiertas = !self.alertas_abiertas;
-                            }
-                        });
-                    });
-                    ui.add_space(GAP_SECCION);
-                }
+                // ── la franja «Atención» ─────────────────────────────────────
+                //
+                // LO PRIMERO DEL TABLERO ES LO QUE NECESITA ATENCIÓN, con su nombre
+                // y su acción, o una línea que diga que no hay nada. Era una tira
+                // que solo salía con alertas y que, con dos o más, se plegaba en
+                // «⚠ 2 avisos»: lo primero del tablero escondía lo que decía
+                // (hallazgo D1 de la auditoría UI/UX). Ver `franja_atencion`.
+                block(ui, ent[0], |ui| {
+                    if let Some(a) = self.franja_atencion(ui, full, &alerts) {
+                        accion = Some(a);
+                    }
+                });
+                ui.add_space(GAP_SECCION);
 
                 // ── KPI ──────────────────────────────────────────────────────
                 //
@@ -16393,6 +16429,14 @@ impl App {
                 // El salto a Compliance se recoge y se despacha fuera: dentro de la
                 // fila, `self` ya esta prestado por los historiales.
                 let mut a_compliance = false;
+                // LA ÚLTIMA PASADA GUARDADA DE ESTE EQUIPO, para la tarjeta CIS. Solo
+                // si Cumplimiento mira el equipo local, que es el de este tablero; se
+                // lee una vez (ver `cmp_ultima`).
+                if self.cmp_host.is_empty() && self.cmp_ultima.is_none() {
+                    self.cmp_ultima = Some(lucy_core::posture::anterior("local", i64::MAX).ok().flatten());
+                }
+                let ultima_cis =
+                    if self.cmp_host.is_empty() { self.cmp_ultima.clone().flatten() } else { None };
                 let cpu_hist = &self.cpu_hist;
                 let ram_hist = &self.ram_hist;
                 block(ui, ent[1], |ui| {
@@ -16464,7 +16508,7 @@ impl App {
                                 },
                             );
                         }
-                        if Self::kpi_cis(ui, egui::vec2(kw, KPI_H), &self.cmp_rs) {
+                        if Self::kpi_cis(ui, egui::vec2(kw, KPI_H), &self.cmp_rs, ultima_cis.as_ref()) {
                             a_compliance = true;
                         }
                     });
@@ -17030,6 +17074,22 @@ impl App {
                     self.view = View::TerminalIa;
                     self.send(orden);
                 }
+            }
+            Some(Accion::Avisos) => self.abre_los_avisos(),
+            // LAS PREGUNTAS DEL TABLERO, EN UNA CONVERSACIÓN NUEVA: la activa
+            // puede ir de otra cosa.
+            Some(Accion::Preguntar) => {
+                let orden = self.pregunta_del_tablero();
+                self.nueva_conversacion();
+                self.send(orden);
+            }
+            Some(Accion::Rellenar) => {
+                let p = i18n::trf(
+                    "¿Cómo está {equipo}? Repasa lo que ves y dime si hay algo que deba vigilar.",
+                    &[("equipo", &lucy_core::system::hostname())],
+                );
+                self.nueva_conversacion();
+                self.tabs[self.tab].input = p;
             }
             None => {}
         }
@@ -17999,111 +18059,6 @@ mod layout {
                 "con {n} núcleos la tira mide {} de ancho y el hueco era {w}",
                 r.width()
             );
-        }
-    }
-
-    #[test]
-    fn la_tira_de_alertas_cabe_en_su_caja_a_cualquier_ancho() {
-        // EL FALLO QUE ESTO CIERRA, con los números medidos. La altura salía de
-        // `alertas.len() / 3` —tres por fila, siempre— mientras el contenido se
-        // repartía por ancho real con `horizontal_wrapped`. Cuando un chip no
-        // cabía en el resto de la fila, egui lo metía igual en la rendija que
-        // quedara y el texto se partía casi carácter a carácter:
-        //
-        //   seis alertas, 900 px, en alemán → caja 70 px, contenido 448
-        //   seis alertas, 640 px, en alemán → caja 70 px, contenido 1108
-        //
-        // Mil cien píxeles de tira de alertas en una ventana de 1280. Y llegó a
-        // ser alcanzable al traducir: en español no rompía hasta los 700.
-        const ES: &[&str] = &[
-            "CPU al 94%",
-            "RAM al 93%",
-            "Disco C:\\ al 95%",
-            "Disco D:\\ al 91%",
-            "Disco E:\\ al 88%",
-            "3 servicios con fallo de arranque",
-        ];
-        // El alemán es más largo, y un recurso de red es lo más largo que un
-        // punto de montaje llega a ser de verdad.
-        const DE: &[&str] = &[
-            "Prozessor bei 94 %",
-            "Arbeitsspeicher bei 93 %",
-            "Datenträger C:\\ bei 95 %",
-            "Datenträger D:\\ bei 91 %",
-            "Datenträger \\\\fileserver01\\respaldos bei 88 %",
-            "3 Dienst(e) mit Startfehler",
-        ];
-        for textos in [ES, DE] {
-            for n in [1_usize, 2, 3, 6] {
-                for full in [1600.0_f32, 1200.0, 1000.0, 900.0, 700.0, 640.0, 420.0, 240.0] {
-                    let lista: Vec<String> =
-                        textos.iter().take(n).map(|s| s.to_string()).collect();
-                    let cab = "⚠ 2 críticas · 4 avisos".to_string();
-                    let r = measure(full, |ui| {
-                        let cab_w = alerta_ancho(ui, &cab) + 8.0;
-                        let filas = alertas_filas(ui, full - 24.0, &lista, cab_w);
-                        let h = alertas_alto(filas.len());
-                        // LA MISMA LLAMADA QUE PRODUCCION, y antes no lo era: esta
-                        // copia se quedo en `card_on(..., bg2)` cuando la tira paso
-                        // a `card()`. Una prueba de maquetacion que mide una
-                        // variante que nadie pinta mide su propia copia, que es un
-                        // fallo con precedente en esta casa.
-                        card(ui, egui::vec2(full, h), 12.0, |ui| {
-                            for (i, fila) in filas.iter().enumerate() {
-                                if i > 0 {
-                                    ui.add_space(ALERTA_GAP);
-                                }
-                                row(ui, ALERTA_H, |ui| {
-                                    ui.spacing_mut().item_spacing.x = 8.0;
-                                    if i == 0 {
-                                        ui.allocate_exact_size(
-                                            egui::vec2(cab_w - 8.0, ALERTA_H),
-                                            egui::Sense::hover(),
-                                        );
-                                    }
-                                    for &j in fila {
-                                        let w = alerta_ancho(ui, &lista[j])
-                                            .min(ui.available_width());
-                                        // `let _` A PROPOSITO: esto mide anchos, no
-                                        // pinta una pantalla, asi que aqui el clic
-                                        // no lleva a ningun sitio y se dice. Lo
-                                        // exige `los_chips_del_tablero_no_prometen_
-                                        // un_clic_que_no_lleva`.
-                                        let _ = alerta_chip(
-                                            ui,
-                                            w,
-                                            &lista[j],
-                                            lucy_core::thresholds::Nivel::Aviso,
-                                        );
-                                    }
-                                });
-                            }
-                        });
-                    });
-                    let esperado = measure(full, |ui| {
-                        let cab_w = alerta_ancho(ui, &cab) + 8.0;
-                        let filas = alertas_filas(ui, full - 24.0, &lista, cab_w);
-                        card_on(
-                            ui,
-                            egui::vec2(full, alertas_alto(filas.len())),
-                            12.0,
-                            theme::bg2(),
-                            |_| {},
-                        );
-                    });
-                    assert!(
-                        r.height() <= esperado.height() + 0.5,
-                        "con {n} alertas a {full} px la caja mide {} y el contenido {}",
-                        esperado.height(),
-                        r.height()
-                    );
-                    assert!(
-                        r.width() <= full + 0.5,
-                        "con {n} alertas a {full} px la tira se sale por la derecha: {}",
-                        r.width()
-                    );
-                }
-            }
         }
     }
 
@@ -19918,26 +19873,6 @@ mod teclado {
 #[cfg(test)]
 mod textos_del_tablero {
     use super::*;
-
-    #[test]
-    fn un_aviso_se_dice_en_singular() {
-        // «⚠ 1 avisos», en la captura del tablero. La comprobación no depende
-        // del idioma activo —otras pruebas lo cambian sin cerrojo—: la cabecera de
-        // uno tiene que ser distinta de la de dos con el número cambiado, que es
-        // exactamente lo que era cuando solo había plantilla de plural.
-        let uno = cabecera_alertas(0, 1);
-        let dos = cabecera_alertas(0, 2);
-        assert_ne!(uno, dos.replace('2', "1"), "el singular es el plural con otro número");
-        let una = cabecera_alertas(1, 0);
-        assert_ne!(una, cabecera_alertas(2, 0).replace('2', "1"), "lo mismo con las críticas");
-    }
-
-    #[test]
-    fn si_todo_es_critico_no_se_anuncian_cero_avisos() {
-        // Decía «⚠ 2 críticas · 0 avisos». Una parte a cero no se dice.
-        assert!(!cabecera_alertas(2, 0).contains('·'), "{}", cabecera_alertas(2, 0));
-        assert!(cabecera_alertas(2, 3).contains('·'), "con las dos hay separador");
-    }
 
     #[test]
     fn la_pista_del_compositor_cabe_entera_en_su_campo() {
@@ -25501,6 +25436,84 @@ mod las_ocho_vistas {
         assert!(guardada.iter().any(|(s, _, _)| s.starts_with("Último escaneo de ")), "no dice cuándo");
         assert!(guardada.iter().any(|(s, _, _)| s == "Volver a escanear"));
         assert!(!guardada.iter().any(|(s, _, _)| s.starts_with("Comprobar ")), "dice que nunca se escaneó");
+    }
+
+    fn caido(nombre: &str) -> lucy_core::system::DownService {
+        lucy_core::system::DownService { name: nombre.into(), exit_code: 1067 }
+    }
+
+    #[test]
+    fn el_tablero_nombra_lo_que_falla_sin_pulsar_nada() {
+        // Hallazgo D1: con dos o más alertas, la tira se plegaba en «⚠ 2 avisos»,
+        // y lo primero del tablero escondía lo que decía. Ahora cada asunto en su
+        // fila, con su nombre, por encima de las tarjetas.
+        let t = pinta_con(View::Dashboard, 1136.0, 820.0, |a| {
+            a.svc_medidos = true;
+            a.services = vec![caido("Spooler")];
+            a.avisos_sin_ver = 2;
+        });
+        let cpu = t.iter().find(|(s, _, _)| s == "CPU").expect("no está la tarjeta de CPU").1;
+        for fila in ["El servicio Spooler falló al arrancar", "2 avisos del vigilante sin leer", "2 cosas necesitan atención"] {
+            let r = t.iter().find(|(s, _, _)| s == fila).unwrap_or_else(|| panic!("no se lee «{fila}»")).1;
+            assert!(r.top() < cpu.top(), "«{fila}» no va por encima de las tarjetas");
+        }
+        assert!(t.iter().any(|(s, _, _)| s == "Que Lucy lo mire"), "el servicio no lleva su acción");
+        assert!(t.iter().any(|(s, _, _)| s == "Abrir la bandeja"), "los avisos no llevan su acción");
+        // Y con más de tres, los tres primeros por su nombre.
+        let muchos = pinta_con(View::Dashboard, 1136.0, 820.0, |a| {
+            a.svc_medidos = true;
+            a.services = ["A", "B", "C", "D", "E"].iter().map(|n| caido(n)).collect();
+        });
+        assert!(muchos.iter().any(|(s, _, _)| s == "Fallaron al arrancar: A, B, C y 2 más"));
+    }
+
+    #[test]
+    fn la_tarjeta_cis_del_tablero_recuerda_el_ultimo_escaneo() {
+        use lucy_core::compliance::Estado;
+        let mut estados: Vec<(String, Estado)> = (0..13).map(|i| (format!("p{i}"), Estado::Pasa)).collect();
+        estados.extend((0..2).map(|i| (format!("f{i}"), Estado::Falla)));
+        let t = pinta_con(View::Dashboard, 1136.0, 820.0, |a| {
+            a.cmp_ultima = Some(Some(lucy_core::posture::Pasada { ts: ahora_epoch() - 13 * 86_400, estados }))
+        });
+        assert!(t.iter().any(|(s, _, _)| s == "13 de 15 cumplían"), "la tarjeta CIS no recuerda la pasada guardada");
+        assert!(!t.iter().any(|(s, _, _)| s == "Sin escanear todavía"), "dice «Sin escanear todavía» con una pasada guardada");
+    }
+
+    #[test]
+    fn la_franja_no_salta_mientras_la_salud_no_vuelve_a_sana() {
+        // Las alertas en vivo no están estabilizadas: una CPU rozando el umbral
+        // entra y sale cada segundo. Mientras la salud estabilizada siga sin
+        // estar sana, la franja enseña lo último que tuvo.
+        use lucy_core::thresholds::Nivel;
+        let t = pinta_con(View::Dashboard, 1136.0, 820.0, |a| {
+            a.svc_medidos = true;
+            a.salud.nivel = Nivel::Aviso;
+            a.atencion_ultima = vec![Alerta {
+                nivel: Nivel::Aviso,
+                texto: "Disco D:\\ al 91%".into(),
+                accion: Accion::Disco,
+            }];
+        });
+        assert!(t.iter().any(|(s, _, _)| s == "Disco D:\\ al 91%"), "la franja se vacía en cuanto la alerta parpadea");
+        assert!(
+            !t.iter().any(|(s, _, _)| s.starts_with("✓ Nada necesita atención")),
+            "dice que no hay nada con la salud sin estabilizar"
+        );
+    }
+
+    #[test]
+    fn sin_nada_el_tablero_lo_dice_en_una_linea_y_solo_si_lo_sabe() {
+        let hay = |t: &[(String, egui::Rect, egui::Rect)], p: &str| t.iter().filter(|(s, _, _)| s.starts_with(p)).count();
+        let medido = pinta_con(View::Dashboard, 1136.0, 820.0, |a| a.svc_medidos = true);
+        assert_eq!(hay(&medido, "✓ Nada necesita atención en "), 1, "no lo dice, o lo dice dos veces");
+        let sin_medir = pinta_con(View::Dashboard, 1136.0, 820.0, |_| {});
+        assert_eq!(hay(&sin_medir, "✓ Nada necesita atención en "), 0, "afirma sin haber medido los servicios");
+        assert_eq!(hay(&sin_medir, "✓ Nada necesita atención por ahora"), 1);
+        let fallo = pinta_con(View::Dashboard, 1136.0, 820.0, |a| a.svc_fallo = true);
+        assert_eq!(hay(&fallo, "✓"), 0, "con la sonda caída, pone un ✓");
+        assert_eq!(hay(&fallo, "Nada a la vista, pero no se pudieron leer los servicios"), 1);
+        // La píldora de salud se fue de la cabecera (hallazgo A5).
+        assert_eq!(hay(&medido, "Saludable"), 0, "sigue la píldora de salud en el tablero");
     }
 
     #[test]

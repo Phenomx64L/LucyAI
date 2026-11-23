@@ -27,7 +27,7 @@
 
 use super::*;
 use lucy_core::agent::{StepStatus, TraceEntry};
-use lucy_core::tags::{self, TagKind};
+use lucy_core::tags;
 
 /// Una respuesta con los comandos de `texto` —cada uno con su porqué delante y su
 /// comprobación detrás— y nada más. Vacía si no hay comandos.
@@ -90,6 +90,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lucy_core::tags::TagKind;
 
     const RESPUESTA: &str = "Miro los servicios.\n<WHY>ver cuáles están parados</WHY>\n\
         <EXECUTE>Get-Service | Where Status -eq Stopped</EXECUTE>\n\

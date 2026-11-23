@@ -920,6 +920,53 @@ mod tests {
         assert!(app.tabs[0].ws.artifacts.is_empty(), "el botón ha vuelto a proponer el fichero");
     }
 
+    #[test]
+    fn preguntar_a_lucy_sin_nada_rellena_la_caja_y_no_manda() {
+        // Con la franja vacía, «Preguntar a Lucy» abre una conversación con la
+        // pregunta escrita y NO la manda: no gasta un turno que nadie pidió.
+        let _t = crate::layout::turno_del_acento();
+        let _i = i18n::turno_del_idioma();
+        let previo = i18n::lang();
+        i18n::set(i18n::Lang::Es);
+        let prepara = |app: &mut App| {
+            app.view = View::Dashboard;
+            app.svc_medidos = true;
+            app.lucy_plegada = true;
+        };
+        let mut a = App::new_con(None, false);
+        prepara(&mut a);
+        let textos = ventana_con(&mut a, |_| vec![]);
+        let boton = textos
+            .iter()
+            .find(|(s, _)| s == "Preguntar a Lucy")
+            .unwrap_or_else(|| panic!("la franja no lleva «Preguntar a Lucy»"))
+            .1
+            .center();
+        let mut app = App::new_con(None, false);
+        prepara(&mut app);
+        let _ = ventana_con(&mut app, |k| match k {
+            1 => vec![egui::Event::PointerMoved(boton)],
+            2 => vec![egui::Event::PointerButton {
+                pos: boton,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            3 => vec![egui::Event::PointerButton {
+                pos: boton,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            _ => vec![],
+        });
+        i18n::set(previo);
+        let t = &app.tabs[app.tab];
+        assert!(t.input.starts_with("¿Cómo está "), "la caja no lleva la pregunta: {:?}", t.input);
+        assert!(t.log.is_empty(), "ha mandado la pregunta sin que nadie lo pidiera");
+        assert!(app.view == View::TerminalIa, "no lleva a la conversación");
+    }
+
     fn pulsa_y_teclas(app: &mut App, ev: Vec<egui::Event>) {
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput { events: ev, ..Default::default() }, |ctx| app.atajos(ctx));
