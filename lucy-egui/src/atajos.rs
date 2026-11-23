@@ -31,16 +31,18 @@ pub(crate) enum Atajo {
     Cerrar,
     Hoja,
     Detalle,
+    Conversacion,
 }
 
 impl Atajo {
     /// Todos, con su tecla y lo que hacen, para la hoja de atajos.
-    pub(crate) const TODOS: [(Atajo, &'static str, &'static str); 7] = [
+    pub(crate) const TODOS: [(Atajo, &'static str, &'static str); 8] = [
         (Atajo::Nueva, "Ctrl+N", "Conversación nueva"),
         (Atajo::Buscar, "Ctrl+K", "Buscar conversaciones, pantallas y acciones"),
         (Atajo::Cerrar, "Ctrl+W", "Cerrar la conversación — queda en el historial"),
         (Atajo::Lateral, "Ctrl+B", "Mostrar u ocultar el lateral"),
         (Atajo::Detalle, "Ctrl+O", "Mostrar u ocultar el detalle del agente: Trace y Prompt"),
+        (Atajo::Conversacion, "Ctrl+J", "En una herramienta, mostrar u ocultar la conversación al lado"),
         (Atajo::Ajustes, "Ctrl+,", "Configuración"),
         (Atajo::Hoja, "Ctrl+/", "Esta hoja de atajos"),
     ];
@@ -60,6 +62,7 @@ impl Atajo {
             egui::Key::W => Atajo::Cerrar,
             egui::Key::Slash => Atajo::Hoja,
             egui::Key::O => Atajo::Detalle,
+            egui::Key::J => Atajo::Conversacion,
             _ => return None,
         })
     }
@@ -184,6 +187,13 @@ impl App {
                     }
                 }
                 Atajo::Detalle => self.detalle = !self.detalle,
+                // En la conversación no hay nada que mostrar al lado: ya está en
+                // el centro.
+                Atajo::Conversacion => {
+                    if self.view != View::TerminalIa {
+                        self.lucy_plegada = !self.lucy_plegada;
+                    }
+                }
                 // UNA HOJA FLOTANTE CADA VEZ: con el buscador y la hoja abiertos a la
                 // vez, el Esc cerraba el de debajo.
                 Atajo::Hoja => {
@@ -522,6 +532,14 @@ mod tests {
         assert!(app.lateral_plegado, "Ctrl+B no pliega el lateral");
         pulsa(&mut app, vec![tecla(egui::Key::O, true, false)]);
         assert!(app.detalle, "Ctrl+O no enciende el detalle");
+        // Ctrl+J: en la conversación no hace nada; en una herramienta, pliega.
+        app.view = View::TerminalIa;
+        let antes = app.lucy_plegada;
+        pulsa(&mut app, vec![tecla(egui::Key::J, true, false)]);
+        assert_eq!(app.lucy_plegada, antes, "Ctrl+J pliega a Lucy en la conversación");
+        app.view = View::Inventario;
+        pulsa(&mut app, vec![tecla(egui::Key::J, true, false)]);
+        assert_ne!(app.lucy_plegada, antes, "Ctrl+J no muestra ni oculta la conversación al lado");
         app.gasto_hist = Some(lucy_core::usage::Resumen::default());
         pulsa(&mut app, vec![tecla(egui::Key::Comma, true, false)]);
         assert!(app.view == View::Configuracion, "Ctrl+, no lleva a Configuración");

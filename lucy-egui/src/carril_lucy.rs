@@ -44,6 +44,40 @@ pub(crate) const LUCY_MAX: f32 = 620.0;
 /// El retrato de la cabecera.
 const CARA: f32 = 32.0;
 
+/// Cómo se marca una conversación en el lateral.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Marca {
+    /// La que se mira, en el centro.
+    Centro,
+    /// La que va al lado de una herramienta, en el carril de la derecha.
+    AlLado,
+    Ninguna,
+}
+
+/// Cómo marca el lateral la conversación `es_la_activa`, en la vista `v` con el
+/// carril derecho en `derecha`.
+///
+/// ── LA CONVERSACIÓN AL LADO NO SE MARCABA ───────────────────────────────────
+///
+/// En Inventario, con la conversación a la derecha, el lateral resaltaba
+/// «Inventario» y ninguna conversación: la que se estaba usando no se veía en la
+/// lista. Lo encontró el estudio de la fase 3.
+pub(crate) fn marca_de_conversacion(es_la_activa: bool, v: View, derecha: Derecha) -> Marca {
+    match (es_la_activa, v, derecha) {
+        (false, _, _) => Marca::Ninguna,
+        (true, View::TerminalIa, _) => Marca::Centro,
+        (true, _, Derecha::Lucy) => Marca::AlLado,
+        _ => Marca::Ninguna,
+    }
+}
+
+/// Si soltar ficheros —o pegarlos— los adjunta a la conversación: en ella, y
+/// con ella al lado de una herramienta. Plegada, no se ve, y adjuntar ahí sería
+/// meter algo en una conversación que no se está mirando.
+pub(crate) fn acepta_soltar(v: View, derecha: Derecha) -> bool {
+    v == View::TerminalIa || derecha == Derecha::Lucy
+}
+
 /// Qué ocupa el carril derecho.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Derecha {
@@ -129,6 +163,7 @@ impl App {
     /// El carril entero. Devuelve `true` si han pulsado el botón de plegar.
     pub(crate) fn carril_lucy(&mut self, ui: &mut egui::Ui) -> bool {
         let mut plegar = false;
+        let mut al_centro = false;
 
         // ── LA CABECERA DEL AGENTE ──────────────────────────────────────────
         //
@@ -153,32 +188,39 @@ impl App {
                     );
                 }
             }
+            // ── LA CONVERSACIÓN, Y NO «LUCY · AGENTE ACTIVO» ────────────────
+            //
+            // El carril es la misma conversación que el centro, y no decía cuál:
+            // «Lucy» y «Agente activo». Ahora dice su título, y «Pensando…» solo
+            // cuando trabaja, que es cuando hay algo que decir.
+            let t = &self.tabs[self.tab];
+            let titulo = if t.log.is_empty() {
+                i18n::tr("Conversación nueva").to_string()
+            } else {
+                t.title.clone()
+            };
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
-                ui.label(
-                    egui::RichText::new(i18n::tr("Lucy"))
-                        .size(theme::FS_BODY)
-                        .strong().family(theme::familia(theme::Peso::Fuerte))
-                        .color(theme::txt()),
+                ui.set_max_width((ui.available_width() - 56.0).max(60.0));
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(titulo)
+                            .font(theme::fuente(theme::Peso::Medio, theme::FS_BODY))
+                            .color(theme::txt()),
+                    )
+                    .truncate(),
                 );
-                // EL PUNTO SE TIÑE Y EL TEXTO CAMBIA. Solo el color sería una
-                // señal que hay que aprender; solo el texto, una que hay que
-                // leer. Las dos juntas es lo que hace que de reojo se sepa si
-                // Lucy está haciendo algo.
-                row_align(ui, 12.0, egui::Align::Center, |ui| {
-                    ui.spacing_mut().item_spacing.x = 5.0;
-                    let c = if pensando { theme::acc() } else { theme::faint() };
-                    ui.label(egui::RichText::new("●").size(6.0).color(c));
-                    ui.label(
-                        egui::RichText::new(if pensando {
-                            i18n::tr("Pensando…")
-                        } else {
-                            i18n::tr("Agente activo")
-                        })
-                        .size(theme::FS_FOOTNOTE)
-                        .color(theme::faint()),
-                    );
-                });
+                if pensando {
+                    row_align(ui, 12.0, egui::Align::Center, |ui| {
+                        ui.spacing_mut().item_spacing.x = 5.0;
+                        ui.label(egui::RichText::new("●").size(6.0).color(theme::acc()));
+                        ui.label(
+                            egui::RichText::new(i18n::tr("Pensando…"))
+                                .size(theme::FS_FOOTNOTE)
+                                .color(theme::faint()),
+                        );
+                    });
+                }
             });
             // El botón de plegar, pegado al borde: es donde la mano ya está
             // cuando se acaba de leer y se quiere el sitio de vuelta. Mismo
@@ -195,8 +237,40 @@ impl App {
                 {
                     plegar = true;
                 }
+                // LLEVARLA AL CENTRO. No había forma visible de volver a la
+                // conversación en grande, salvo adivinar su fila en el lateral.
+                let (r, resp) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::click());
+                let c = if resp.hovered() { theme::txt() } else { theme::faint() };
+                icons::draw(ui.painter(), icons::Icon::Maximize, r.center(), 12.0, c);
+                if resp.on_hover_text(i18n::tr("Llevar la conversación al centro")).clicked() {
+                    al_centro = true;
+                }
             });
         });
+        // EL PLAN NO DESAPARECE EN SILENCIO. En una herramienta el carril de la
+        // derecha es la conversación, no el panel de trabajo, y nada decía que hubiera
+        // un plan en marcha.
+        if !self.pestanas_del_panel().is_empty() {
+            ui.add_space(4.0);
+            if ui
+                .add(
+                    egui::Label::new(
+                        egui::RichText::new(i18n::tr("Hay un plan en marcha — verlo"))
+                            .size(theme::FS_FOOTNOTE)
+                            .color(theme::acc()),
+                    )
+                    .sense(egui::Sense::click()),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
+                al_centro = true;
+                self.ws_plegado = false;
+            }
+        }
+        if al_centro {
+            self.ir_a(View::TerminalIa);
+        }
         ui.add_space(10.0);
         // UNA LÍNEA Y NO `pinta_filo`. Aquello es el canto de luz de una lámina
         // de cristal —se apaga por las puntas y NO EXISTE con el cristal
@@ -267,8 +341,12 @@ impl App {
             );
             ui.add_space(6.0);
             ui.label(
-                egui::RichText::new(i18n::tr(
-                    "Pregúntame sobre lo que tienes delante — veo el mismo equipo que tú.",
+                // NO PROMETE VER LA PANTALLA. Decía «Pregúntame sobre lo que tienes
+                // delante», y a Lucy no le llega qué pantalla está abierta: ve el
+                // mismo equipo, no lo que se mira.
+                egui::RichText::new(i18n::trf(
+                    "Pregúntame mientras miras {pantalla}: veo el mismo equipo que tú.",
+                    &[("pantalla", self.view.label())],
                 ))
                 .size(theme::FS_BODY)
                 .color(theme::txt3()),

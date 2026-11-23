@@ -542,7 +542,6 @@ pub const FRASES: &[Frase] = &[
         "Pièce jointe retenue : {nombre}",
         "Anhang zurückgehalten: {nombre}",
     ),
-    f!("Agente activo", "Agent active", "Agente ativo", "Agent actif", "Agent aktiv"),
     f!(
         "Agéntico y multimodal (más reciente)",
         "Agentic and multimodal (latest)",
@@ -1673,6 +1672,13 @@ pub const FRASES: &[Frase] = &[
         "Im letzten Zug haben {n} Züge dieses Gesprächs nicht gepasst: wenn du das Frühere brauchst, fasse zusammen oder öffne einen weiteren Tab.",
     ),
     f!(
+        "En una herramienta, mostrar u ocultar la conversación al lado",
+        "In a tool, show or hide the conversation alongside",
+        "Numa ferramenta, mostrar ou ocultar a conversa ao lado",
+        "Dans un outil, afficher ou masquer la conversation à côté",
+        "In einem Werkzeug das Gespräch daneben ein- oder ausblenden",
+    ),
+    f!(
         "En «{t}» hay un comando corriendo. Ciérrala cuando termine: su salida se guarda con ella.",
         "A command is running in “{t}”. Close it when it finishes: its output is saved with it.",
         "Há um comando a correr em «{t}». Feche-a quando terminar: a saída é guardada com ela.",
@@ -2123,6 +2129,13 @@ pub const FRASES: &[Frase] = &[
         "Ein anderer Befehl läuft: es läuft immer nur einer",
     ),
     f!(
+        "Hay un plan en marcha — verlo",
+        "There is a plan under way — see it",
+        "Há um plano em curso — vê-lo",
+        "Un plan est en cours — le voir",
+        "Ein Plan läuft — ansehen",
+    ),
+    f!(
         "Hay {activos} activos y en el prompt entran {caben}: los que sobren no se aplican. Apaga los que ya no manden.",
         "There are {activos} active and {caben} fit in the prompt: the extras don't apply. Turn off the ones that no longer call the shots.",
         "Há {activos} ativos e no prompt cabem {caben}: os que sobrarem não se aplicam. Desliga os que já não mandam.",
@@ -2343,6 +2356,13 @@ pub const FRASES: &[Frase] = &[
         "Leva {n} passagens sem produzir nada, desde {cuando}",
         "Cela fait {n} passages sans rien produire, depuis {cuando}",
         "Läuft seit {n} Durchgängen ohne Ergebnis, seit {cuando}",
+    ),
+    f!(
+        "Llevar la conversación al centro",
+        "Bring the conversation to the centre",
+        "Levar a conversa para o centro",
+        "Mettre la conversation au centre",
+        "Gespräch in die Mitte holen",
     ),
     f!(
         "Llevas {gastado} en esta sesión y el tope está en {tope}. El automático se apaga; súbelo en Configuración o sigue paso a paso.",
@@ -3220,11 +3240,11 @@ pub const FRASES: &[Frase] = &[
     ),
     f!("Preguntar a Lucy", "Ask Lucy", "Perguntar à Lucy", "Demander à Lucy", "Lucy fragen"),
     f!(
-        "Pregúntame sobre lo que tienes delante — veo el mismo equipo que tú.",
-        "Ask me about whatever is in front of you — I see the same machine you do.",
-        "Pergunta-me sobre o que tens à frente — vejo a mesma máquina que tu.",
-        "Pose-moi une question sur ce que tu as sous les yeux — je vois la même machine que toi.",
-        "Frag mich zu dem, was du vor dir hast — ich sehe denselben Rechner wie du.",
+        "Pregúntame mientras miras {pantalla}: veo el mismo equipo que tú.",
+        "Ask me while you look at {pantalla}: I see the same machine you do.",
+        "Pergunte-me enquanto vê {pantalla}: vejo o mesmo equipamento que você.",
+        "Pose-moi tes questions pendant que tu regardes {pantalla} : je vois la même machine que toi.",
+        "Frag mich, während du dir {pantalla} ansiehst: Ich sehe denselben Rechner wie du.",
     ),
     f!(
         "Presets de framing (AD, Hyper-V, SQL…)",

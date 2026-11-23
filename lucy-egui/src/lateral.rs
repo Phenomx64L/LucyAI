@@ -364,7 +364,20 @@ impl App {
 
     /// La fila de una conversación. Devuelve lo que el operador pidió con ella.
     fn fila_conversacion(&self, ui: &mut egui::Ui, e: &Entrada) -> Option<Accion> {
-        let activa = e.abierta == Some(self.tab) && self.view == View::TerminalIa;
+        let pantalla = ui.ctx().screen_rect();
+        let marca = carril_lucy::marca_de_conversacion(
+            e.abierta == Some(self.tab),
+            self.view,
+            carril_lucy::carril_derecho(
+                self.view,
+                pantalla.width(),
+                pantalla.height(),
+                self.ws_plegado,
+                true,
+                self.lucy_plegada,
+            ),
+        );
+        let activa = marca == carril_lucy::Marca::Centro;
         let (rect, resp) =
             ui.allocate_exact_size(egui::vec2(ui.available_width(), FILA_W), egui::Sense::click());
         let r = rect.shrink2(egui::vec2(4.0, 1.0));
@@ -399,6 +412,9 @@ impl App {
 
         if activa {
             ui.painter().rect_filled(r, egui::Rounding::same(theme::R_SM), theme::bg4());
+        } else if marca == carril_lucy::Marca::AlLado {
+            // AL LADO: con relleno y sin el peso de la que se mira en el centro.
+            ui.painter().rect_filled(r, egui::Rounding::same(theme::R_SM), theme::bg3());
         } else {
             superficie(ui, &resp, r, egui::Rounding::same(theme::R_SM), theme::bg4());
         }
@@ -531,6 +547,13 @@ impl App {
     /// histórico de gasto se vuelve a pedir al entrar —lo que hacía el carril—, y
     /// Ctrl+, se lo saltaba (revisión de la fase 2).
     pub(crate) fn ir_a(&mut self, v: View) {
+        // DESDE LA CONVERSACIÓN A UNA HERRAMIENTA, la conversación te sigue: se
+        // despliega al lado. Plegar a Lucy es un solo interruptor guardado en
+        // disco, y si se plegó en el tablero, abrir el Registro desde la
+        // conversación la dejaba atrás. Entre herramientas se respeta lo que haya.
+        if self.view == View::TerminalIa && v != View::TerminalIa {
+            self.lucy_plegada = false;
+        }
         self.view = v;
         self.gasto_hist = None;
     }
@@ -1239,6 +1262,95 @@ mod tests {
             Some(egui::FontFamily::Name("lucy-mono-hilo".into())),
             "el código del hilo no sale en su familia"
         );
+    }
+
+    #[test]
+    fn la_conversacion_al_lado_se_marca_en_el_lateral() {
+        use carril_lucy::{marca_de_conversacion as marca, Derecha, Marca};
+        for v in View::ALL {
+            for d in [Derecha::Lucy, Derecha::LucyPlegada, Derecha::Nada, Derecha::Workspace] {
+                let m = marca(true, v, d);
+                if v == View::TerminalIa {
+                    assert_eq!(m, Marca::Centro, "{}: la que se mira no es la del centro", v.label());
+                } else if d == Derecha::Lucy {
+                    assert_eq!(m, Marca::AlLado, "{}: la conversación al lado no se marca", v.label());
+                } else {
+                    assert_eq!(m, Marca::Ninguna, "{}: se marca una conversación que no se ve", v.label());
+                }
+                assert_eq!(marca(false, v, d), Marca::Ninguna, "se marca una que no es la activa");
+            }
+        }
+    }
+
+    #[test]
+    fn soltar_ficheros_vale_con_la_conversacion_a_la_vista() {
+        use carril_lucy::{acepta_soltar, Derecha};
+        assert!(acepta_soltar(View::TerminalIa, Derecha::Nada));
+        assert!(acepta_soltar(View::Inventario, Derecha::Lucy), "con la conversación al lado no se acepta");
+        assert!(!acepta_soltar(View::Inventario, Derecha::LucyPlegada), "se adjunta a una conversación plegada");
+    }
+
+    #[test]
+    fn un_fichero_soltado_sobre_una_herramienta_va_a_la_conversacion_de_al_lado() {
+        // El fotograma de verdad, con un fichero soltado sobre Inventario y la
+        // conversación al lado: se adjunta. Plegada, no.
+        let fichero = std::env::temp_dir().join("lucy-prueba-soltar.txt");
+        std::fs::write(&fichero, "hola").unwrap();
+        let suelta = |plegada: bool| {
+            let mut app = app_con_dos();
+            app.tab = 0;
+            app.view = View::Inventario;
+            app.lucy_plegada = plegada;
+            let ctx = egui::Context::default();
+            theme::apply(&ctx);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1707.0, 1000.0))),
+                dropped_files: vec![egui::DroppedFile { path: Some(fichero.clone()), ..Default::default() }],
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| app.fotograma(ctx));
+            app.tabs[0].attachments.len()
+        };
+        let al_lado = suelta(false);
+        let plegada = suelta(true);
+        let _ = std::fs::remove_file(&fichero);
+        assert_eq!(al_lado, 1, "con la conversación al lado, el fichero no se adjunta");
+        assert_eq!(plegada, 0, "con la conversación plegada, se adjunta a una que no se ve");
+    }
+
+    #[test]
+    fn ir_desde_la_conversacion_despliega_a_lucy_y_entre_herramientas_se_respeta() {
+        let mut app = app_con_dos();
+        app.view = View::TerminalIa;
+        app.lucy_plegada = true;
+        app.ir_a(View::LogViewer);
+        assert!(!app.lucy_plegada, "la conversación no sigue al operador a la herramienta");
+        app.lucy_plegada = true;
+        app.ir_a(View::Inventario);
+        assert!(app.lucy_plegada, "entre herramientas se despliega lo que estaba plegado");
+    }
+
+    #[test]
+    fn el_carril_dice_que_conversacion_es_y_si_hay_un_plan() {
+        let _t = crate::layout::turno_del_acento();
+        let _i = i18n::turno_del_idioma();
+        let previo = i18n::lang();
+        i18n::set(i18n::Lang::Es);
+        let mut app = app_con_dos();
+        app.tab = 0;
+        app.view = View::Inventario;
+        app.lucy_plegada = false;
+        let _ = app.tabs[0].ws.plan_append(lucy_core::agent::PlanStep {
+            label: "Ejecutar (EXECUTE)".into(),
+            detail: "Get-Service".into(),
+            ..Default::default()
+        });
+        let t = ventana_de(&mut app, 1707.0);
+        i18n::set(previo);
+        let titulo = app.tabs[0].title.clone();
+        assert!(los(&t, &titulo).iter().any(|r| r.left() > 1100.0), "el carril no dice qué conversación es");
+        assert!(!los(&t, "Agente activo").iter().any(|_| true), "el carril sigue diciendo «Agente activo»");
+        assert!(!los(&t, "Hay un plan en marcha").is_empty(), "el plan desaparece en silencio");
     }
 
     #[test]

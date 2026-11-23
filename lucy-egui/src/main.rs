@@ -9634,7 +9634,20 @@ impl App {
         // el arrastre del sistema. Solo se recogen en Terminal IA — soltar un
         // log sobre el dashboard no significa nada, y aceptarlo ahí lo metería
         // en una conversación que no se está viendo.
-        if self.view == View::TerminalIa {
+        //
+        // Y CON LA CONVERSACIÓN AL LADO de una herramienta, también: se está viendo.
+        let pantalla = ctx.screen_rect();
+        if carril_lucy::acepta_soltar(
+            self.view,
+            carril_lucy::carril_derecho(
+                self.view,
+                pantalla.width(),
+                pantalla.height(),
+                self.ws_plegado,
+                true,
+                self.lucy_plegada,
+            ),
+        ) {
             let soltados: Vec<std::path::PathBuf> = ctx.input(|i| {
                 i.raw
                     .dropped_files
