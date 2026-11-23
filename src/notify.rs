@@ -245,6 +245,18 @@ pub fn envia(a: &Aviso) -> Entrega {
     entrega
 }
 
+/// Anota el aviso SIN enseñarlo: queda en la bandeja, sin globo.
+///
+/// PARA EL SILENCIO DEL ARRANQUE. Al abrir, Lucy lanzaba dos notificaciones de
+/// Windows en el primer minuto (hallazgo E1 de la auditoría UI/UX): todo lo que el
+/// vigilante encontraba en su primera pasada, que suele ser lo que ya estaba así
+/// antes de abrirla. Lo que se encuentra al abrir se cuenta en la pantalla —la
+/// franja «Atención» del tablero—, no con globos. Quien decide cuándo callar es el
+/// shell (`watch::manda_con`).
+pub fn apunta(a: &Aviso) -> Result<i64, String> {
+    anota(a)
+}
+
 fn anota(a: &Aviso) -> Result<i64, String> {
     ensure_schema()?;
     crate::with_db(|c| {

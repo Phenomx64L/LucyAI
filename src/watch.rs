@@ -593,6 +593,11 @@ fn muestra_de(s: &crate::health::Salud, ahora: i64) -> crate::history::Muestra {
 }
 
 pub fn pasada_remota(hosts: &[crate::hosts::Host], ahora: i64) -> Vec<Decision> {
+    pasada_remota_con(hosts, ahora, true)
+}
+
+/// `pasada_remota`, eligiendo si lo que se dice lleva globo. Ver `manda_con`.
+pub fn pasada_remota_con(hosts: &[crate::hosts::Host], ahora: i64, globos: bool) -> Vec<Decision> {
     let mut sintomas = Vec::new();
     for h in hosts {
         let equipo = if h.name.is_empty() { h.id.clone() } else { h.name.clone() };
@@ -621,7 +626,7 @@ pub fn pasada_remota(hosts: &[crate::hosts::Host], ahora: i64) -> Vec<Decision> 
             },
         }
     }
-    manda(sintomas, ahora)
+    manda_con(sintomas, ahora, globos)
 }
 
 // ── El puente con el canal ──────────────────────────────────────────────────
@@ -704,6 +709,11 @@ pub fn olvida_la_sesion() {
 /// escribe en el carril de trace, que es donde se investiga un «me avisa
 /// demasiado» sin tener que adivinar.
 pub fn pasada(s: &SysSnapshot, servicios: Option<&[DownService]>, ahora: i64) -> Vec<Decision> {
+    pasada_con(s, servicios, ahora, true)
+}
+
+/// `pasada`, eligiendo si lo que se dice lleva globo. Ver `manda_con`.
+pub fn pasada_con(s: &SysSnapshot, servicios: Option<&[DownService]>, ahora: i64, globos: bool) -> Vec<Decision> {
     // «local» Y NO LA CADENA VACÍA, QUE ERA LO QUE HABÍA.
     //
     // `thresholds::de` es un `WHERE host_id = ?1` con caída a los valores de
@@ -720,7 +730,7 @@ pub fn pasada(s: &SysSnapshot, servicios: Option<&[DownService]>, ahora: i64) ->
     // dice que existe porque había TRES ESCALAS para el mismo dato. Con esto
     // volvían a ser dos, la de la pantalla y la del vigilante.
     let u = crate::thresholds::de(crate::thresholds::LOCAL);
-    manda(observa_local(s, servicios, &u), ahora)
+    manda_con(observa_local(s, servicios, &u), ahora, globos)
 }
 
 /// Decide sobre unos síntomas y manda lo que toque.
@@ -735,12 +745,26 @@ pub fn pasada(s: &SysSnapshot, servicios: Option<&[DownService]>, ahora: i64) ->
 /// quiere: veinte notificaciones seguidas no informan de veinte cosas, tapan
 /// diecinueve.
 pub fn manda(sintomas: Vec<Sintoma>, ahora: i64) -> Vec<Decision> {
+    manda_con(sintomas, ahora, true)
+}
+
+/// `manda`, eligiendo si lo que se dice lleva globo de Windows.
+///
+/// SIN GLOBO, EL AVISO SE APUNTA IGUAL Y CUENTA COMO DICHO. Así lo encontrado en
+/// el silencio del arranque está en la bandeja y en la franja «Atención», y al
+/// acabar el silencio no salta de golpe: la política de no repetir ya lo da por
+/// dicho. Lo que aparezca después, sí lleva su globo. Ver `notify::apunta`.
+pub fn manda_con(sintomas: Vec<Sintoma>, ahora: i64, globos: bool) -> Vec<Decision> {
     let claves: Vec<String> = sintomas.iter().map(|x| x.clave.clone()).collect();
     let decisiones = decide(sintomas, &lo_ya_dicho(&claves), ahora);
     for d in &decisiones {
         if let Decision::Avisa(s, m) = d {
             let a = con_redaccion(aviso_de(s, *m), s, *m);
-            crate::notify::envia(&a);
+            if globos {
+                crate::notify::envia(&a);
+            } else {
+                let _ = crate::notify::apunta(&a);
+            }
             // SE APUNTA AQUÍ Y NO SOLO EN LA BASE. Si el INSERT falló —disco
             // lleno, que es justo cuando esto importa— la fila no existe y el
             // freno de la pasada siguiente leería la de hace días. Ver
