@@ -62,9 +62,13 @@ impl App {
             Ok(v) => {
                 self.models = v;
                 self.models_rx = None;
+                self.ollama_contesto = true;
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.models_rx = None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.models_rx = None;
+                self.ollama_contesto = true;
+            }
         }
     }
 

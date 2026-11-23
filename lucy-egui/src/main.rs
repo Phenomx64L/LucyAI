@@ -6188,6 +6188,77 @@ fn globos_del_vigilante(nacio: i64, ahora: i64) -> bool {
     ahora - nacio >= SILENCIO_AL_ARRANCAR
 }
 
+/// Por qué Lucy no puede contestar con el modelo elegido.
+///
+/// ── NO HABÍA PRIMERA VEZ ────────────────────────────────────────────────────
+///
+/// Hallazgo E2 de la auditoría UI/UX: quien instalaba Lucy tenía que saber que
+/// el modelo se elige arriba a la derecha de la caja y que la clave se pega en
+/// Configuración, la pantalla más cargada. El modelo de fábrica es de Gemini, así
+/// que lo primero que hacía alguien nuevo era escribir una orden que no podía
+/// contestar nadie. Ahora la conversación vacía lo dice antes, y ofrece las dos
+/// salidas en la misma pantalla. Ver `App::bienvenida`.
+///
+/// NO ES «LA PRIMERA VEZ», ES «NO HAY CON QUÉ». Lo que se mira es el modelo
+/// elegido, no si Lucy se ha abierto antes: quien borra su única clave está en
+/// el mismo sitio que quien acaba de instalar, y necesita lo mismo.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Falta {
+    /// El modelo es de un proveedor en la nube y no hay clave guardada.
+    Clave(&'static str),
+    /// El modelo es de Ollama, y Ollama no lo tiene en este equipo.
+    Local,
+}
+
+/// Qué le falta al modelo elegido para poder contestar, si le falta algo.
+///
+/// Un modelo local no se juzga hasta que Ollama haya contestado: mientras
+/// tanto la lista está vacía porque no ha llegado, no porque no haya nada, y la
+/// tarjeta saldría un segundo en cada arranque. «local-custom» —el nombre que
+/// escribe el operador— tampoco: no hay lista con la que compararlo.
+fn que_le_falta(
+    modelo: &str,
+    ollama_contesto: bool,
+    ollama: &[String],
+    hay: impl Fn(&str) -> bool,
+) -> Option<Falta> {
+    match lucy_core::models::proveedor_de(modelo) {
+        Some(p) if p == "ollama" => None,
+        Some(p) if !hay(p) => Some(Falta::Clave(p)),
+        Some(_) => None,
+        None if ollama_contesto && !ollama.iter().any(|m| m == modelo) => Some(Falta::Local),
+        None => None,
+    }
+}
+
+/// El primer modelo del catálogo de un proveedor: el que se elige al guardar
+/// su clave desde la bienvenida, o al pulsar «Usar» con una ya guardada.
+fn primer_modelo(proveedor: &str) -> Option<&'static str> {
+    lucy_core::models::GROUPS
+        .iter()
+        .find(|g| g.provider == proveedor)
+        .and_then(|g| g.options.first())
+        .map(|o| o.id)
+}
+
+/// El nombre corto de un modelo: «Gemini 3.5 Flash», sin la descripción.
+fn nombre_corto(id: &str) -> String {
+    let nombre = lucy_core::models::describe(id);
+    nombre.split(" — ").next().unwrap_or(nombre).to_string()
+}
+
+/// Lo que se ha pulsado en la tarjeta de bienvenida. Se aplica fuera del
+/// pintado: ver `App::aplica_bienvenida`.
+#[derive(Clone, Debug, PartialEq)]
+enum EnBienvenida {
+    /// Pasar a este modelo, que ya puede contestar.
+    Usar(String),
+    /// Volver a preguntar a Ollama qué modelos tiene.
+    Mirar,
+    /// Guardar la clave de este proveedor y pasar a su primer modelo.
+    Guardar(String, String),
+}
+
 fn hace_cuanto(secs: i64) -> String {
     // POR PLANTILLA TRADUCIDA Y NO POR `format!`. El hueco cambia de sitio entre
     // idiomas —«hace 3 días», «vor 3 Tagen», «3 days ago»— y con un `format!` la
@@ -6909,6 +6980,16 @@ struct App {
     /// 2,1 s y la cifra no cambiaba con la vista ni con el tamaño, que es la
     /// forma de un coste fijo y no de un pintado.
     models_rx: Option<std::sync::mpsc::Receiver<Vec<String>>>,
+    /// Si Ollama ya ha contestado alguna vez —con modelos o sin ellos—. Hasta
+    /// entonces, que `models` esté vacío no dice nada. Ver `que_le_falta`.
+    ollama_contesto: bool,
+    /// Cómo se pregunta si hay clave para un proveedor. `with_key` en la
+    /// aplicación de verdad; en la inerte, «sí» a todo, para que ninguna prueba
+    /// lea el Credential Manager de la máquina ni dependa de lo que haya en él.
+    hay_clave: fn(&str) -> bool,
+    /// El proveedor elegido en la tarjeta de bienvenida, como índice de
+    /// `keys::PROVIDERS`. `None` = el del modelo elegido.
+    bienvenida_prov: Option<usize>,
     // terminal — VT real: el PTY emite bytes crudos, el parser los interpreta en
     // una pantalla de terminal (sin escapes visibles).
     pty: Option<Pty>,
@@ -8152,6 +8233,9 @@ impl App {
             ws_tab: WsTab::Plan,
             models: Vec::new(),
             models_rx,
+            ollama_contesto: false,
+            hay_clave: if vivo { with_key } else { |_| true },
+            bienvenida_prov: None,
             // EN EL DIRECTORIO DE TRABAJO. Sin esto NexShell abre en la carpeta
             // de instalación: un `dir` enseña los ficheros de Lucy y un
             // `> notas.txt` los deja ahí.
@@ -10617,11 +10701,20 @@ impl App {
             ui.add_space(14.0);
             ui.label(
                 egui::RichText::new(greeting(&user_name()))
-                    .font(theme::fuente(theme::Peso::Medio, theme::FS_DISPLAY))
+                    .font(theme::fuente(theme::Peso::Medio, theme::FS_SALUDO))
                     .color(theme::txt()),
             );
         });
         ui.add_space(22.0);
+        // ANTES DE LA CAJA, si con el modelo elegido no contesta nadie. Ver
+        // `que_le_falta`.
+        let falta = que_le_falta(&self.chat_model, self.ollama_contesto, &self.models, self.hay_clave);
+        if let Some(f) = falta {
+            if let Some(a) = self.bienvenida(ui, f) {
+                self.aplica_bienvenida(a, lucy_core::keys::set);
+            }
+            ui.add_space(14.0);
+        }
         // LA CAJA, AQUÍ. La misma de siempre —`composer`, con sus selectores y
         // todo— y no una copia: lo que se escribe en vacío es lo mismo que se
         // escribe después.
@@ -10669,6 +10762,9 @@ impl App {
             } else {
                 propios
             };
+            // SIN LAS TAREAS DE UN CLIC mientras no haya modelo: cada una manda
+            // una orden, y la orden se iría a un modelo que no puede contestar.
+            let lista = if falta.is_some() { Vec::new() } else { lista };
             for par in lista.chunks(2) {
                 ui.horizontal(|ui| {
                     // `vertical_centered` deja el cursor a la izquierda; hay que
@@ -10694,6 +10790,178 @@ impl App {
         }
         if let Some(o) = enviar {
             self.send(o);
+        }
+    }
+
+    /// La tarjeta de la primera vez: por qué no se puede contestar todavía y las
+    /// dos salidas, en la misma pantalla que la caja. Ver `que_le_falta`.
+    ///
+    /// Tres salidas y no un asistente de pasos. Con un modelo de Ollama o una
+    /// clave ya guardada basta un clic; si no, la clave se pega aquí mismo, sin
+    /// pasar por Configuración. Lo que se pulsa se devuelve y se aplica fuera,
+    /// en `aplica_bienvenida`, que es lo que se puede probar sin pintar.
+    fn bienvenida(&mut self, ui: &mut egui::Ui, falta: Falta) -> Option<EnBienvenida> {
+        let mut accion: Option<EnBienvenida> = None;
+        let provs = lucy_core::keys::PROVIDERS;
+        let hay = self.hay_clave;
+        // Un proveedor que ya tiene clave, para pasar a él con un clic.
+        let con_clave = provs.iter().map(|(p, _, _)| *p).find(|p| hay(p)).and_then(primer_modelo);
+        let sel = self
+            .bienvenida_prov
+            .or_else(|| match falta {
+                Falta::Clave(p) => provs.iter().position(|(q, _, _)| *q == p),
+                Falta::Local => None,
+            })
+            .unwrap_or(0)
+            .min(provs.len() - 1);
+        let (prov, etiqueta, donde) = provs[sel];
+        let titulo = |ui: &mut egui::Ui, s: &str| {
+            ui.label(egui::RichText::new(s).font(theme::fuente(theme::Peso::Medio, theme::FS_BODY)).color(theme::txt()));
+        };
+        let boton = |ui: &mut egui::Ui, s: &str| -> bool {
+            ui.add(
+                egui::Button::new(egui::RichText::new(s).size(theme::FS_BODY).color(theme::acc_ink()))
+                    .fill(theme::acc())
+                    .stroke(egui::Stroke::NONE)
+                    .rounding(egui::Rounding::same(theme::R_SM))
+                    .min_size(egui::vec2(0.0, 28.0)),
+            )
+            .clicked()
+        };
+        marco_continuo(ui, theme::relleno_tarjeta(), theme::filete(), egui::Margin::same(18.0), |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 6.0;
+            ui.label(
+                egui::RichText::new(i18n::tr("Antes de empezar, elige con qué modelo trabaja Lucy"))
+                    .font(theme::fuente(theme::Peso::Medio, theme::FS_HEADING))
+                    .color(theme::txt()),
+            );
+            let modelo = nombre_corto(&self.chat_model);
+            let por_que = match falta {
+                Falta::Clave(p) => {
+                    let nombre = provs.iter().find(|(q, _, _)| *q == p).map_or(p, |(_, n, _)| *n);
+                    i18n::trf(
+                        "{modelo} necesita una clave de {proveedor}, y no hay ninguna guardada.",
+                        &[("modelo", &modelo), ("proveedor", nombre)],
+                    )
+                }
+                Falta::Local => i18n::trf("{modelo} no está en Ollama, en este equipo.", &[("modelo", &modelo)]),
+            };
+            ui.label(egui::RichText::new(por_que).size(theme::FS_BODY).color(theme::txt2()));
+            if let Some(m) = con_clave {
+                ui.add_space(4.0);
+                if boton(ui, &i18n::trf("Usar {modelo}", &[("modelo", &nombre_corto(m))])) {
+                    accion = Some(EnBienvenida::Usar(m.to_string()));
+                }
+            }
+
+            ui.add_space(10.0);
+            titulo(ui, i18n::tr("En este equipo, con Ollama"));
+            match self.models.first() {
+                Some(m) => {
+                    if boton(ui, &i18n::trf("Usar {modelo}", &[("modelo", m)])) {
+                        accion = Some(EnBienvenida::Usar(m.clone()));
+                    }
+                }
+                None => {
+                    ui.label(
+                        egui::RichText::new(i18n::tr("No encuentro Ollama con modelos instalados."))
+                            .size(theme::FS_BODY)
+                            .color(theme::txt2()),
+                    );
+                    ui.horizontal(|ui| {
+                        ui.hyperlink_to(i18n::tr("Descargar Ollama"), "https://ollama.com/download");
+                        ui.add_space(8.0);
+                        let r = ui.add_enabled(
+                            self.models_rx.is_none(),
+                            egui::Button::new(egui::RichText::new(i18n::tr("Volver a mirar")).size(theme::FS_BODY))
+                                .min_size(egui::vec2(0.0, 28.0)),
+                        );
+                        if r.clicked() {
+                            accion = Some(EnBienvenida::Mirar);
+                        }
+                    });
+                }
+            }
+
+            ui.add_space(10.0);
+            titulo(ui, i18n::tr("En la nube, con tu clave"));
+            let buf = self.api_keys.entry(prov.to_string()).or_default();
+            ui.horizontal_wrapped(|ui| {
+                let mut elegido = sel;
+                egui::ComboBox::from_id_salt("bienvenida-proveedor")
+                    .selected_text(etiqueta)
+                    .show_ui(ui, |ui| {
+                        for (i, (_, n, _)) in provs.iter().enumerate() {
+                            ui.selectable_value(&mut elegido, i, *n);
+                        }
+                    });
+                if elegido != sel {
+                    self.bienvenida_prov = Some(elegido);
+                }
+                let te = ui.add(
+                    egui::TextEdit::singleline(buf)
+                        .password(true)
+                        .desired_width(220.0)
+                        .hint_text(i18n::tr("pegar clave")),
+                );
+                let intro = te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let pulsado = ui
+                    .add_enabled(
+                        !buf.trim().is_empty(),
+                        egui::Button::new(egui::RichText::new(i18n::tr("Guardar")).size(theme::FS_BODY))
+                            .min_size(egui::vec2(0.0, 28.0)),
+                    )
+                    .clicked();
+                if (intro || pulsado) && !buf.trim().is_empty() {
+                    accion = Some(EnBienvenida::Guardar(prov.to_string(), buf.trim().to_string()));
+                }
+            });
+            ui.label(
+                egui::RichText::new(i18n::trf(
+                    "La clave se guarda en el Credential Manager de Windows. Se consigue en {donde}.",
+                    &[("donde", donde)],
+                ))
+                .size(theme::FS_FOOTNOTE)
+                .color(theme::faint()),
+            );
+            if !self.api_key_msg.is_empty() {
+                ui.label(egui::RichText::new(&self.api_key_msg).size(theme::FS_FOOTNOTE).color(theme::red()));
+            }
+        });
+        accion
+    }
+
+    /// Aplica lo pulsado en la bienvenida. `escribe` guarda la clave: en la
+    /// aplicación, `keys::set`; en las pruebas, una que no toca el Credential
+    /// Manager de la máquina.
+    fn aplica_bienvenida(
+        &mut self,
+        a: EnBienvenida,
+        escribe: impl FnOnce(&str, &str) -> Result<(), String>,
+    ) {
+        match a {
+            EnBienvenida::Usar(m) => self.chat_model = m,
+            EnBienvenida::Mirar => {
+                if self.models_rx.is_none() {
+                    self.models_rx = Some(pide_modelos());
+                }
+            }
+            EnBienvenida::Guardar(p, k) => match escribe(&p, &k) {
+                Ok(()) => {
+                    // Como en Configuración: la clave no se queda en un cuadro
+                    // de texto, y la caché de «hay clave» se olvida.
+                    self.api_keys.remove(&p);
+                    self.api_key_msg.clear();
+                    olvidar_claves();
+                    if lucy_core::models::proveedor_de(&self.chat_model) != Some(p.as_str()) {
+                        if let Some(m) = primer_modelo(&p) {
+                            self.chat_model = m.to_string();
+                        }
+                    }
+                }
+                Err(e) => self.api_key_msg = e,
+            },
         }
     }
 
@@ -25554,6 +25822,108 @@ mod las_ocho_vistas {
     }
 
     #[test]
+    fn que_le_falta_mira_el_modelo_elegido_y_no_si_es_la_primera_vez() {
+        let nada = |_: &str| false;
+        // El de fábrica, sin su clave: lo que veía todo el que instalaba Lucy.
+        assert_eq!(que_le_falta(DEFAULT_MODEL, false, &[], nada), Some(Falta::Clave("gemini")));
+        assert_eq!(que_le_falta(DEFAULT_MODEL, true, &[], |p| p == "gemini"), None);
+        // Con la clave de OTRO proveedor sigue faltando la suya.
+        assert_eq!(que_le_falta(DEFAULT_MODEL, true, &[], |p| p == "anthropic"), Some(Falta::Clave("gemini")));
+        // Local: nada se juzga hasta que Ollama contesta.
+        assert_eq!(que_le_falta("qwen3:4b", false, &[], nada), None, "la tarjeta sale un segundo en cada arranque");
+        assert_eq!(que_le_falta("qwen3:4b", true, &[], nada), Some(Falta::Local));
+        assert_eq!(que_le_falta("qwen3:4b", true, &["qwen3:4b".to_string()], nada), None);
+        assert_eq!(que_le_falta("local-custom", true, &[], nada), None, "el nombre escrito a mano no tiene lista");
+    }
+
+    #[test]
+    fn guardar_una_clave_en_la_bienvenida_pasa_a_un_modelo_de_ese_proveedor() {
+        // Cada proveedor con casilla de clave tiene un modelo al que pasar, y es
+        // SUYO: si no, guardar la clave dejaría la tarjeta puesta.
+        for (p, _, _) in lucy_core::keys::PROVIDERS {
+            let m = primer_modelo(p).unwrap_or_else(|| panic!("{p} no tiene modelos"));
+            assert_eq!(lucy_core::models::proveedor_de(m), Some(*p), "{m} no es de {p}");
+        }
+        let mut app = App::new_con(None, false);
+        app.chat_model = DEFAULT_MODEL.into();
+        app.api_keys.insert("anthropic".into(), "sk-ant-prueba".into());
+        let mut escrita = None;
+        app.aplica_bienvenida(EnBienvenida::Guardar("anthropic".into(), "sk-ant-prueba".into()), |p, k| {
+            escrita = Some((p.to_string(), k.to_string()));
+            Ok(())
+        });
+        assert_eq!(escrita, Some(("anthropic".into(), "sk-ant-prueba".into())), "no se guardó la clave");
+        assert_eq!(lucy_core::models::proveedor_de(&app.chat_model), Some("anthropic"), "sigue en {}", app.chat_model);
+        assert!(!app.api_keys.contains_key("anthropic"), "la clave se queda escrita en la casilla");
+        // Con la clave del proveedor del modelo elegido, el modelo no se toca.
+        app.chat_model = "gemini-3.5-flash-lite".into();
+        app.aplica_bienvenida(EnBienvenida::Guardar("gemini".into(), "k".into()), |_, _| Ok(()));
+        assert_eq!(app.chat_model, "gemini-3.5-flash-lite", "cambió un modelo que ya era de ese proveedor");
+        // Si no se puede guardar, se dice y no se cambia de modelo.
+        app.aplica_bienvenida(EnBienvenida::Guardar("openai".into(), "k".into()), |_, _| Err("No se pudo".into()));
+        assert_eq!(app.api_key_msg, "No se pudo");
+        assert_eq!(app.chat_model, "gemini-3.5-flash-lite");
+        // «Usar» pasa al modelo que dice.
+        app.aplica_bienvenida(EnBienvenida::Usar("qwen3:4b".into()), |_, _| unreachable!());
+        assert_eq!(app.chat_model, "qwen3:4b");
+    }
+
+    #[test]
+    fn sin_modelo_con_el_que_contestar_la_conversacion_vacia_lo_dice() {
+        // Hallazgo E2: no había primera vez. Con el modelo de fábrica y sin su
+        // clave, la conversación vacía enseñaba las tareas de un clic, que
+        // mandaban una orden que no podía contestar nadie.
+        const TITULO: &str = "Antes de empezar, elige con qué modelo trabaja Lucy";
+        let chip = i18n::tr(SUGGESTIONS[0].1);
+        let sin = pinta_con(View::TerminalIa, 1200.0, ALTO_ENTERO, |app| {
+            app.chat_model = DEFAULT_MODEL.into();
+            app.ollama_contesto = true;
+            app.hay_clave = |_| false;
+        });
+        let hay = |v: &[(String, egui::Rect, egui::Rect)], s: &str| v.iter().any(|(t, _, _)| t.contains(s));
+        assert!(hay(&sin, TITULO), "no sale la bienvenida");
+        assert!(hay(&sin, "necesita una clave de Google Gemini"), "no dice qué falta");
+        assert!(hay(&sin, "No encuentro Ollama"), "no dice que Ollama no está");
+        assert!(hay(&sin, "Descargar Ollama"), "no dice dónde conseguirlo");
+        assert!(hay(&sin, "aistudio.google.com"), "no dice dónde se consigue la clave");
+        assert!(!hay(&sin, chip), "las tareas de un clic mandan órdenes que no contesta nadie");
+        // Con una clave de otro proveedor, un clic.
+        let otra = pinta_con(View::TerminalIa, 1200.0, ALTO_ENTERO, |app| {
+            app.chat_model = DEFAULT_MODEL.into();
+            app.ollama_contesto = true;
+            app.hay_clave = |p| p == "anthropic";
+        });
+        let m = nombre_corto(primer_modelo("anthropic").unwrap());
+        assert!(hay(&otra, &format!("Usar {m}")), "no ofrece el modelo con clave");
+        // Y con Ollama con modelos, otro.
+        let local = pinta_con(View::TerminalIa, 1200.0, ALTO_ENTERO, |app| {
+            app.chat_model = DEFAULT_MODEL.into();
+            app.ollama_contesto = true;
+            app.models = vec!["qwen3:4b".into()];
+            app.hay_clave = |_| false;
+        });
+        assert!(hay(&local, "Usar qwen3:4b"), "no ofrece el modelo de Ollama");
+        // Con su clave, nada: la conversación vacía de siempre.
+        let con = pinta_con(View::TerminalIa, 1200.0, ALTO_ENTERO, |app| {
+            app.chat_model = DEFAULT_MODEL.into();
+            app.ollama_contesto = true;
+            app.hay_clave = |p| p == "gemini";
+        });
+        assert!(!hay(&con, TITULO), "sale la bienvenida a quien ya puede empezar");
+        assert!(hay(&con, chip), "se fueron las tareas de un clic");
+    }
+
+    #[test]
+    fn el_saludo_manda_en_su_pantalla() {
+        // El plan pide el saludo a 28 en peso 500. A 22 su fila mide unos 29 px;
+        // a 28, unos 37.
+        let textos = pinta(View::TerminalIa, 1200.0, ALTO_ENTERO);
+        let s = greeting(&user_name());
+        let (_, r, _) = textos.iter().find(|(t, _, _)| *t == s).expect("no se pinta el saludo");
+        assert!(r.height() > 33.0, "el saludo mide {:.1} de alto: no está a 28", r.height());
+    }
+
+    #[test]
     fn el_vigilante_calla_los_dos_primeros_minutos_y_despues_avisa() {
         // Hallazgo E1: abrir Lucy eran dos notificaciones de Windows en el primer
         // minuto. Lo encontrado al arrancar se cuenta en la franja, sin globo.
@@ -25914,9 +26284,11 @@ mod arranque {
         app.pump_modelos();
         assert!(app.models.is_empty(), "se inventó una lista antes de que llegara");
         assert!(app.models_rx.is_some(), "soltó el canal sin respuesta");
+        assert!(!app.ollama_contesto, "da por contestado a Ollama antes de que conteste");
         tx.send(vec!["mistral:latest".to_string(), "qwen3:4b".to_string()]).unwrap();
         app.pump_modelos();
         assert_eq!(app.models.len(), 2, "llegó la lista y no se guardó");
+        assert!(app.ollama_contesto, "llegó la lista y la bienvenida sigue sin saber que Ollama contestó");
         assert!(app.models_rx.is_none(), "se queda esperando una segunda respuesta");
     }
 

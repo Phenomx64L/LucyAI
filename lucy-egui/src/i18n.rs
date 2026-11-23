@@ -600,6 +600,13 @@ pub const FRASES: &[Frase] = &[
     ),
     f!("Animaciones", "Animations", "Animações", "Animations", "Animationen"),
     f!("Antes", "Earlier", "Antes", "Plus ancien", "Früher"),
+    f!(
+        "Antes de empezar, elige con qué modelo trabaja Lucy",
+        "Before you start, choose which model Lucy works with",
+        "Antes de começar, escolha com que modelo a Lucy trabalha",
+        "Avant de commencer, choisissez le modèle avec lequel Lucy travaille",
+        "Bevor es losgeht: Wähle, mit welchem Modell Lucy arbeitet",
+    ),
     f!("Apagadas", "Off", "Desligadas", "Désactivées", "Aus"),
     f!("Apagado", "Off", "Desligado", "Désactivé", "Aus"),
     f!("Aplicar", "Apply", "Aplicar", "Appliquer", "Übernehmen"),
@@ -1237,6 +1244,13 @@ pub const FRASES: &[Frase] = &[
     ),
     f!("Del sistema", "System", "Do sistema", "Du système", "Systemvorgabe"),
     f!(
+        "Descargar Ollama",
+        "Download Ollama",
+        "Baixar o Ollama",
+        "Télécharger Ollama",
+        "Ollama herunterladen",
+    ),
+    f!(
         "Descartar la sugerencia",
         "Dismiss the suggestion",
         "Descartar a sugestão",
@@ -1670,6 +1684,20 @@ pub const FRASES: &[Frase] = &[
         "No turno anterior não couberam {n} turnos desta conversa: se precisas do anterior, resume ou abre outro separador.",
         "Au tour précédent, {n} tours de cette conversation n'ont pas tenu : s'il te faut ce qui précède, résume ou ouvre un autre onglet.",
         "Im letzten Zug haben {n} Züge dieses Gesprächs nicht gepasst: wenn du das Frühere brauchst, fasse zusammen oder öffne einen weiteren Tab.",
+    ),
+    f!(
+        "En este equipo, con Ollama",
+        "On this computer, with Ollama",
+        "Neste computador, com o Ollama",
+        "Sur cet ordinateur, avec Ollama",
+        "Auf diesem Computer, mit Ollama",
+    ),
+    f!(
+        "En la nube, con tu clave",
+        "In the cloud, with your key",
+        "Na nuvem, com a sua chave",
+        "Dans le cloud, avec votre clé",
+        "In der Cloud, mit deinem Schlüssel",
     ),
     f!(
         "En una herramienta, mostrar u ocultar la conversación al lado",
@@ -2192,6 +2220,13 @@ pub const FRASES: &[Frase] = &[
         "A pesquisa semântica precisa do Ollama com um modelo de embeddings (ollama pull nomic-embed-text).",
         "La recherche sémantique a besoin d'Ollama avec un modèle d'embeddings (ollama pull nomic-embed-text).",
         "Die semantische Suche braucht Ollama mit einem Embedding-Modell (ollama pull nomic-embed-text).",
+    ),
+    f!(
+        "La clave se guarda en el Credential Manager de Windows. Se consigue en {donde}.",
+        "The key is stored in the Windows Credential Manager. Get one at {donde}.",
+        "A chave é guardada no Credential Manager do Windows. Obtenha-a em {donde}.",
+        "La clé est enregistrée dans le Credential Manager de Windows. Obtenez-la sur {donde}.",
+        "Der Schlüssel wird in der Windows-Anmeldeinformationsverwaltung gespeichert. Du bekommst ihn unter {donde}.",
     ),
     f!(
         "La exploración se cortó sin devolver nada.",
@@ -2801,6 +2836,13 @@ pub const FRASES: &[Frase] = &[
         "Não o executar. Fica no plano como rejeitado",
         "Ne pas l'exécuter. Elle reste dans le plan comme refusée",
         "Nicht ausführen. Bleibt im Plan als abgelehnt",
+    ),
+    f!(
+        "No encuentro Ollama con modelos instalados.",
+        "I can't find Ollama with any models installed.",
+        "Não encontro o Ollama com modelos instalados.",
+        "Je ne trouve pas Ollama avec des modèles installés.",
+        "Ich finde kein Ollama mit installierten Modellen.",
     ),
     f!(
         "No había nada sin vector.",
@@ -3986,6 +4028,7 @@ pub const FRASES: &[Frase] = &[
         "Utiliser mon dossier personnel",
         "Meinen Benutzerordner verwenden",
     ),
+    f!("Usar {modelo}", "Use {modelo}", "Usar {modelo}", "Utiliser {modelo}", "{modelo} verwenden"),
     f!("Usuario", "Username", "Utilizador", "Utilisateur", "Benutzer"),
     f!("Ver", "Show", "Ver", "Afficher", "Anzeigen"),
     f!(
@@ -4064,6 +4107,7 @@ pub const FRASES: &[Frase] = &[
         "Rétablir les valeurs d'usine",
         "Auf Standard zurücksetzen",
     ),
+    f!("Volver a mirar", "Check again", "Verificar de novo", "Vérifier à nouveau", "Erneut prüfen"),
     f!(
         "Volver a proponer",
         "Propose again",
@@ -4972,6 +5016,20 @@ pub const FRASES: &[Frase] = &[
         "{miradas} memórias vistas · {grupos} grupos · {fundidas} fundidas",
         "{miradas} mémoires examinées · {grupos} groupes · {fundidas} fusionnées",
         "{miradas} Erinnerungen geprüft · {grupos} Gruppen · {fundidas} verschmolzen",
+    ),
+    f!(
+        "{modelo} necesita una clave de {proveedor}, y no hay ninguna guardada.",
+        "{modelo} needs a {proveedor} key, and none is saved.",
+        "{modelo} precisa de uma chave da {proveedor}, e não há nenhuma guardada.",
+        "{modelo} a besoin d'une clé {proveedor}, et aucune n'est enregistrée.",
+        "{modelo} braucht einen {proveedor}-Schlüssel, und es ist keiner gespeichert.",
+    ),
+    f!(
+        "{modelo} no está en Ollama, en este equipo.",
+        "{modelo} isn't in Ollama on this computer.",
+        "{modelo} não está no Ollama neste computador.",
+        "{modelo} n'est pas dans Ollama sur cet ordinateur.",
+        "{modelo} ist auf diesem Computer nicht in Ollama.",
     ),
     f!(
         "{motivo}. Aprueba el paso para seguir.",

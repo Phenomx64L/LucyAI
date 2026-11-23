@@ -1307,8 +1307,12 @@ pub const FS_TITLE: f32 = 20.0;
 /// La cifra que ES la tarjeta: el número grande del KPI local.
 pub const FS_HERO: f32 = 30.0;
 /// La cifra o la frase que manda en una tarjeta compartida: los equipos
-/// remotos, el saludo de la pantalla de bienvenida.
+/// remotos.
 pub const FS_DISPLAY: f32 = 22.0;
+/// El saludo de la conversación vacía. El plan de la auditoría UI/UX lo pide a
+/// 28 en peso 500: es lo primero que se lee al abrir Lucy, y a 22 competía con
+/// las cifras del tablero en vez de mandar en su pantalla.
+pub const FS_SALUDO: f32 = 28.0;
 
 // ── Alturas de control ───────────────────────────────────────────────────────
 //
@@ -3935,6 +3939,7 @@ mod tests {
             ("HEADING", FS_HEADING),
             ("TITLE", FS_TITLE),
             ("DISPLAY", FS_DISPLAY),
+            ("SALUDO", FS_SALUDO),
             ("HERO", FS_HERO),
         ];
         for par in escala.windows(2) {
