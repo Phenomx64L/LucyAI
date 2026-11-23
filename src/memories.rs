@@ -1260,6 +1260,80 @@ pub fn from_turn(t: &Turno) -> New {
     }
 }
 
+/// La inversa de `from_turn`: los comandos de una memoria de turno —con si
+/// fallaron— y la respuesta.
+///
+/// AQUÍ, JUNTO A QUIEN ESCRIBE EL FORMATO, por la misma razón que `procedencia`:
+/// si la pantalla lo dedujera por su cuenta, el día que `from_turn` cambie una
+/// palabra las dos dejarían de casar sin que nada fallara. La pantalla Memoria
+/// lo usa para enseñar «Ejecutó 1 comando» y la respuesta en texto llano, en
+/// vez de «Se ejecutó:\n- Get-Service | …» volcado tal cual.
+///
+/// Un contenido que no empieza como los de `from_turn` es todo respuesta. Un
+/// comando de varias líneas se reconstruye juntando las que no empiezan por
+/// «- »; uno con líneas EN BLANCO dentro no se puede separar de la respuesta,
+/// porque `from_turn` usa justo una línea en blanco para cerrar la lista.
+pub fn partes(content: &str) -> (Vec<(String, bool)>, &str) {
+    const CABECERA: &str = "Se ejecutó:\n";
+    const CON_ERROR: &str = "  (con error)";
+    let Some(resto) = content.strip_prefix(CABECERA) else {
+        return (Vec::new(), content);
+    };
+    let (lista, respuesta) = match resto.find("\n\n") {
+        Some(i) => (&resto[..i], &resto[i + 2..]),
+        None => (resto, ""),
+    };
+    let mut comandos: Vec<(String, bool)> = Vec::new();
+    for linea in lista.lines() {
+        match linea.strip_prefix("- ") {
+            Some(c) => comandos.push((c.to_string(), true)),
+            None => {
+                if let Some(ultimo) = comandos.last_mut() {
+                    ultimo.0.push('\n');
+                    ultimo.0.push_str(linea);
+                }
+            }
+        }
+    }
+    for c in &mut comandos {
+        if let Some(sin) = c.0.strip_suffix(CON_ERROR) {
+            c.0 = sin.to_string();
+            c.1 = false;
+        }
+    }
+    (comandos, respuesta)
+}
+
+/// Las memorias vivas que se han usado desde `desde` (segundos de época), de la
+/// más reciente a la más antigua: `(id, último uso, veces usada)`.
+///
+/// SOLO LEE. No pasa por la huella del recuerdo: mirar la pantalla Memoria no
+/// puede contar como que Lucy haya usado una memoria, o «usado hace poco» se
+/// alimentaría a sí mismo cada vez que alguien abriera la pantalla.
+pub fn usadas_desde(desde: i64, n: usize) -> Result<Vec<(i64, i64, i64)>, String> {
+    crate::with_db(|c| usadas_desde_en(c, desde, n))
+}
+
+/// `usadas_desde` sobre una conexión dada: es lo que se prueba, con una base en
+/// memoria, porque el pool del núcleo es uno y se abre una sola vez.
+fn usadas_desde_en(c: &rusqlite::Connection, desde: i64, n: usize) -> Result<Vec<(i64, i64, i64)>, String> {
+    let mut st = c
+        .prepare(
+            "SELECT id, last_accessed_at, access_count FROM agent_memories
+             WHERE last_accessed_at IS NOT NULL AND last_accessed_at >= ?1
+               AND (superseded_by IS NULL OR superseded_by = '')
+               AND session_id NOT LIKE 'pdf:%'
+             ORDER BY last_accessed_at DESC, id DESC LIMIT ?2",
+        )
+        .map_err(|e| e.to_string())?;
+    let filas = st
+        .query_map(rusqlite::params![desde, n as i64], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
+        })
+        .map_err(|e| e.to_string())?;
+    filas.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+}
+
 // ── Recordar ────────────────────────────────────────────────────────────────
 //
 // EN EL NÚCLEO Y NO EN LA VENTANA. Estaba en el shell, en diez líneas que
@@ -1872,6 +1946,44 @@ mod tests {
 
     fn turno<'a>(pregunta: &'a str, respuesta: &'a str, cmds: &'a [(String, bool)]) -> Turno<'a> {
         Turno { pregunta, respuesta, comandos: cmds, herramientas: 0, fallo: false }
+    }
+
+    #[test]
+    fn partes_es_la_inversa_de_from_turn() {
+        // Ida y vuelta: lo que escribe `from_turn` se lee igual con `partes`.
+        let cmds = vec![
+            ("Get-Service Spooler".to_string(), true),
+            ("Restart-Service Spooler\nGet-Service Spooler".to_string(), false),
+        ];
+        let t = turno("¿por qué no imprime?", "El **spooler** estaba parado.", &cmds);
+        let escrita = from_turn(&t);
+        let (c, r) = partes(&escrita.content);
+        assert_eq!(c, cmds, "los comandos no vuelven igual: {:?}", escrita.content);
+        assert_eq!(r, "El **spooler** estaba parado.");
+        // Sin comandos —una nota del operador— es todo respuesta.
+        assert_eq!(partes("Una nota suelta."), (Vec::new(), "Una nota suelta."));
+    }
+
+    #[test]
+    fn usadas_desde_solo_lee_y_salta_las_retiradas_y_los_documentos() {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE agent_memories (id INTEGER PRIMARY KEY, session_id TEXT, superseded_by TEXT,
+                 last_accessed_at INTEGER, access_count INTEGER NOT NULL DEFAULT 0);
+             INSERT INTO agent_memories VALUES (1, '', NULL, 100, 3);
+             INSERT INTO agent_memories VALUES (2, '', NULL, 300, 1);
+             INSERT INTO agent_memories VALUES (3, '', '9', 400, 5);
+             INSERT INTO agent_memories VALUES (4, 'pdf:manual', NULL, 500, 2);
+             INSERT INTO agent_memories VALUES (5, '', NULL, NULL, 0);
+             INSERT INTO agent_memories VALUES (6, '', NULL, 50, 9);",
+        )
+        .unwrap();
+        let v = usadas_desde_en(&c, 90, 10).unwrap();
+        assert_eq!(v, vec![(2, 300, 1), (1, 100, 3)], "la retirada, el documento, la nunca usada o la vieja se cuelan");
+        assert_eq!(usadas_desde_en(&c, 0, 1).unwrap().len(), 1, "no respeta el tope");
+        // Y SOLO LEE: nada ha cambiado.
+        let usos: i64 = c.query_row("SELECT SUM(access_count) FROM agent_memories", [], |r| r.get(0)).unwrap();
+        assert_eq!(usos, 20, "mirar ha contado como usar");
     }
 
     #[test]
