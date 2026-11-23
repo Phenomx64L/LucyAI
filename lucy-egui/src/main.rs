@@ -6170,6 +6170,24 @@ fn tarjeta_de_inicio(
     pulsado
 }
 
+/// Cuánto calla el vigilante al arrancar, en segundos.
+///
+/// ── ABRIR LUCY ERAN DOS ALARMAS ─────────────────────────────────────────────
+///
+/// En el primer minuto de las capturas de la auditoría UI/UX, Lucy lanzó dos
+/// notificaciones de Windows (hallazgo E1). Lo que el vigilante encuentra nada más
+/// arrancar suele ser lo que ya estaba así antes de abrirla, y eso se cuenta en la
+/// pantalla —la franja «Atención» del tablero, que es lo primero que se ve—, no
+/// con globos encima de lo que el operador esté haciendo. Los avisos se apuntan
+/// igual: están en la bandeja. Ver `watch::manda_con`.
+const SILENCIO_AL_ARRANCAR: i64 = 120;
+
+/// Si el vigilante puede lanzar globos: no en los primeros
+/// `SILENCIO_AL_ARRANCAR` segundos desde que nació la aplicación.
+fn globos_del_vigilante(nacio: i64, ahora: i64) -> bool {
+    ahora - nacio >= SILENCIO_AL_ARRANCAR
+}
+
 fn hace_cuanto(secs: i64) -> String {
     // POR PLANTILLA TRADUCIDA Y NO POR `format!`. El hueco cambia de sitio entre
     // idiomas —«hace 3 días», «vor 3 Tagen», «3 days ago»— y con un `format!` la
@@ -7391,6 +7409,9 @@ struct App {
     /// política, o el hilo se cayó. Con `svc_medidos` en falso, la tarjeta lo
     /// dice en vez de afirmar que todo corre. Ver `pump_services`.
     svc_fallo: bool,
+    /// Cuándo arrancó la aplicación, en segundos de época. Ver
+    /// `globos_del_vigilante`.
+    nacio: i64,
     /// Lo último que la franja «Atención» enseñó con algo dentro. Se conserva
     /// mientras la salud estabilizada no vuelva a sana: las alertas en vivo no
     /// están estabilizadas, y una CPU rozando el umbral haría crecer y menguar la
@@ -8334,6 +8355,7 @@ impl App {
             services: Vec::new(),
             svc_medidos: false,
             svc_fallo: false,
+            nacio: ahora_epoch(),
             atencion_ultima: Vec::new(),
             // La inerte de las pruebas nace con la pasada «leída y no hay»: así no
             // abre la base real del equipo donde corren.
@@ -14954,9 +14976,10 @@ impl App {
                 // `svc_medidos`. Es lo que evita que la primera pasada de cada
                 // arranque anuncie una recuperación que no ha pasado.
                 let servicios = self.svc_medidos.then(|| self.services.clone());
+                let globos = globos_del_vigilante(self.nacio, ahora);
                 let (tx, rx) = std::sync::mpsc::channel();
                 std::thread::spawn(move || {
-                    let _ = tx.send(lucy_core::watch::pasada(&snap, servicios.as_deref(), ahora));
+                    let _ = tx.send(lucy_core::watch::pasada_con(&snap, servicios.as_deref(), ahora, globos));
                 });
                 self.vigilante_rx = Some(rx);
             }
@@ -14975,9 +14998,10 @@ impl App {
             {
                 self.vigilante_remoto_ultima = ahora;
                 let hosts = self.remote_hosts.clone();
+                let globos = globos_del_vigilante(self.nacio, ahora);
                 let (tx, rx) = std::sync::mpsc::channel();
                 std::thread::spawn(move || {
-                    let _ = tx.send(lucy_core::watch::pasada_remota(&hosts, ahora));
+                    let _ = tx.send(lucy_core::watch::pasada_remota_con(&hosts, ahora, globos));
                 });
                 self.vigilante_remoto_rx = Some(rx);
             }
@@ -25527,6 +25551,18 @@ mod las_ocho_vistas {
         assert_eq!(hay(&fallo, "Nada a la vista, pero no se pudieron leer los servicios"), 1);
         // La píldora de salud se fue de la cabecera (hallazgo A5).
         assert_eq!(hay(&medido, "Saludable"), 0, "sigue la píldora de salud en el tablero");
+    }
+
+    #[test]
+    fn el_vigilante_calla_los_dos_primeros_minutos_y_despues_avisa() {
+        // Hallazgo E1: abrir Lucy eran dos notificaciones de Windows en el primer
+        // minuto. Lo encontrado al arrancar se cuenta en la franja, sin globo.
+        let nacio = 1_000_000;
+        assert!(!globos_del_vigilante(nacio, nacio), "avisa con globo nada más arrancar");
+        assert!(!globos_del_vigilante(nacio, nacio + 60), "avisa con globo en el primer minuto");
+        assert!(globos_del_vigilante(nacio, nacio + SILENCIO_AL_ARRANCAR), "no avisa nunca");
+        assert!(SILENCIO_AL_ARRANCAR >= 60, "el silencio no cubre el primer minuto");
+        assert!(SILENCIO_AL_ARRANCAR <= 300, "el silencio se come avisos de verdad");
     }
 
     #[test]
