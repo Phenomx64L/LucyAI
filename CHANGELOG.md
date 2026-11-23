@@ -79,6 +79,99 @@ bordes de cada letra, no por la fuente. Se corrige con un ajuste por tema, y la
 interfaz pasa a Segoe UI, la de Windows, que eligió el dueño del producto tras
 compararla con Inter y con Segoe UI Variable.
 
+Y **la primera parte de la fase 3**, con lo que le faltaba a la fase 1. Las pantallas
+se llaman por lo que son —Lucy, Terminal, Registro, Cumplimiento—; el tablero abre
+por lo que necesita atención; Inventario y Cumplimiento dejan de ser pantallas
+vacías; la conversación al lado de una herramienta se nota; y el hilo se lee en
+una columna de unos 80 caracteres, con más interlineado y una negrita que pesa.
+
+### Feat — la cara, fase 3 (primera parte), y lo que le faltaba a la fase 1
+
+Antes de seguir con la fase 3 se comprobó el plan de la auditoría punto por punto
+contra el código. Las fases 0 y 2 estaban cumplidas. A la fase 1 le faltaban cosas,
+y se hicieron primero.
+
+**Lo que faltaba de la fase 1.**
+
+- **Una columna de 80 caracteres.** El plan pedía «línea máxima: de ~190 a 80
+  caracteres». Con la columna de 760 px salían 90 con Inter, y 99 con Segoe UI, que
+  es más estrecha. Se midió con tres párrafos de respuestas reales de Lucy: a 600 px
+  salen 81 de media. Hay una prueba que lo mide con la fuente que pinta. Coste: en la
+  tarjeta de aprobación, un comando largo se parte en más líneas, aunque se sigue
+  viendo entero.
+- **El hilo, a 1,55 de interlineado**, como pedía el plan. Estaba a 1,4, igual que los
+  controles. El código en línea mantiene la fila del texto que lo rodea.
+- **La negrita del Markdown pesa.** En egui 0.29, `strong()` solo cambia el color, así
+  que la negrita y los títulos de las respuestas no pesaban más que el texto. Se trae
+  `egui_commonmark_backend` a `vendor/` con un parche de una condición, explicado en su
+  `LUCY.md`.
+- **Volver a proponer un comando tras un reinicio.** El plan no se guarda entre
+  arranques, a propósito: un paso lleva dentro su visto bueno. Por eso el aviso «ya no
+  espera aprobación» se quedaba sin salida. Ahora lleva «Volver a proponer»:
+  - Solo trae los comandos de esa respuesta, no sus ficheros, memorias ni
+    sub-agentes.
+  - El guardarraíl los juzga otra vez.
+  - Siempre piden el clic. Ni el automático ni el Intro los toman, porque no se sabe
+    si llegaron a ejecutarse.
+
+**Cada pantalla por lo que es.** Había dos «terminales» y ninguna era lo que su
+nombre decía. Terminal IA pasa a llamarse **Lucy**, NexShell **Terminal**, Visor de
+logs **Registro** y Compliance **Cumplimiento**, en los cinco idiomas.
+
+**El tablero abre por lo que necesita atención** (hallazgo D1). Lo que solo Lucy
+sabe iba en una tira que, con dos o más alertas, se plegaba en «⚠ 2 avisos». La
+franja «Atención» la sustituye:
+
+- **Con algo:** cuántas cosas hay y desde cuándo, y una fila por asunto, todas a la
+  vista. Cada fila lleva su acción: los servicios caídos por su nombre, con «Que Lucy
+  lo mire»; los discos y la CPU; los avisos sin leer, con «Abrir la bandeja».
+- **Sin nada:** una línea. Solo afirma que no pasa nada si los servicios se han
+  podido medir; si no, lo dice.
+- **«Preguntar a Lucy»:** con algo, abre una conversación y le cuenta lo que marca el
+  tablero. Sin nada, deja la pregunta escrita en la caja y no la manda.
+- **No salta:** mientras la salud del equipo no vuelve a «Saludable», la franja
+  conserva lo último que enseñó.
+- **Fuera la píldora de salud** de la cabecera, que era el mismo dato en un cuarto
+  sitio (hallazgo A5).
+
+Y un fallo que salió al medir: con PowerShell bloqueado por política, la sonda de
+servicios no contesta nunca, y la tarjeta afirmaba «✓ Todos los servicios automáticos
+en ejecución». Ahora distingue tres casos: medido, comprobando y no se pudo leer.
+
+**Inventario y Cumplimiento, sin pantalla vacía** (hallazgo D2). Antes de mirar
+nada había cinco baldosas con «—», un filtro sobre una lista que no existía y dos
+botones «Escanear». Ahora:
+
+- **Una tarjeta**, arriba, donde luego van los datos: qué se va a mirar, que solo lee
+  y una sola acción. Mientras escanea, la misma tarjeta lleva «Parar».
+- **Cumplimiento recuerda la última pasada guardada:** «Último escaneo de EQUIPO: hace
+  13 días · 13 de 15 cumplían». Antes, quien escaneó ayer leía «Sin escanear
+  todavía». La tarjeta CIS del tablero también la recuerda.
+
+**La conversación junto a una herramienta.** Ya existía al revés de como lo
+escribía el plan: la herramienta en el centro y la conversación acoplada a la
+derecha. Se midió que meter las herramientas en un panel estrecho obligaba a rehacer
+cuatro de ellas, así que se quedó esa orientación y se arreglaron los huecos que
+impedían notarla:
+
+- el lateral marca la conversación que va al lado;
+- el carril dice cuál es, con un botón para llevarla al centro, y avisa si hay un
+  plan en marcha;
+- ir desde la conversación a una herramienta despliega el carril;
+- Ctrl+J muestra u oculta la conversación al lado;
+- se pueden soltar ficheros con la conversación al lado;
+- y el carril ya no promete ver la pantalla, que a Lucy no le llega.
+
+**Qué garantía tiene.** 445 pruebas en el shell. Cada cambio se vigila pintando la
+pantalla y midiendo, no leyendo el fuente. Una guardia de fuente se sustituyó por
+tres pruebas pintadas. Medio centenar de mutaciones, y cada una tira su prueba. Las
+que sobrevivieron al principio delataron pruebas que no medían lo que decían, y se
+endurecieron:
+
+- una que comparaba con la misma constante que mutaba;
+- una que no pulsaba el botón que decía probar;
+- una que contaba «Escanear» con mayúscula.
+
 ### Fix — el tema claro se veía negro y pesado, y la letra pasa a Segoe UI
 
 Al usar el tema claro, el dueño del producto vio la letra «en negro, muy oscuro» y
