@@ -30,7 +30,7 @@ impl App {
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
                 let (r, resp) =
-                    ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::click());
+                    ui.allocate_exact_size(egui::vec2(theme::H_MD, theme::H_MD), egui::Sense::click());
                 let c = if resp.hovered() { theme::txt() } else { theme::faint() };
                 // APUNTA A DONDE SE VA EL CARRIL. Llevaba el chevrón de ABAJO
                 // mientras el panel se pliega hacia la DERECHA: una flecha que
@@ -408,7 +408,7 @@ impl App {
                                         .color(theme::acc()),
                                 );
                                 if ui
-                                    .small_button(i18n::tr("Quitar"))
+                                    .add(egui::Button::new(i18n::tr("Quitar")).small().min_size(egui::vec2(0.0, theme::H_SM)))
                                     .on_hover_text(i18n::tr("Sacarlo de la cola; sigue pendiente"))
                                     .clicked()
                                 {

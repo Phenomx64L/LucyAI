@@ -227,8 +227,9 @@ impl App {
             // chevrón y mismo rótulo que el del workspace, porque es el mismo
             // gesto sobre el mismo lado de la ventana.
             right(ui, CARA, |ui| {
+                // 28 Y NO 22: ver el hallazgo E4 en `msg_actions`.
                 let (r, resp) =
-                    ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::click());
+                    ui.allocate_exact_size(egui::vec2(theme::H_MD, theme::H_MD), egui::Sense::click());
                 let c = if resp.hovered() { theme::txt() } else { theme::faint() };
                 icons::draw(ui.painter(), icons::Icon::ChevronRight, r.center(), 13.0, c);
                 if resp
@@ -239,7 +240,7 @@ impl App {
                 }
                 // LLEVARLA AL CENTRO. No había forma visible de volver a la
                 // conversación en grande, salvo adivinar su fila en el lateral.
-                let (r, resp) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::click());
+                let (r, resp) = ui.allocate_exact_size(egui::vec2(theme::H_MD, theme::H_MD), egui::Sense::click());
                 let c = if resp.hovered() { theme::txt() } else { theme::faint() };
                 icons::draw(ui.painter(), icons::Icon::Maximize, r.center(), 12.0, c);
                 if resp.on_hover_text(i18n::tr("Llevar la conversación al centro")).clicked() {

@@ -125,7 +125,7 @@ impl App {
             };
             let probando = matches!(estado, Some(Conexion::Probando));
             let pulsado = ui
-                .add_enabled(!probando, egui::Button::new(i18n::tr(rotulo)).small())
+                .add_enabled(!probando, egui::Button::new(i18n::tr(rotulo)).small().min_size(egui::vec2(0.0, theme::H_SM)))
                 .on_hover_text(i18n::tr(ayuda))
                 .clicked();
             if pulsado {
@@ -179,7 +179,7 @@ impl App {
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(120));
             }
             if self.nx_busy {
-                if ui.add(egui::Button::new(i18n::tr("■ Detener")).small()).clicked() {
+                if ui.add(egui::Button::new(i18n::tr("■ Detener")).small().min_size(egui::vec2(0.0, theme::H_SM))).clicked() {
                     // Mata el proceso, no solo deja de mirarlo: al otro lado hay
                     // un comando corriendo en una máquina de verdad, y dejar de
                     // leer no lo para.
@@ -239,7 +239,7 @@ impl App {
                     self.nx_gate_remote(&host, cmd, "ai");
                 }
                 if ui
-                    .add(egui::Button::new("✕").small())
+                    .add(egui::Button::new("✕").small().min_size(egui::vec2(theme::H_MD, theme::H_MD)))
                     .on_hover_text(i18n::tr("Descartar la sugerencia"))
                     .clicked()
                 {
@@ -247,11 +247,11 @@ impl App {
                 }
             }
             right(ui, 24.0, |ui| {
-                if ui.add(egui::Button::new("⌫").small()).on_hover_text(i18n::tr("Limpiar")).clicked() {
+                if ui.add(egui::Button::new("⌫").small().min_size(egui::vec2(theme::H_MD, theme::H_MD))).on_hover_text(i18n::tr("Limpiar")).clicked() {
                     self.nx_lines.remove(&h.id);
                 }
                 if ui
-                    .add(egui::Button::new("⧉").small())
+                    .add(egui::Button::new("⧉").small().min_size(egui::vec2(theme::H_MD, theme::H_MD)))
                     .on_hover_text(i18n::tr("Copiar la salida"))
                     .clicked()
                 {
@@ -312,6 +312,7 @@ impl App {
                             let te = ui.add(
                                 egui::TextEdit::singleline(&mut self.term_input)
                                     .id(id)
+                                    .min_size(egui::vec2(0.0, theme::H_SM))
                                     // La pista cambia con el estado, porque el
                                     // significado de la tecla cambia con él: con
                                     // algo corriendo, lo que escribes es una
@@ -533,7 +534,7 @@ impl App {
                                     ui.allocate_new_ui(egui::UiBuilder::new().max_rect(caja), |ui| {
                                         ui.horizontal(|ui| {
                                             copiar = ui
-                                                .add(egui::Button::new("⧉").small().frame(false))
+                                                .add(egui::Button::new("⧉").small().min_size(egui::vec2(theme::H_MD, theme::H_MD)).frame(false))
                                                 .on_hover_text(i18n::tr("Copiar este bloque"))
                                                 .clicked();
                                             // RELANZAR SOLO SI HAY UN COMANDO Y
@@ -546,7 +547,7 @@ impl App {
                                                 relanzar = ui
                                                     .add(
                                                         egui::Button::new("↻")
-                                                            .small()
+                                                            .small().min_size(egui::vec2(theme::H_MD, theme::H_MD))
                                                             .frame(false),
                                                     )
                                                     .on_hover_text(i18n::tr("Volver a lanzarlo"))
@@ -1017,7 +1018,7 @@ impl App {
                     .color(theme::txt3()),
             );
             right(ui, 22.0, |ui| {
-                if ui.small_button("+").on_hover_text(i18n::tr("Añadir equipo")).clicked() {
+                if ui.add(egui::Button::new("+").small().min_size(egui::vec2(theme::H_MD, theme::H_MD))).on_hover_text(i18n::tr("Añadir equipo")).clicked() {
                     self.nx_edit = Some(lucy_core::hosts::Host::nuevo(
                         lucy_core::hosts::Protocol::Winrm,
                         millis_ahora(),

@@ -244,9 +244,9 @@ impl App {
             theme::fuente(theme::Peso::Fuerte, theme::FS_BODY),
             theme::acc(),
         );
-        let b = egui::Rect::from_center_size(egui::pos2(r.right() - 16.0, r.center().y), egui::vec2(26.0, 26.0));
+        let b = egui::Rect::from_center_size(egui::pos2(r.right() - 16.0, r.center().y), egui::vec2(theme::H_MD, theme::H_MD));
         let rb = ui.interact(b, egui::Id::new("lateral-plegar"), egui::Sense::click());
-        superficie(ui, &rb, b, theme::capsule(26.0), theme::bg4());
+        superficie(ui, &rb, b, theme::capsule(theme::H_MD), theme::bg4());
         ui.painter().text(
             b.center(),
             egui::Align2::CENTER_CENTER,
@@ -397,11 +397,11 @@ impl App {
                     .color(theme::red()),
             );
             hijo.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button(i18n::tr("No")).clicked() {
+                if ui.add(egui::Button::new(i18n::tr("No")).small().min_size(egui::vec2(0.0, theme::H_SM))).clicked() {
                     accion = Some(Accion::NoBorrar);
                 }
                 if ui
-                    .small_button(egui::RichText::new(i18n::tr("Borrar")).color(theme::red()))
+                    .add(egui::Button::new(egui::RichText::new(i18n::tr("Borrar")).color(theme::red())).small().min_size(egui::vec2(0.0, theme::H_SM)))
                     .clicked()
                 {
                     accion = Some(Accion::Borrar(e.id.clone()));
@@ -943,6 +943,103 @@ mod tests {
             }
         }
         textos
+    }
+
+    /// Lo que se puede pulsar en la ventana entera, con su caja y su nombre,
+    /// leído del árbol de accesibilidad que egui monta para los lectores de
+    /// pantalla: cada widget que siente el clic lleva el verbo «Click».
+    fn objetivos(app: &mut App, ancho: f32) -> Vec<(egui::Rect, String)> {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        ctx.enable_accesskit();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(ancho, 800.0))),
+            ..Default::default()
+        };
+        let mut fuera = Vec::new();
+        for _ in 0..3 {
+            fuera.clear();
+            let salida = ctx.run(input.clone(), |ctx| app.fotograma(ctx));
+            let Some(arbol) = salida.platform_output.accesskit_update else { continue };
+            for (_, n) in &arbol.nodes {
+                // El texto de una etiqueta se puede seleccionar, así que siente
+                // el clic: no es un objetivo.
+                if n.default_action_verb().is_none() || n.is_disabled() || n.role() == egui::accesskit::Role::Label {
+                    continue;
+                }
+                let Some(b) = n.bounds() else { continue };
+                let r = egui::Rect::from_min_max(
+                    egui::pos2(b.x0 as f32, b.y0 as f32),
+                    egui::pos2(b.x1 as f32, b.y1 as f32),
+                );
+                fuera.push((r, format!("{:?} {}", n.role(), n.name().unwrap_or_default())));
+            }
+        }
+        fuera
+    }
+
+    #[test]
+    fn todo_lo_que_se_pulsa_mide_24_y_un_icono_suelto_28() {
+        // Hallazgo E4 de la auditoría UI/UX: los iconos bajo cada mensaje y los de
+        // la cabecera rondaban los 16 px, y un `small_button` de egui mide lo que
+        // su texto, unos 20. El plan pide objetivos de 28: un icono sin rótulo
+        // pide 28 —es el que más cuesta acertar— y un botón con texto, el suelo
+        // de control de la escala, `H_SM`.
+        //
+        // SE MIDE LO QUE EGUI LE DA AL LECTOR DE PANTALLA: cada widget que siente
+        // el clic, con su caja. Las asas de redimensionar —el borde de la ventana,
+        // la raya entre paneles— miden 6 px o menos a propósito y egui ensancha
+        // su zona de agarre por su cuenta, así que no cuentan.
+        //
+        // Configuración y Memoria se están rehaciendo en otra rama (fase 3) y
+        // entran aquí cuando se fusionen.
+        let _t = crate::layout::turno_del_acento();
+        let _i = i18n::turno_del_idioma();
+        let previo = i18n::lang();
+        i18n::set(i18n::Lang::Es);
+        let mut malos = Vec::new();
+        for v in View::ALL {
+            if matches!(v, View::Configuracion | View::Memoria) {
+                continue;
+            }
+            let mut app = app_con_dos();
+            app.view = v;
+            for (r, n) in objetivos(&mut app, 1280.0) {
+                let lado = r.width().min(r.height());
+                let icono = n == "Unknown " && r.width().max(r.height()) < 40.0;
+                let suelo = if icono { theme::H_MD } else { theme::H_SM };
+                if lado > 8.0 && lado + 0.5 < suelo {
+                    malos.push(format!("{}: «{n}» {:.0}×{:.0} en ({:.0},{:.0}) (pide {suelo})", v.label(), r.width(), r.height(), r.min.x, r.min.y));
+                }
+            }
+        }
+        i18n::set(previo);
+        malos.sort();
+        malos.dedup();
+        assert!(malos.is_empty(), "objetivos de clic pequeños:
+  {}", malos.join("
+  "));
+    }
+
+    /// INSTRUMENTO. Los objetivos de clic de menos de 24 px de lado, por vista.
+    #[test]
+    #[ignore]
+    fn objetivos_pequenos_por_vista() {
+        let _t = crate::layout::turno_del_acento();
+        let _i = i18n::turno_del_idioma();
+        let previo = i18n::lang();
+        i18n::set(i18n::Lang::Es);
+        for v in View::ALL {
+            let mut app = app_con_dos();
+            app.view = v;
+            let o = objetivos(&mut app, 1280.0);
+            let chicos: Vec<_> = o.iter().filter(|(r, _)| r.width().min(r.height()) < 24.0).collect();
+            println!("{:<14} {:>3} objetivos, {:>3} de menos de 24", v.label(), o.len(), chicos.len());
+            for (r, n) in chicos {
+                println!("      {:>5.1} x {:<5.1} en ({:>6.1},{:>6.1})  «{}»", r.width(), r.height(), r.min.x, r.min.y, n);
+            }
+        }
+        i18n::set(previo);
     }
 
     #[test]

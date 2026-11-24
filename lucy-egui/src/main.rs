@@ -4976,8 +4976,9 @@ fn cuando_se_llena(t: &lucy_core::history::Tendencia, pct: f32) -> Option<String
         .map(|dias| i18n::trf("se llena en ~{dias} días", &[("dias", &format!("{dias:.0}"))]))
 }
 
-/// Alto de un chip de alerta.
-const ALERTA_H: f32 = 20.0;
+/// Alto de un chip de alerta. Se pulsa, así que tiene el suelo de un control:
+/// a 20 no llegaba (hallazgo E4 de la auditoría UI/UX).
+const ALERTA_H: f32 = theme::H_SM;
 
 /// Los colores de una banda: `(texto, fondo)`.
 ///
@@ -5947,13 +5948,16 @@ fn msg_actions(ui: &mut egui::Ui, stamp: &str, right_aligned: bool) -> MsgAction
     } else {
         (icons::Icon::Refresh, "Volver a responder", MsgAction::Regenerate)
     };
-    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 20.0), layout, |ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
+    // OBJETIVOS DE 28 Y NO DE 20×18 (hallazgo E4 de la auditoría UI/UX: «los
+    // iconos bajo cada mensaje rondan los 16 píxeles; el mínimo razonable son
+    // 24-28»). El icono sigue siendo pequeño; lo que crece es dónde se acierta.
+    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), theme::H_MD), layout, |ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
         for (icon, tip, a) in [(icons::Icon::Copy, "Copiar", MsgAction::Copy), extra] {
             let (r, resp) =
-                ui.allocate_exact_size(egui::vec2(20.0, 18.0), egui::Sense::click());
+                ui.allocate_exact_size(egui::vec2(theme::H_MD, theme::H_MD), egui::Sense::click());
             let c = if resp.hovered() { theme::txt2() } else { theme::faint() };
-            icons::draw(ui.painter(), icon, r.center(), 12.0, c);
+            icons::draw(ui.painter(), icon, r.center(), 13.0, c);
             if resp.on_hover_text(i18n::tr(tip)).clicked() {
                 act = a;
             }
@@ -5976,7 +5980,10 @@ fn msg_actions(ui: &mut egui::Ui, stamp: &str, right_aligned: bool) -> MsgAction
 /// Se aclara al pasar el cursor. Es la única respuesta que tiene un botón sin
 /// fondo, y sin ella no hay forma de saber que es pulsable hasta pulsarlo.
 /// El lado de un botón de icono suelto. De aquí sale también su radio.
-const ICONO_H: f32 = 26.0;
+///
+/// 28 Y NO 26: es un icono sin rótulo, el objetivo que más cuesta acertar, y el
+/// plan de la auditoría UI/UX pide objetivos de 28 (hallazgo E4).
+const ICONO_H: f32 = theme::H_MD;
 
 fn ghost_icon(ui: &mut egui::Ui, icon: icons::Icon) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(ICONO_H, ICONO_H), egui::Sense::click());
@@ -11331,7 +11338,7 @@ impl App {
                                     if !hay_plan
                                         && pausa.is_none()
                                         && ui
-                                            .small_button(i18n::tr("Volver a proponer"))
+                                            .add(egui::Button::new(i18n::tr("Volver a proponer")).small().min_size(egui::vec2(0.0, theme::H_SM)))
                                             .on_hover_text(i18n::tr(
                                                 "Lo devuelve encima de la caja para aprobarlo o rechazarlo. No se ejecuta nada sin tu clic.",
                                             ))
@@ -11773,7 +11780,7 @@ impl App {
                             .wrap(),
                         );
                         right(ui, 18.0, |ui| {
-                            cerrar = ui.small_button("×").clicked();
+                            cerrar = ui.add(egui::Button::new("×").small().min_size(egui::vec2(theme::H_MD, theme::H_MD))).clicked();
                         });
                     });
                 });
@@ -11969,7 +11976,7 @@ impl App {
                     let grabando = self.tabs[self.tab].rec.is_some();
                     let transcribiendo = self.tabs[self.tab].tr_rx.is_some();
                     let (mr, mresp) =
-                        ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::click());
+                        ui.allocate_exact_size(egui::vec2(ICONO_H, ICONO_H), egui::Sense::click());
                     if transcribiendo {
                         // Transcribiendo: el mismo sitio, otro estado. Sin esto,
                         // los segundos que tarda Whisper parecen que no pasó nada.
@@ -12038,7 +12045,7 @@ impl App {
                     // está antes de escribir nada.
                     let auto = self.tabs[self.tab].auto;
                     let (ar, aresp) =
-                        ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::click());
+                        ui.allocate_exact_size(egui::vec2(ICONO_H, ICONO_H), egui::Sense::click());
                     if auto {
                         ui.painter().rect_filled(ar, egui::Rounding::same(theme::R_XS), theme::acc_bg());
                     } else if aresp.hovered() {
@@ -16436,7 +16443,7 @@ impl App {
                     }
                     right(ui, 22.0, |ui| {
                         if ui
-                            .small_button(i18n::tr("Preguntar a Lucy"))
+                            .add(egui::Button::new(i18n::tr("Preguntar a Lucy")).small().min_size(egui::vec2(0.0, theme::H_SM)))
                             .on_hover_text(i18n::tr("Abre una conversación con la pregunta escrita, sin mandarla."))
                             .clicked()
                         {
@@ -16470,7 +16477,7 @@ impl App {
                 );
                 right(ui, 22.0, |ui| {
                     if ui
-                        .small_button(i18n::tr("Preguntar a Lucy"))
+                        .add(egui::Button::new(i18n::tr("Preguntar a Lucy")).small().min_size(egui::vec2(0.0, theme::H_SM)))
                         .on_hover_text(i18n::tr("Abre una conversación y le cuenta a Lucy lo que marca el tablero."))
                         .clicked()
                     {
@@ -16486,7 +16493,7 @@ impl App {
                     ui.label(egui::RichText::new(texto).size(theme::FS_BODY).color(theme::txt()));
                     if !rotulo.is_empty() {
                         right(ui, 22.0, |ui| {
-                            if ui.small_button(*rotulo).clicked() {
+                            if ui.add(egui::Button::new(*rotulo).small().min_size(egui::vec2(0.0, theme::H_SM))).clicked() {
                                 accion = Some(a.clone());
                             }
                         });
@@ -17501,7 +17508,7 @@ impl App {
             }
             right(ui, 24.0, |ui| {
                 if ui
-                    .add(egui::Button::new("⌫").small())
+                    .add(egui::Button::new("⌫").small().min_size(egui::vec2(theme::H_MD, theme::H_MD)))
                     .on_hover_text(i18n::tr("Limpiar la pantalla"))
                     .clicked()
                 {
@@ -17510,7 +17517,7 @@ impl App {
                     self.vt = vt100::Parser::new(44, 140, 4000);
                 }
                 if ui
-                    .add(egui::Button::new("⧉").small())
+                    .add(egui::Button::new("⧉").small().min_size(egui::vec2(theme::H_MD, theme::H_MD)))
                     .on_hover_text(i18n::tr("Copiar toda la salida"))
                     .clicked()
                 {
@@ -17576,6 +17583,7 @@ impl App {
                             let te = ui.add(
                                 egui::TextEdit::singleline(&mut self.term_input)
                                     .id(id)
+                                    .min_size(egui::vec2(0.0, theme::H_SM))
                                     .hint_text(i18n::tr(
                                         "Un comando, o pídemelo en español…   ·   ↑↓ historial",
                                     ))
@@ -17589,8 +17597,8 @@ impl App {
                                 enviar = true;
                                 te.request_focus();
                             }
-                            right(ui, 26.0, |ui| {
-                                if ui.add(egui::Button::new("▸").small()).clicked() {
+                            right(ui, theme::H_MD, |ui| {
+                                if ui.add(egui::Button::new("▸").small().min_size(egui::vec2(theme::H_MD, theme::H_MD))).clicked() {
                                     enviar = true;
                                 }
                             });
@@ -17803,6 +17811,17 @@ mod layout {
     /// reales de la fuente. Eso convierte "¿cabe el texto dentro de la
     /// tarjeta?" en algo que un test puede contestar — que es justo la clase de
     /// fallo que ni el compilador ve ni una captura de pantalla pilla a tiempo.
+    #[test]
+    fn un_chip_de_tendencia_se_puede_acertar() {
+        // Hallazgo E4: los chips de tendencia del tablero se pulsan —llevan a la
+        // historia— y medían 20 de alto. Solo salen con historia guardada, así
+        // que la guardia de objetivos de la ventana entera no los ve siempre.
+        let r = measure(400.0, |ui| {
+            let _ = alerta_chip(ui, 90.0, "CPU sube", lucy_core::thresholds::Nivel::Aviso);
+        });
+        assert!(r.height() + 0.5 >= theme::H_SM, "el chip mide {:.1} de alto", r.height());
+    }
+
     fn measure(width: f32, add: impl Fn(&mut egui::Ui)) -> egui::Rect {
         let _t = turno_del_acento();
         let ctx = egui::Context::default();
