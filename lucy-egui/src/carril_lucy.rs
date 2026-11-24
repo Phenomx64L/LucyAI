@@ -167,27 +167,16 @@ impl App {
 
         // ── LA CABECERA DEL AGENTE ──────────────────────────────────────────
         //
-        // Retrato, nombre y estado, como la maqueta. El estado es el que ya
+        // Marca, nombre y estado, como la maqueta. El estado es el que ya
         // calcula la pestaña —`busy`, que cuenta el stream abierto, la cola de
         // revelado y la espera de un sub-agente—, así que aquí no se inventa
         // ninguna señal nueva: se enseña la que ya mueve el cursor de la
         // conversación.
-        if self.face.is_none() {
-            self.face = avatar::load(ui.ctx());
-        }
-        let face = self.face.clone();
         let pensando = self.tabs[self.tab].busy();
         row_align(ui, CARA, egui::Align::Center, |ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
-            match &face {
-                Some(t) => avatar::show(ui, t, CARA),
-                // Sin retrato el carril sigue en pie: el glifo de siempre.
-                None => {
-                    ui.label(
-                        egui::RichText::new("✦").size(CARA * 0.6).color(theme::acc()),
-                    );
-                }
-            }
+            // La marca y no el retrato: ver «una sola identidad» en `empty_state`.
+            ui.label(egui::RichText::new("✦").size(CARA * 0.6).color(theme::acc()));
             // ── LA CONVERSACIÓN, Y NO «LUCY · AGENTE ACTIVO» ────────────────
             //
             // El carril es la misma conversación que el centro, y no decía cuál:

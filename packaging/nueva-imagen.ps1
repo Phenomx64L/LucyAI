@@ -1,19 +1,22 @@
 ﻿<#
 .SYNOPSIS
-    Regenera los CUATRO assets de imagen de Lucy a partir de un solo PNG.
+    Regenera los TRES assets de imagen de Lucy a partir de un solo PNG.
 
 .DESCRIPTION
-    Los cuatro ficheros de imagen de Lucy son en realidad dos pares idénticos
+    Los tres ficheros de imagen de Lucy son un PNG y un par de .ico idénticos
     byte a byte:
 
-        lucy-egui\assets\lucy-avatar.png  ═  lucy-egui\assets\lucy-icon.png
+        lucy-egui\assets\lucy-icon.png
         lucy-egui\assets\lucy.ico         ═  packaging\assets\icon.ico
 
+    (Había un cuarto, lucy-avatar.png, el retrato del chat. Desde el 23-nov-2026
+    la interfaz usa la marca ✦ y el retrato queda solo como icono.)
+
     QUE SEAN IDÉNTICOS ES LA TRAMPA QUE ESTE SCRIPT EVITA. Nada en el código
-    obliga a que lo sigan siendo: son cuatro rutas que se leen desde cuatro
-    sitios distintos —`avatar.rs` embebe uno, `main.rs` otro, `build.rs` hornea
+    obliga a que lo sigan siendo: son tres rutas que se leen desde tres
+    sitios distintos —`main.rs` embebe uno, `build.rs` hornea
     el .ico en el .exe y el NSIS lee el suyo—. Cambiar la imagen a mano son
-    cuatro copias y una conversión, y la que se olvide no da error: sale una Lucy
+    tres copias y una conversión, y la que se olvide no da error: sale una Lucy
     con una cara en la ventana y otra en la barra de tareas, y eso se descubre
     semanas después, en una máquina que no es la tuya.
 
@@ -75,7 +78,7 @@ if ($ext -notin '.png', '.jpg', '.jpeg', '.bmp') {
 # iconos grandes y el instalador.
 $CAPAS = 16, 24, 32, 48, 64, 256
 
-# El avatar del chat y el icono de ventana, que van embebidos en el binario.
+# El icono de ventana, que va embebido en el binario.
 $LADO_PNG = 128
 
 function Escala {
@@ -180,10 +183,9 @@ try {
 }
 finally { $src.Dispose() }
 
-# ── A los cuatro sitios ──────────────────────────────────────────────────────
+# ── A los tres sitios ──────────────────────────────────────────────────────
 $destinos = @(
     @{ Ruta = "lucy-egui\assets\lucy-icon.png";   Datos = $png; Que = "icono de ventana (main.rs)" },
-    @{ Ruta = "lucy-egui\assets\lucy-avatar.png"; Datos = $png; Que = "avatar del chat (avatar.rs)" },
     @{ Ruta = "lucy-egui\assets\lucy.ico";        Datos = $ico; Que = "icono del .exe (build.rs)" },
     @{ Ruta = "packaging\assets\icon.ico";        Datos = $ico; Que = "instalador NSIS y MSI" }
 )

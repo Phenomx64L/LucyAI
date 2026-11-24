@@ -33,7 +33,6 @@
 mod archivo;
 mod atajos;
 mod reproponer;
-mod avatar;
 mod drain;
 mod i18n;
 mod icons;
@@ -6962,9 +6961,6 @@ struct App {
     /// una respuesta a algo que el operador acaba de hacer, y tiene que seguir
     /// ahí mientras mire el campo que la provocó.
     workdir_msg: String,
-    /// El retrato de Lucy. Se sube una vez, en el primer frame que lo necesita:
-    /// subir una textura exige el contexto, y `new` todavía no lo tiene.
-    face: Option<egui::TextureHandle>,
     /// Qué carril del workspace se está mirando. Global a propósito: es una
     /// preferencia de quien mira, no un dato de la conversación.
     ws_tab: WsTab,
@@ -8252,7 +8248,6 @@ impl App {
             remoto_desde: None,
             workdir_input: String::new(),
             workdir_msg: String::new(),
-            face: None,
             ws_tab: WsTab::Plan,
             models: Vec::new(),
             models_rx,
@@ -10852,21 +10847,18 @@ impl App {
         // más arriba que su mitad geométrica.
         ui.add_space(((alto - medido) / 2.0 - 24.0).max(24.0));
         let arriba = ui.cursor().top();
-        // La textura se sube la primera vez que hace falta: `new` no tiene
-        // contexto todavía, y cargarla al arrancar retrasaría la ventana por
-        // una imagen que quizá nadie mire si abre en el Dashboard.
-        if self.face.is_none() {
-            self.face = avatar::load(ui.ctx());
-        }
-        let face = self.face.clone();
         ui.vertical_centered(|ui| {
-            match &face {
-                Some(t) => avatar::show(ui, t, 84.0),
-                // Sin retrato la vista sigue en pie: el glifo de siempre.
-                None => {
-                    ui.label(egui::RichText::new("✦").size(40.0).color(theme::acc()));
-                }
-            }
+            // ── UNA SOLA IDENTIDAD: LA MARCA ─────────────────────────────────
+            //
+            // Aquí iba el retrato ilustrado —el mismo PNG que el icono de la
+            // ventana—, en el carril otro, y en el lateral y en el hilo el
+            // destello: tres caras para lo mismo (auditoría UI/UX, hallazgo de
+            // la identidad). Dentro de la interfaz manda la marca: sigue al tema y
+            // al acento, y se lee igual a 13 px que a 40. El retrato, un cuadrado
+            // oscuro con letras dentro, desentonaba en el tema claro y a 28 px no
+            // se distinguía la cara. Se queda donde una imagen es la identidad:
+            // la ventana, la barra de tareas y el instalador.
+            ui.label(egui::RichText::new("✦").size(40.0).color(theme::acc()));
             ui.add_space(14.0);
             ui.label(
                 egui::RichText::new(greeting(&user_name()))
@@ -26089,6 +26081,17 @@ mod las_ocho_vistas {
         });
         assert!(!hay(&con, TITULO), "sale la bienvenida a quien ya puede empezar");
         assert!(hay(&con, chip), "se fueron las tareas de un clic");
+    }
+
+    #[test]
+    fn la_conversacion_vacia_lleva_la_marca_y_no_el_retrato() {
+        // Una sola identidad dentro de la interfaz: la marca, encima del saludo.
+        let textos = pinta(View::TerminalIa, 1200.0, ALTO_ENTERO);
+        let s = greeting(&user_name());
+        let (_, saludo, _) = textos.iter().find(|(t, _, _)| *t == s).expect("no se pinta el saludo");
+        let marca = textos.iter().find(|(t, r, _)| t == "✦" && r.bottom() <= saludo.top() + 1.0);
+        let (_, m, _) = marca.expect("no hay marca encima del saludo");
+        assert!(m.height() > 40.0, "la marca mide {:.0}: no se lee como marca", m.height());
     }
 
     #[test]

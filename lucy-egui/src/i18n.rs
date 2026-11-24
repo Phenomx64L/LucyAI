@@ -5690,7 +5690,6 @@ mod tests {
     /// `i18n.rs` NO ESTÁ en la lista: es la tabla, no la pantalla.
     const FUENTES: &[&str] = &[
         include_str!("main.rs"),
-        include_str!("avatar.rs"),
         include_str!("bombas.rs"),
         include_str!("drain.rs"),
         include_str!("icons.rs"),
