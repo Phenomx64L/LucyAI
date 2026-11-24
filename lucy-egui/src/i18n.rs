@@ -706,6 +706,13 @@ pub const FRASES: &[Frase] = &[
         "Rechner hinzufügen",
     ),
     f!(
+        "Añadir proveedor…",
+        "Add provider…",
+        "Adicionar fornecedor…",
+        "Ajouter un fournisseur…",
+        "Anbieter hinzufügen…",
+    ),
+    f!(
         "Bajo (el más rápido)",
         "Low (fastest)",
         "Baixo (o mais rápido)",
@@ -2744,6 +2751,13 @@ pub const FRASES: &[Frase] = &[
         "Nada para copiar ainda",
         "Rien à copier pour l'instant",
         "Noch nichts zum Kopieren",
+    ),
+    f!(
+        "Ninguna clave guardada: sin clave solo funcionan los modelos de Ollama.",
+        "No key saved: without a key only Ollama models work.",
+        "Nenhuma chave guardada: sem chave só funcionam os modelos do Ollama.",
+        "Aucune clé enregistrée : sans clé, seuls les modèles Ollama fonctionnent.",
+        "Kein Schlüssel gespeichert: ohne Schlüssel funktionieren nur die Ollama-Modelle.",
     ),
     f!(
         "Ninguna repetida entre las {n} más recientes.",
@@ -4986,13 +5000,6 @@ pub const FRASES: &[Frase] = &[
         "{ms} ms · {n} caracteres de saída",
         "{ms} ms · {n} caractères de sortie",
         "{ms} ms · {n} Zeichen Ausgabe",
-    ),
-    f!(
-        "{n_claves} de {total}",
-        "{n_claves} of {total}",
-        "{n_claves} de {total}",
-        "{n_claves} sur {total}",
-        "{n_claves} von {total}",
     ),
     f!(
         "{n} avisos",

@@ -44,8 +44,6 @@ impl App {
         let mut tono = self.tono;
         let mut enrutado = self.enrutado;
         let gastado = self.gasto_sesion();
-        let modelo = self.chat_model.clone();
-        let desc = i18n::modelo(lucy_core::models::describe(&modelo));
         panel(
             ui,
             col,
@@ -53,26 +51,21 @@ impl App {
             "Modelo y comportamiento",
             |_| {},
             |ui| {
-                // La descripción SOLO si dice algo distinto del id. Para un
-                // modelo de Ollama, `describe` devuelve el id tal cual, y la
-                // fila quedaba con la misma cadena arriba y abajo — una línea
-                // que no informa y que hace dudar de si son dos cosas distintas.
-                let sub = (desc != modelo).then_some(desc.as_str());
-                fila(ui, "Modelo activo", sub, false, |ui| {
-                    // TRUNCADO: un id como `gemini-3.1-pro-preview::high` son
-                    // veintiocho caracteres en monoespaciada, y en una ventana
-                    // estrecha no cabe en su mitad. Sin esto pediría el ancho
-                    // entero y volvería a desbordar la fila.
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(&modelo)
-                                .size(theme::FS_FOOTNOTE)
-                                .monospace()
-                                .color(theme::txt()),
-                        )
-                        .truncate(),
-                    )
-                    .on_hover_text(&modelo);
+                // UN SELECTOR Y NO UN ESPEJO. Esta fila enseñaba el id del
+                // modelo en monoespaciada, y para cambiarlo había que ir a la
+                // caja de la conversación: la pantalla que se abre para dar de
+                // alta el modelo no dejaba darlo de alta.
+                //
+                // ES EL MISMO SELECTOR QUE EL DE LA CAJA, abierto hacia abajo.
+                // Uno propio sería un tercer sitio que escribe `chat_model`, con
+                // su propia idea de qué se puede elegir con la privacidad puesta
+                // —los dos que hay ya no piensan lo mismo—. Ver `model_picker`.
+                //
+                // SIN SUBTÍTULO: la píldora ya dice el nombre largo del modelo, y
+                // repetirlo debajo de la etiqueta era la misma frase dos veces.
+                fila(ui, "Modelo activo", None, false, |ui| {
+                    let w = ui.available_width();
+                    self.model_picker(ui, w, egui::AboveOrBelow::Below);
                 });
                 // EL SEGMENTADO Y NO UNA CASILLA, porque los dos estados tienen
                 // nombre y consecuencia. Una casilla marcada obliga a deducir
@@ -1072,33 +1065,54 @@ impl App {
         // ponerlas —cosa que dejó de ser verdad el día que se añadió la otra
         // sección—, y «Claves de API» los volvía a listar para escribirlas. El
         // operador leía dos veces la misma lista y una de las dos le mentía.
+        //
+        // SOLO LAS GUARDADAS, Y UN «AÑADIR PROVEEDOR…» PARA LAS DEMÁS. Pintaba
+        // los seis proveedores lleve clave o no, cinco formas de texto por fila:
+        // treinta, más una insignia «1 de 6». Medido el 22-nov-2026 en esta
+        // máquina, con una clave guardada, eran treinta y tres formas para decir
+        // una cosa; y la insignia contaba lo que la lista ya enseña.
         let mut guardar: Option<(String, String)> = None;
         let mut borrar: Option<String> = None;
         let mut probar: Option<String> = None;
-        let n_claves = lucy_core::keys::PROVIDERS
-            .iter()
-            .filter(|(k, _, _)| lucy_core::keys::hint(k).is_some())
-            .count();
-        let total = lucy_core::keys::PROVIDERS.len();
+        let mut anadir: Option<&'static str> = None;
+        let mut cancelar = false;
+        // UNA VEZ POR FOTOGRAMA. `keys::hint` es una llamada al Credential
+        // Manager y se hacía doce veces: seis para contar las guardadas de la
+        // insignia y otras seis en el bucle.
+        let pistas: Vec<(&'static str, &'static str, &'static str, Option<String>)> =
+            lucy_core::keys::PROVIDERS
+                .iter()
+                .map(|(k, e, d)| (*k, *e, *d, lucy_core::keys::hint(k)))
+                .collect();
+        let guardadas: Vec<&str> = pistas.iter().filter(|p| p.3.is_some()).map(|p| p.0).collect();
+        let nueva = self.clave_nueva;
+        let (a_ensenar, hay_anadir) = claves_a_ensenar(&guardadas, nueva);
         panel(
             ui,
             col,
             icons::Icon::Shield,
             "Claves API",
+            |_| {},
             |ui| {
-                let t = i18n::trf(
-                    "{n_claves} de {total}",
-                    &[
-                        ("n_claves", &n_claves.to_string()),
-                        ("total", &total.to_string()),
-                    ],
-                );
-                insignia(ui, &t, n_claves > 0);
-            },
-            |ui| {
-                let ultimo = total.saturating_sub(1);
-                for (i, (clave, etiqueta, donde)) in lucy_core::keys::PROVIDERS.iter().enumerate() {
-                    match lucy_core::keys::hint(clave) {
+                if a_ensenar.is_empty() {
+                    // EN UNA BANDA DE ALTO FIJO: `lista_vacia` centra en todo el
+                    // sitio que le den, y dentro de un panel en un `ScrollArea` el
+                    // sitio es lo que queda de ventana.
+                    ui.allocate_ui(egui::vec2(ui.available_width(), theme::H_LG), |ui| {
+                        lista_vacia(
+                            ui,
+                            i18n::tr(
+                                "Ninguna clave guardada: sin clave solo funcionan los modelos de Ollama.",
+                            ),
+                        );
+                    });
+                }
+                for (clave, ultima) in &a_ensenar {
+                    let Some((_, etiqueta, donde, pista)) = pistas.iter().find(|p| p.0 == *clave)
+                    else {
+                        continue;
+                    };
+                    match pista {
                         // GUARDADA se enseña con una pista de cuatro caracteres,
                         // nunca entera. Distingue la de producción de la de
                         // pruebas, que es lo único que hace falta, y no sirve
@@ -1119,11 +1133,11 @@ impl App {
                                 }
                                 Some(lucy_core::keys::Prueba::NoSeSabe(m)) => i18n::trf(
                                     "{pista} · sin comprobar: {m}",
-                                    &[("pista", &pista), ("m", &m)],
+                                    &[("pista", pista), ("m", m)],
                                 ),
                                 None => pista.clone(),
                             };
-                            fila(ui, etiqueta, Some(&sub), i == ultimo, |ui| {
+                            fila(ui, etiqueta, Some(&sub), *ultima, |ui| {
                                 if ui.small_button(i18n::tr("Quitar")).clicked() {
                                     borrar = Some(clave.to_string());
                                 }
@@ -1160,10 +1174,12 @@ impl App {
                                 }
                             });
                         }
+                        // LA QUE SE ESTÁ DANDO DE ALTA: la eligió «Añadir
+                        // proveedor…» y todavía no está guardada.
                         None => {
                             let buf = self.api_keys.entry(clave.to_string()).or_default();
                             let mut pedir = false;
-                            fila(ui, etiqueta, Some(donde), i == ultimo, |ui| {
+                            fila(ui, etiqueta, Some(*donde), *ultima, |ui| {
                                 let te = ui.add(
                                     egui::TextEdit::singleline(buf)
                                         .password(true)
@@ -1179,12 +1195,44 @@ impl App {
                                     )
                                     .clicked();
                                 pedir = (intro || pulsado) && !buf.trim().is_empty();
+                                // UNA «×» Y NO «CANCELAR» ESCRITO: la mitad del
+                                // control son 260 px, y la casilla, «Guardar» y
+                                // un «Cancelar» con su aire no caben en ella.
+                                if ui
+                                    .small_button("×")
+                                    .on_hover_text(i18n::tr("Cancelar"))
+                                    .clicked()
+                                {
+                                    cancelar = true;
+                                }
                             });
                             if pedir {
                                 guardar = Some((clave.to_string(), buf.trim().to_string()));
                             }
                         }
                     }
+                }
+                // EL «AÑADIR», FUERA DE LAS FILAS. Como fila se llevaría el
+                // `ultima` y la última clave guardada se quedaría con una raya
+                // debajo que no separa nada; suelto, la bandera la calcula
+                // `claves_a_ensenar` sobre la lista que de verdad se pinta.
+                if hay_anadir {
+                    ui.add_space(8.0);
+                    egui::ComboBox::from_id_salt("cfg-clave-nueva")
+                        .selected_text(i18n::tr("Añadir proveedor…"))
+                        .width(220.0)
+                        .show_ui(ui, |ui| {
+                            for (k, etiqueta, donde, pista) in &pistas {
+                                if pista.is_some() || nueva == Some(*k) {
+                                    continue;
+                                }
+                                // DÓNDE SE SACA LA CLAVE, al pasar el ratón: es
+                                // lo siguiente que hace falta después de elegir.
+                                if ui.selectable_label(false, *etiqueta).on_hover_text(*donde).clicked() {
+                                    anadir = Some(*k);
+                                }
+                            }
+                        });
                 }
                 ui.add_space(8.0);
                 ui.label(
@@ -1199,12 +1247,24 @@ impl App {
                 );
             },
         );
+        if let Some(k) = anadir {
+            self.clave_nueva = Some(k);
+        }
+        if cancelar {
+            // Lo escrito se va con ella: una clave a medio pegar en memoria es
+            // una clave en memoria para nada.
+            if let Some(k) = self.clave_nueva.take() {
+                self.api_keys.remove(k);
+            }
+        }
         if let Some((p, k)) = guardar {
             self.api_key_msg = match lucy_core::keys::set(&p, &k) {
                 // El campo se vacía al guardar: dejar la clave escrita en un
                 // cuadro de texto es dejarla en memoria y en pantalla para nada.
                 Ok(()) => {
                     self.api_keys.remove(&p);
+                    // Ya está guardada: la pinta la rama de las guardadas.
+                    self.clave_nueva = None;
                     olvidar_claves();
                     String::new()
                 }
@@ -1761,4 +1821,30 @@ impl App {
         s
     }
 
+}
+
+/// Qué claves pinta «Claves API», en qué orden, y si va el «Añadir proveedor…».
+///
+/// Las guardadas en el orden de `keys::PROVIDERS`, y detrás la que se está dando
+/// de alta si todavía no lo está. El `bool` de cada una es el `ultima` de su
+/// `fila`, CALCULADO SOBRE LA LISTA QUE SE PINTA y no sobre los seis
+/// proveedores: con el bucle de antes la bandera salía de `i == 5`, y filtrando
+/// sin recalcularla la última clave guardada se quedaría con una raya debajo.
+///
+/// APARTE Y PURA porque el pintado no se puede probar de forma estable:
+/// `keys::hint` lee el Credential Manager de la máquina donde corre la prueba.
+pub(crate) fn claves_a_ensenar(
+    guardadas: &[&str],
+    nueva: Option<&str>,
+) -> (Vec<(&'static str, bool)>, bool) {
+    let todas = || lucy_core::keys::PROVIDERS.iter().map(|(k, _, _)| *k);
+    let mut filas: Vec<&'static str> = todas().filter(|k| guardadas.contains(k)).collect();
+    if let Some(k) = todas().find(|k| Some(*k) == nueva) {
+        if !filas.contains(&k) {
+            filas.push(k);
+        }
+    }
+    let hay_anadir = todas().any(|k| !filas.contains(&k));
+    let ultima = filas.len().saturating_sub(1);
+    (filas.into_iter().enumerate().map(|(i, k)| (k, i == ultima)).collect(), hay_anadir)
 }

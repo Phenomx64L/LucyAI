@@ -6802,6 +6802,15 @@ struct App {
     /// Se borra en cuanto se guarda: dejar la clave en un cuadro de texto es
     /// dejarla en memoria y en pantalla para nada.
     api_keys: std::collections::HashMap<String, String>,
+    /// El proveedor cuya clave se está dando de alta, elegido en «Añadir
+    /// proveedor…». `None` = ninguno.
+    ///
+    /// EXISTE PORQUE «CLAVES API» YA NO PINTA LAS SEIS. Pintaba una fila por
+    /// proveedor lleve clave o no —treinta formas de texto, cinco de ellas
+    /// casillas vacías de «pegar clave» en esta máquina—, y ahora solo pinta las
+    /// guardadas. La que se está escribiendo tiene que seguir en pantalla aunque
+    /// todavía no esté guardada, y es esta.
+    clave_nueva: Option<&'static str>,
     /// El Ãºltimo error al guardar o borrar una clave. VacÃ­o = ninguno.
     api_key_msg: String,
     /// El skill FIJADO, si hay alguno. Se guarda entre arranques.
@@ -8114,6 +8123,7 @@ impl App {
             ws_width,
             privacy,
             api_keys: std::collections::HashMap::new(),
+            clave_nueva: None,
             api_key_msg: String::new(),
             preset,
             skills_msg: String::new(),
@@ -10419,7 +10429,14 @@ impl App {
     ///
     /// El buscador no es adorno: son 51 modelos en siete grupos, y sin él elegir
     /// uno concreto es recorrer una lista con la rueda del ratón.
-    fn model_picker(&mut self, ui: &mut egui::Ui, max_w: f32) {
+    ///
+    /// `hacia` es hacia dónde se abre el desplegable, y lo decide quien sabe
+    /// dónde está la píldora. EL MISMO SELECTOR EN DOS SITIOS, Y NO DOS: desde
+    /// la fase 3 la fila «Modelo activo» de Configuración también elige, y lo
+    /// hace por aquí. Escribir otro control para ella sería un tercer escritor
+    /// de `chat_model` con su propia política —ya hay dos: éste y `/model`, y no
+    /// piensan lo mismo de un modelo de nube con la privacidad puesta—.
+    fn model_picker(&mut self, ui: &mut egui::Ui, max_w: f32, hacia: egui::AboveOrBelow) {
         let icon = lucy_core::models::icon(&self.chat_model);
         // La descripcion traducida, la marca intacta. Ver i18n::modelo.
         let label = i18n::modelo(lucy_core::models::describe(&self.chat_model));
@@ -10438,13 +10455,15 @@ impl App {
         }
 
         let mut elegido: Option<String> = None;
-        // HACIA ARRIBA desde la fase 1: la píldora vive en la caja de escribir,
-        // abajo del todo, y hacia abajo el menú se salía de la ventana.
+        // HACIA ARRIBA en la caja desde la fase 1: la píldora vive abajo del
+        // todo, y hacia abajo el menú se salía de la ventana. En Configuración es
+        // al revés: la fila está a y≈104, y unos 400 px hacia arriba se salen
+        // por el techo.
         egui::popup::popup_above_or_below_widget(
             ui,
             popup_id,
             &pill,
-            egui::AboveOrBelow::Above,
+            hacia,
             egui::PopupCloseBehavior::CloseOnClickOutside,
             |ui| {
                 let w = 400.0_f32;
@@ -11837,9 +11856,13 @@ impl App {
                         if resto >= 260.0 {
                             let w_dir = (resto * 0.35).clamp(90.0, 200.0);
                             self.workdir_picker(ui, w_dir);
-                            self.model_picker(ui, (resto - w_dir - 8.0).clamp(110.0, 360.0));
+                            self.model_picker(
+                                ui,
+                                (resto - w_dir - 8.0).clamp(110.0, 360.0),
+                                egui::AboveOrBelow::Above,
+                            );
                         } else {
-                            self.model_picker(ui, resto.max(110.0));
+                            self.model_picker(ui, resto.max(110.0), egui::AboveOrBelow::Above);
                         }
                     }
                     right(ui, 30.0, |ui| {
@@ -25815,6 +25838,77 @@ mod la_maqueta_de_configuracion {
                 "`{nombre}` pinta {n} paneles y su comentario no dice «{letra} PANELES»:\n{doc}"
             );
         }
+    }
+
+    #[test]
+    fn las_claves_que_se_pintan_llevan_bien_su_ultima_fila() {
+        // «Claves API» pinta solo las guardadas, y la bandera `ultima` de cada
+        // fila se calcula sobre ESA lista. Con el bucle de antes salía de
+        // `i == 5`: filtrando sin recalcularla, la última clave guardada se
+        // quedaba con una raya debajo que no separa nada. Ninguna otra guardia
+        // mira las banderas de este panel.
+        use crate::vista_config::claves_a_ensenar;
+        let (filas, anadir) = claves_a_ensenar(&[], None);
+        assert!(filas.is_empty(), "sin claves pinta filas: {filas:?}");
+        assert!(anadir, "sin claves no ofrece añadir ninguna");
+
+        let (filas, anadir) = claves_a_ensenar(&["gemini"], None);
+        assert_eq!(filas, vec![("gemini", true)]);
+        assert!(anadir);
+
+        // Dos guardadas y una a medio dar de alta: la nueva va detrás y es la
+        // última; las guardadas, con su raya.
+        let (filas, anadir) = claves_a_ensenar(&["openai", "anthropic"], Some("xai"));
+        assert_eq!(filas, vec![("anthropic", false), ("openai", false), ("xai", true)]);
+        assert!(anadir, "quedan tres sin clave y no se ofrecen");
+
+        // La nueva que ya estaba guardada no se pinta dos veces.
+        let (filas, _) = claves_a_ensenar(&["gemini"], Some("gemini"));
+        assert_eq!(filas, vec![("gemini", true)]);
+
+        // LAS SEIS: no queda nada que añadir, y el «Añadir» no sale.
+        let todas: Vec<&str> = lucy_core::keys::PROVIDERS.iter().map(|(k, _, _)| *k).collect();
+        let (filas, anadir) = claves_a_ensenar(&todas, None);
+        assert_eq!(filas.len(), todas.len());
+        assert_eq!(filas.iter().filter(|(_, u)| *u).count(), 1, "más de una última: {filas:?}");
+        assert!(filas.last().is_some_and(|(_, u)| *u));
+        assert!(!anadir, "con las seis guardadas ofrece añadir otra");
+    }
+
+    #[test]
+    fn el_modelo_tiene_dos_escritores() {
+        // «Modelo activo» pasó de espejo a selector REUTILIZANDO `model_picker`.
+        // Quien escribe `chat_model` son ese selector y `/model`, y ya no
+        // piensan lo mismo de un modelo de nube con la privacidad puesta. Un
+        // tercero —un control propio en Configuración, por ejemplo— sería una
+        // tercera política. Si hace falta otro, que pase por uno de los dos.
+        //
+        // La AGUJA SE ARMA EN EJECUCIÓN: este fichero se lee a sí mismo, y el
+        // literal entero contaría una vez más.
+        let aguja = format!("self.{} = ", "chat_model");
+        let fuentes = [
+            include_str!("main.rs"),
+            include_str!("archivo.rs"),
+            include_str!("atajos.rs"),
+            include_str!("bombas.rs"),
+            include_str!("carril_lucy.rs"),
+            include_str!("lateral.rs"),
+            include_str!("marco.rs"),
+            include_str!("reproponer.rs"),
+            include_str!("vista_compliance.rs"),
+            include_str!("vista_config.rs"),
+            include_str!("vista_inventario.rs"),
+            include_str!("vista_logviewer.rs"),
+            include_str!("vista_memoria.rs"),
+            include_str!("vista_nexshell.rs"),
+            include_str!("vista_paleta.rs"),
+            include_str!("vista_workspace.rs"),
+        ];
+        let n: usize = fuentes
+            .iter()
+            .map(|f| crate::fuente_sin_pruebas::produccion(f).matches(aguja.as_str()).count())
+            .sum();
+        assert_eq!(n, 2, "hay {n} sitios que escriben el modelo del chat, y son dos");
     }
 
     #[test]
