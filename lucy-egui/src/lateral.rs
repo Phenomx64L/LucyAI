@@ -556,12 +556,24 @@ impl App {
         }
         self.view = v;
         self.gasto_hist = None;
+        // Lo que Lucy apuntó del operador puede haber cambiado en la
+        // conversación de la que se viene: se relee, como el gasto.
+        self.perfil_l = None;
     }
 
-    /// La bandeja de avisos, en Configuración.
+    /// La bandeja de avisos, en Configuración › Avanzado.
+    ///
+    /// LA PESTAÑA TAMBIÉN, y es lo que hace que el clic sirva. Desde que
+    /// Configuración tiene dos, la bandeja vive en «Avanzado», y esto solo
+    /// cambiaba de vista: si la última pestaña usada era «Esencial», el
+    /// «◆ N sin leer» del lateral abría la bandeja donde no se pinta. Y el
+    /// scroll: «Avanzado» recuerda el suyo, así que el panel pide que lo lleven
+    /// a la vista la primera vez que se pinta. Ver `avisos_a_la_vista`.
     pub(crate) fn abre_los_avisos(&mut self) {
         self.ir_a(View::Configuracion);
+        self.pestana_ajustes = PestanaAjustes::Avanzado;
         self.avisos_abiertos = true;
+        self.avisos_a_la_vista = true;
         self.avisos_l = None;
     }
 

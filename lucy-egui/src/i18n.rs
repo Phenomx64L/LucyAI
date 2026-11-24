@@ -672,6 +672,7 @@ pub const FRASES: &[Frase] = &[
         "Mode auto activé — {usados} sur {max} étapes utilisées. Lucy exécute seule les commandes que le garde-fou laisse passer. Elle s’arrête sur les autres.",
         "Automatik an — {usados} von {max} Schritten verbraucht. Lucy führt die Befehle, die das Guardrail durchlässt, allein aus. Bei den anderen hält sie an.",
     ),
+    f!("Avanzado", "Advanced", "Avançado", "Avancé", "Erweitert"),
     f!(
         "Avisar si el modelo se queda corto",
         "Warn if the model falls short",
@@ -681,6 +682,13 @@ pub const FRASES: &[Frase] = &[
     ),
     f!("Aviso", "Warning", "Aviso", "Avertissement", "Warnung"),
     f!("Avisos", "Warnings", "Avisos", "Avertissements", "Warnungen"),
+    f!(
+        "Avisos del vigilante",
+        "Watcher alerts",
+        "Avisos do vigilante",
+        "Alertes de la sentinelle",
+        "Hinweise des Wächters",
+    ),
     f!(
         "Avisos del vigilante que no has marcado como leídos. Se gestionan en Configuración.",
         "Watcher alerts you have not marked as read. They are managed in Settings.",
@@ -1824,6 +1832,7 @@ pub const FRASES: &[Frase] = &[
         "Ce poste n'est plus enregistré. Choisis-en un autre dans la liste déroulante.",
         "Dieser Rechner ist nicht mehr registriert. Wähl einen anderen in der Liste.",
     ),
+    f!("Esencial", "Essentials", "Essencial", "Essentiel", "Grundlegendes"),
     f!(
         "Esfuerzo Alto (razonamiento profundo)",
         "High Effort (deep reasoning)",
@@ -2407,22 +2416,11 @@ pub const FRASES: &[Frase] = &[
         "Woran Lucy sich erinnert: einzelne Fakten, destillierte Sitzungen, Handbücher, die du ihr gegeben hast, und die Grundsätze, die du gesetzt hast. Fast alles schreibt sich von selbst. Komm hierher, wenn sie Altes wiederholt oder nicht findet, was du ihr schon gesagt hast. Unter Wartung stehen der belegte Platz, die Sicherung und das Aufräumen. Die Suche nach Bedeutung braucht Ollama.",
     ),
     f!(
-        "Lo que se da de alta una vez: la clave del proveedor, tu nombre, el modelo y el \
-         aspecto. Sin ninguna clave guardada solo funcionan los modelos locales de Ollama. \
-         Aquí están también el tope de gasto de la sesión y la copia de seguridad de la \
-         memoria.",
-        "The things you set up once: the provider key, your name, the model and the looks. \
-         With no key saved, only local Ollama models work. The session spend cap and the \
-         memory backup live here too.",
-        "O que se define uma vez: a chave do fornecedor, o teu nome, o modelo e o aspeto. \
-         Sem nenhuma chave guardada só funcionam os modelos locais do Ollama. Aqui estão \
-         também o limite de gasto da sessão e a cópia de segurança da memória.",
-        "Ce qui se règle une seule fois : la clé du fournisseur, votre nom, le modèle et \
-         l'apparence. Sans clé enregistrée, seuls les modèles locaux d'Ollama fonctionnent. \
-         Le plafond de dépense et la sauvegarde de la mémoire sont ici aussi.",
-        "Was man einmal einrichtet: den Anbieterschlüssel, deinen Namen, das Modell und das \
-         Aussehen. Ohne gespeicherten Schlüssel laufen nur lokale Ollama-Modelle. Auch das \
-         Ausgabenlimit der Sitzung und die Sicherung des Gedächtnisses stehen hier.",
+        "Lo que se da de alta una vez. En «Esencial», el modelo, la clave del proveedor y Ollama; en «Avanzado», el aspecto, los umbrales, los avisos del vigilante y tu nombre. Sin ninguna clave guardada solo funcionan los modelos locales de Ollama. Aquí está también el tope de gasto de la sesión.",
+        "The things you set up once. “Essentials” has the model, the provider key and Ollama; “Advanced” has the looks, the thresholds, the watcher alerts and your name. With no key saved, only local Ollama models work. The session spend cap lives here too.",
+        "O que se define uma vez. Em «Essencial», o modelo, a chave do fornecedor e o Ollama; em «Avançado», o aspeto, os limiares, os avisos do vigilante e o teu nome. Sem nenhuma chave guardada só funcionam os modelos locais do Ollama. O limite de gasto da sessão também está aqui.",
+        "Ce qui se règle une seule fois. « Essentiel » contient le modèle, la clé du fournisseur et Ollama ; « Avancé », l'apparence, les seuils, les alertes de la sentinelle et votre nom. Sans clé enregistrée, seuls les modèles locaux d'Ollama fonctionnent. Le plafond de dépense de la session est ici aussi.",
+        "Was man einmal einrichtet. Unter „Grundlegendes“ stehen das Modell, der Anbieterschlüssel und Ollama; unter „Erweitert“ das Aussehen, die Schwellenwerte, die Hinweise des Wächters und dein Name. Ohne gespeicherten Schlüssel laufen nur lokale Ollama-Modelle. Auch das Ausgabenlimit der Sitzung steht hier.",
     ),
     f!("Log", "Log", "Log", "Journal", "Log"),
     f!(
