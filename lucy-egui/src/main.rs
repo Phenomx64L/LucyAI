@@ -445,7 +445,8 @@ impl View {
                 "Lo que Lucy recuerda: hechos sueltos, sesiones destiladas, manuales que \
                  le has dado y los principios que le has puesto. Casi todo se escribe \
                  solo. Entra aquí cuando repita algo viejo o no encuentre lo que ya le \
-                 contaste. Buscar por significado necesita Ollama."
+                 contaste. En Mantenimiento están lo que ocupa, la copia de seguridad y \
+                 las purgas. Buscar por significado necesita Ollama."
             }
             View::Configuracion => {
                 "Lo que se da de alta una vez: la clave del proveedor, tu nombre, el \
@@ -15652,7 +15653,6 @@ impl App {
     /// solo se enseña la pista de cuatro caracteres de `keys::hint` y una
     /// insignia con su estado.
     fn configuracion(&mut self, ui: &mut egui::Ui) {
-        let s = self.sys.snapshot();
         // Cabecera: título y la versión, como la píldora de la V2. La versión no
         // estaba en ninguna pantalla, y es el primer dato que pide cualquiera
         // que reporte un fallo.
@@ -15693,13 +15693,13 @@ impl App {
                     // que se desborde no arrastra a la otra fuera de la ventana.
                     dos_columnas(ui, col, |ui, i| {
                         if i == 0 {
-                            self.cfg_columna_izquierda(ui, col, &s);
+                            self.cfg_columna_izquierda(ui, col);
                         } else {
                             self.cfg_columna_derecha(ui, col);
                         }
                     });
                 } else {
-                    self.cfg_columna_izquierda(ui, col, &s);
+                    self.cfg_columna_izquierda(ui, col);
                     ui.add_space(GAP);
                     self.cfg_columna_derecha(ui, col);
                 }
@@ -17446,6 +17446,37 @@ impl App {
     // cada pestaña y no en un método porque necesita anotar la decisión FUERA
     // del préstamo de la lista que se está pintando.
 
+    /// Lo que pasa al pulsar una pestaña de Memoria.
+    ///
+    /// FUERA DEL CLIC para que se pueda probar: el arnés pinta pero no pulsa, y
+    /// lo que esto decide —qué se vuelve a leer al entrar— no se ve en un
+    /// fotograma. Ver `entrar_en_mantenimiento_vuelve_a_contar_la_base`.
+    fn entra_en_pestana_de_memoria(&mut self, t: MemTab) {
+        self.mem_tab = t;
+        // Al ENTRAR se relee, no solo la primera vez: si un cristal
+        // acaba de destilarse en segundo plano, volver a su pestaña
+        // tiene que enseñarlo sin buscar el botón de recargar.
+        match t {
+            MemTab::Cristales => self.cristales = None,
+            MemTab::Insights => self.insights_l = None,
+            MemTab::Documentos => self.docs_l = None,
+            MemTab::Principios => self.principios_l = None,
+            MemTab::Mantenimiento => {
+                self.mant_info = None;
+                // Y EL RECUENTO, desde que «La memoria en disco»
+                // vive aquí: solo se refrescaba con «Recontar» o al
+                // purgar, y entrar enseñaba lo contado la vez
+                // anterior.
+                self.recuento = None;
+            }
+            MemTab::Memorias => self.mems = load_memories(),
+            MemTab::Nucleo => self.nucleo_l = None,
+        }
+        // Y el borrado armado se desarma: era de otra lista.
+        self.mem_confirm = None;
+        self.doc_confirm = None;
+    }
+
     fn memoria(&mut self, ui: &mut egui::Ui) {
         // ── Las pestañas ─────────────────────────────────────────────────────
         ui.horizontal(|ui| {
@@ -17467,22 +17498,7 @@ impl App {
                 // añadirlo a mano a esa lista, y ésa es la debilidad de fondo
                 // que el test lleva escrita en su propia nota.
                 if ui.selectable_label(self.mem_tab == t, i18n::tr(nombre)).clicked() {
-                    self.mem_tab = t;
-                    // Al ENTRAR se relee, no solo la primera vez: si un cristal
-                    // acaba de destilarse en segundo plano, volver a su pestaña
-                    // tiene que enseñarlo sin buscar el botón de recargar.
-                    match t {
-                        MemTab::Cristales => self.cristales = None,
-                        MemTab::Insights => self.insights_l = None,
-                        MemTab::Documentos => self.docs_l = None,
-                        MemTab::Principios => self.principios_l = None,
-                        MemTab::Mantenimiento => self.mant_info = None,
-                        MemTab::Memorias => self.mems = load_memories(),
-                        MemTab::Nucleo => self.nucleo_l = None,
-                    }
-                    // Y el borrado armado se desarma: era de otra lista.
-                    self.mem_confirm = None;
-                    self.doc_confirm = None;
+                    self.entra_en_pestana_de_memoria(t);
                 }
             }
         });
@@ -25615,6 +25631,49 @@ mod las_ocho_vistas {
             );
         }
     }
+
+    #[test]
+    fn la_memoria_en_disco_se_pinta_en_mantenimiento() {
+        // SE MUDÓ, y se mira en los dos lados. En Mantenimiento tiene que estar
+        // entera —el recuento, la ruta de la base, la copia y las purgas— y en
+        // Configuración no puede quedar.
+        //
+        // SIN LA BASE: el recuento y los tres trabajos se dan leídos. Con
+        // `recuento` en `None` la pestaña contaría la base del operador. Y el
+        // lado de Configuración se mira en la fuente: pintarla entera todavía
+        // pregunta a la base por los avisos y por lo apuntado del operador.
+        let t = pinta_con(View::Memoria, 1136.0, ALTO_ENTERO, |a| {
+            a.mem_tab = MemTab::Mantenimiento;
+            a.recuento = Some(lucy_core::upkeep::Recuento { memorias: 52, ..Default::default() });
+            a.mant_info = Some(Vec::new());
+        });
+        for aguja in ["La memoria en disco", "Base de datos", "Copia de seguridad", "Quitar en lote", "Recuento"] {
+            assert!(t.iter().any(|(s, _, _)| s == aguja), "Mantenimiento no pinta «{aguja}»");
+        }
+        let cfg = crate::fuente_sin_pruebas::produccion(include_str!("vista_config.rs"));
+        for aguja in ["\"La memoria en disco\"", "\"Base de datos\"", "\"Copia de seguridad\""] {
+            assert!(!cfg.contains(aguja), "{aguja} sigue en Configuración");
+        }
+    }
+
+    #[test]
+    fn entrar_en_mantenimiento_vuelve_a_contar_la_base() {
+        // DESDE QUE «LA MEMORIA EN DISCO» VIVE AHÍ. El recuento solo se
+        // refrescaba con «Recontar» o al purgar; en Configuración daba igual
+        // porque la vista se repintaba entera al entrar, pero en Mantenimiento
+        // entrar enseñaba lo contado la vez anterior —quizá antes de ingerir
+        // un manual de seiscientos trozos—.
+        //
+        // Sin pintar: con `recuento` en `None` la pestaña contaría la base del
+        // operador, y esto solo mira que se pida.
+        let mut a = App::new_con(None, false);
+        a.recuento = Some(lucy_core::upkeep::Recuento { memorias: 52, ..Default::default() });
+        a.mant_info = Some(Vec::new());
+        a.entra_en_pestana_de_memoria(MemTab::Mantenimiento);
+        assert_eq!(a.mem_tab, MemTab::Mantenimiento);
+        assert!(a.recuento.is_none(), "entrar en Mantenimiento no vuelve a contar la base");
+        assert!(a.mant_info.is_none());
+    }
 }
 
 /// La maqueta de Configuración, mirada en su fuente.
@@ -25704,7 +25763,12 @@ mod la_maqueta_de_configuracion {
         // qué etiquetas hay que traducir. Sesenta alcanzan a la forma partida
         // en líneas (`fila(` + `ui,` + la etiqueta) y no llegan al subtítulo de
         // una fila cuya etiqueta sea una variable.
-        let p = produccion();
+        //
+        // Y EN MANTENIMIENTO, desde que «La memoria en disco» se mudó allí: sin
+        // esto la guardia dejaba de mirar justo la fila «Recuento», que es la
+        // que la hizo nacer.
+        let p = produccion()
+            + &crate::fuente_sin_pruebas::produccion(include_str!("vista_memoria.rs"));
         let mut vacias: Vec<String> = Vec::new();
         let mut miradas = 0;
         for (i, _) in p.match_indices("fila(") {
@@ -25740,8 +25804,21 @@ mod la_maqueta_de_configuracion {
         // La bandera es lo último que hay antes del cierre `|ui|` de cada
         // fila, en las dos formas en que están escritas (en una línea y
         // partida).
-        let p = produccion();
-        let ini = p.find("\"Interfaz\",").expect("ya no hay panel «Interfaz»");
+        let banderas = banderas_del_panel(&produccion(), "Interfaz");
+        assert!(banderas.len() >= 4, "solo veo {} filas en «Interfaz»", banderas.len());
+        solo_la_ultima_sin_raya("Interfaz", &banderas);
+    }
+
+    /// Las filas de un panel de `vista_config.rs`, por su rótulo, con la
+    /// bandera `ultima` de cada una tal como está escrita.
+    ///
+    /// La bandera es lo último que hay antes del cierre `|ui|` de cada fila, en
+    /// las dos formas en que están escritas (en una línea y partida). El panel
+    /// va de su rótulo al `panel(` siguiente del texto.
+    fn banderas_del_panel(p: &str, rotulo: &str) -> Vec<(String, bool)> {
+        let ini = p
+            .find(&format!("\"{rotulo}\","))
+            .unwrap_or_else(|| panic!("ya no hay panel «{rotulo}»"));
         let fin = p[ini..].find("panel(").map(|j| ini + j).unwrap_or(p.len());
         let cuerpo = &p[ini..fin];
         let mut banderas: Vec<(String, bool)> = Vec::new();
@@ -25758,15 +25835,33 @@ mod la_maqueta_de_configuracion {
             };
             banderas.push((cabeza.split('"').nth(1).unwrap_or("?").to_string(), ultima));
         }
-        assert!(banderas.len() >= 4, "solo veo {} filas en «Interfaz»", banderas.len());
+        banderas
+    }
+
+    fn solo_la_ultima_sin_raya(rotulo: &str, banderas: &[(String, bool)]) {
         let (resto, final_) = banderas.split_at(banderas.len() - 1);
         assert!(
             final_[0].1,
-            "la última fila de «Interfaz», «{}», lleva raya debajo",
+            "la última fila de «{rotulo}», «{}», lleva raya debajo",
             final_[0].0
         );
         let sin_raya: Vec<&str> = resto.iter().filter(|(_, u)| *u).map(|(n, _)| n.as_str()).collect();
-        assert!(sin_raya.is_empty(), "filas de en medio sin su raya: {sin_raya:?}");
+        assert!(sin_raya.is_empty(), "filas de en medio de «{rotulo}» sin su raya: {sin_raya:?}");
+    }
+
+    #[test]
+    fn los_paneles_que_perdieron_filas_siguen_sin_raya_al_final() {
+        // LA MISMA TRAMPA QUE EN «INTERFAZ».
+        //
+        // «Este equipo» se quedó con dos filas de cinco: «Log» era la segunda
+        // de un bucle de dos rutas y su bandera salía de `i == 1`. Escrita
+        // suelta, el `true` hay que ponerlo a mano.
+        let p = produccion();
+        for rotulo in ["Este equipo"] {
+            let banderas = banderas_del_panel(&p, rotulo);
+            assert!(banderas.len() >= 2, "solo veo {} filas en «{rotulo}»", banderas.len());
+            solo_la_ultima_sin_raya(rotulo, &banderas);
+        }
     }
 
     #[test]

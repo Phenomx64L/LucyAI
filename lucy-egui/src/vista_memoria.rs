@@ -1442,17 +1442,6 @@ impl App {
         }
 
         pub(crate) fn mem_tab_mantenimiento(&mut self, ui: &mut egui::Ui) {
-            ui.label(
-                // Traducida a los cinco idiomas desde que se escribió la pantalla, y
-                // sin usar: faltaba el `tr`.
-                egui::RichText::new(i18n::tr(
-                    "Los dos trabajos corren solos por vencimiento — también si el programa \
-                     estuvo cerrado cuando tocaba. Esto es para no esperar al plazo.",
-                ))
-                .size(theme::FS_FOOTNOTE)
-                .color(theme::faint()),
-            );
-            ui.add_space(6.0);
             let corriendo = self.mant_rx.is_some();
             let mut forzar: Option<&'static str> = None;
             // CON SCROLL, COMO LAS OTRAS CINCO. Ésta era la única de las seis
@@ -1470,6 +1459,22 @@ impl App {
             // el área encoge al contenido y el ancho que calcula la fila de arriba
             // baila entre pintadas.
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            // LO QUE HAY, ANTES DE LO QUE SE LE HACE: el recuento dice sobre qué
+            // van a correr los trabajos de debajo. La frase de los plazos baja
+            // con ellos, que es de lo que habla.
+            self.mem_en_disco(ui);
+            ui.add_space(GAP_SECCION);
+            ui.label(
+                // Traducida a los cinco idiomas desde que se escribió la pantalla, y
+                // sin usar: faltaba el `tr`.
+                egui::RichText::new(i18n::tr(
+                    "Los dos trabajos corren solos por vencimiento — también si el programa \
+                     estuvo cerrado cuando tocaba. Esto es para no esperar al plazo.",
+                ))
+                .size(theme::FS_FOOTNOTE)
+                .color(theme::faint()),
+            );
+            ui.add_space(6.0);
             if let Some(info) = &self.mant_info {
                 for (job, ultima, racha) in info {
                     let (titulo, cada, boton, explica) = match *job {
@@ -1665,6 +1670,261 @@ impl App {
             // `pump_mantenimiento`, que la anota en el Trace y refresca esta
             // pestaña.
             self.mant_rx = Some(rx);
+        }
+    }
+
+    /// «La memoria en disco»: cuánto hay de cada cosa, la copia de seguridad y
+    /// las purgas.
+    ///
+    /// VIVÍA EN CONFIGURACIÓN, y aquí es donde se consolida, se poda y se
+    /// reflexiona sobre la misma base: lo que decide qué borrar estaba en una
+    /// pantalla y lo que cuenta cuánto hay, en otra. Se mudó entera, con la ruta
+    /// de la base que estaba en «Este equipo».
+    ///
+    /// ES LA ÚNICA PESTAÑA QUE LEE LA BASE AL PINTARSE —el recuento y los sin
+    /// vector, una vez por visita: `recuento` en `None` es «hay que contar»—. Al
+    /// entrar en Mantenimiento se pone a `None`, ver `memoria` en `main.rs`.
+    pub(crate) fn mem_en_disco(&mut self, ui: &mut egui::Ui) {
+        // TODA LA MEMORIA DE LUCY VIVE EN UN FICHERO, y la pantalla de ajustes
+        // enseñaba su ruta y nada más. Enseñar dónde está algo irreemplazable
+        // sin ofrecer copiarlo es dar media instrucción.
+        if self.recuento.is_none() {
+            if let Some(p) = db_path() {
+                self.recuento = Some(lucy_core::upkeep::recuento(&p));
+                self.sin_vector = lucy_core::upkeep::sin_vector(upkeep::Clase::Trozo);
+                self.sin_vector_mem = lucy_core::upkeep::sin_vector(upkeep::Clase::Memoria);
+            }
+        }
+        let r = self.recuento.clone().unwrap_or_default();
+        let armada = self.purga_armada;
+        let reembebiendo = self.reembeber_rx.is_some();
+        let sin_vec = self.sin_vector;
+        let sin_vec_mem = self.sin_vector_mem;
+        let mut copiar = false;
+        let mut recargar = false;
+        let mut reembeber: Option<upkeep::Clase> = None;
+        let mut purgar: Option<lucy_core::upkeep::Purga> = None;
+        let mut copiar_ruta = false;
+        let db = db_path().map(|p| p.display().to_string()).unwrap_or_default();
+        let col = ui.available_width();
+        panel(
+            ui,
+            col,
+            icons::Icon::Database,
+            "La memoria en disco",
+            |ui| {
+                let mb = r.bytes as f64 / 1_048_576.0;
+                insignia(ui, &format!("{mb:.1} MB"), true);
+            },
+            |ui| {
+                // El recuento por tipo es lo que convierte «ocupa 7 MB» en
+                // «casi todo es un PDF que ingeriste en abril» — que es una
+                // frase sobre la que se puede decidir algo.
+                for (etiqueta, n, explica) in [
+                    ("Memorias", r.memorias, "hechos que Lucy recuerda"),
+                    ("· de ellas, automáticas", r.automaticas, "escritas al cerrar un turno"),
+                    ("· fijadas", r.fijadas, "entran en todos los prompts"),
+                    ("Cristales", r.cristales, "sesiones destiladas"),
+                    ("Patrones", r.patrones, "lo que se repite entre memorias"),
+                    ("Trozos de documento", r.trozos, "de los manuales ingeridos"),
+                    ("Retiradas", r.retiradas, "fundidas por la consolidación; ya no se leen"),
+                ] {
+                    fila(ui, etiqueta, Some(explica), false, |ui| {
+                        ui.label(
+                            egui::RichText::new(n.to_string())
+                                .size(theme::FS_FOOTNOTE)
+                                .monospace()
+                                .color(if n == 0 { theme::faint() } else { theme::txt2() }),
+                        );
+                    });
+                }
+                // Sin vector: solo se encuentran por palabras. Cada fila aparece
+                // únicamente cuando hay algo que arreglar — una fila fija que
+                // dice «0» todos los días es ruido que se deja de leer, y el día
+                // que ponga «6» tampoco se leerá.
+                //
+                // Y SON DOS FILAS, no una suma. Rehacer los vectores de 797
+                // trozos de PDF y de 6 memorias son dos trabajos de duración muy
+                // distinta, y quien pulsa tiene derecho a saber en cuál se está
+                // metiendo. Sumarlos daría un botón que a veces tarda un segundo
+                // y a veces varios minutos, sin nada que lo anticipe.
+                for (clase, n, etiqueta, explica) in [
+                    (
+                        upkeep::Clase::Memoria,
+                        sin_vec_mem,
+                        "Memorias sin vector",
+                        "solo se encuentran por palabras — pasó si Ollama estaba caído al guardarlas",
+                    ),
+                    (
+                        upkeep::Clase::Trozo,
+                        sin_vec,
+                        "Trozos sin vector",
+                        "solo se encuentran por palabras — pasó si Ollama estaba caído al ingerir",
+                    ),
+                ] {
+                    if n == 0 {
+                        continue;
+                    }
+                    fila(ui, etiqueta, Some(explica), false, |ui| {
+                        if ui
+                            .add_enabled(
+                                !reembebiendo,
+                                egui::Button::new(i18n::tr(if reembebiendo {
+                                    "Rehaciendo…"
+                                } else {
+                                    "Rehacer"
+                                }))
+                                .small(),
+                            )
+                            .clicked()
+                        {
+                            reembeber = Some(clase);
+                        }
+                        ui.add_space(6.0);
+                        insignia(ui, &n.to_string(), false);
+                    });
+                }
+                // LA RUTA, AL LADO DE LA COPIA: es el fichero que la copia
+                // copia. Vivía en «Este equipo», en otra pantalla.
+                fila(ui, "Base de datos", None, false, |ui| {
+                    copiar_ruta = ghost_icon(ui, icons::Icon::Copy)
+                        .on_hover_text(i18n::tr("Copiar la ruta"))
+                        .clicked();
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(&db)
+                                .size(theme::FS_CAPTION)
+                                .monospace()
+                                .color(theme::txt3()),
+                        )
+                        .truncate(),
+                    );
+                });
+                fila(ui, "Copia de seguridad", Some("consistente, aunque Lucy esté escribiendo"), false, |ui| {
+                    copiar = ui.small_button(i18n::tr("Guardar copia…")).clicked();
+                });
+                // LA ETIQUETA ESTABA VACÍA, y la banda se pintaba igual: `fila`
+                // mide 50 px cuando hay subtítulo (ver su `base` en `main.rs`),
+                // así que eran cincuenta píxeles de alto sin una sola palabra en
+                // la mitad izquierda. El nombre va en singular y en sustantivo
+                // como el de la fila de encima —«Copia de seguridad»—, que es la
+                // otra acción de este panel.
+                fila(ui, "Recuento", Some("vuelve a contar lo de arriba"), true, |ui| {
+                    recargar = ui.small_button(i18n::tr("↻ Recontar")).clicked();
+                });
+                // ── purgas ───────────────────────────────────────────────────
+                //
+                // EN DOS TIEMPOS Y DICIENDO QUÉ SE PIERDE. «Se borrarán 14
+                // filas» no permite decidir; lo que hace falta saber es qué deja
+                // de poder hacerse después.
+                ui.add_space(10.0);
+                ui.label(
+                    egui::RichText::new(i18n::tr("Quitar en lote"))
+                        .size(theme::FS_FOOTNOTE)
+                        .color(theme::faint()),
+                );
+                ui.add_space(4.0);
+                for (p, nombre, n) in [
+                    (lucy_core::upkeep::Purga::Retiradas, "Retiradas", r.retiradas),
+                    (lucy_core::upkeep::Purga::Automaticas, "Memorias automáticas", r.automaticas),
+                    (lucy_core::upkeep::Purga::Documentos, "Documentos ingeridos", r.documentos),
+                ] {
+                    let lista = armada == Some(p);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(
+                                n > 0,
+                                egui::Button::new(
+                                    egui::RichText::new(if lista {
+                                        i18n::trf(
+                                            "¿Borrar {nombre}?",
+                                            &[("nombre", i18n::tr(nombre))],
+                                        )
+                                    } else {
+                                        i18n::tr(nombre).to_string()
+                                    })
+                                    .size(theme::FS_FOOTNOTE)
+                                    .color(if lista { theme::red() } else { theme::txt3() }),
+                                )
+                                .small(),
+                            )
+                            .on_hover_text(p.describe(&r))
+                            .clicked()
+                        {
+                            purgar = Some(p);
+                        }
+                        ui.label(
+                            egui::RichText::new(format!("{n}"))
+                                .size(theme::FS_CAPTION)
+                                .color(theme::faint()),
+                        );
+                    });
+                    if lista {
+                        ui.label(
+                            egui::RichText::new(p.describe(&r))
+                                .size(theme::FS_CAPTION)
+                                .color(theme::amber()),
+                        );
+                    }
+                }
+                if !self.upkeep_msg.is_empty() {
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new(&self.upkeep_msg)
+                            .size(theme::FS_FOOTNOTE)
+                            .color(theme::txt3()),
+                    );
+                }
+            },
+        );
+        if copiar_ruta {
+            ui.ctx().copy_text(db.clone());
+        }
+        if recargar {
+            self.recuento = None;
+        }
+        if let Some(clase) = reembeber {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let stop = self.mant_stop.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(lucy_core::upkeep::reembeber(clase, &stop));
+            });
+            self.reembeber_rx = Some(rx);
+            self.upkeep_msg = i18n::tr("Rehaciendo los vectores que faltaban…").into();
+        }
+        if copiar {
+            // El diálogo del sistema es modal: bloquea mientras está abierto, y
+            // lo abre un clic — no pasa solo.
+            if let Some(d) = rfd::FileDialog::new()
+                .set_title(i18n::tr("Dónde guardar la copia"))
+                .set_file_name(format!("lucy-{}.db", ahora_epoch()))
+                .add_filter(i18n::tr("Base de datos"), &["db"])
+                .save_file()
+            {
+                self.upkeep_msg = match lucy_core::upkeep::backup(&d) {
+                    Ok(b) => format!(
+                        "Copia guardada: {:.1} MB en {}",
+                        b as f64 / 1_048_576.0,
+                        d.display()
+                    ),
+                    Err(e) => e,
+                };
+            }
+        }
+        if let Some(p) = purgar {
+            if armada == Some(p) {
+                self.purga_armada = None;
+                self.upkeep_msg = match lucy_core::upkeep::purga(p) {
+                    Ok(n) => format!("{n} filas quitadas."),
+                    Err(e) => e,
+                };
+                self.recuento = None;
+                self.sin_vector = lucy_core::upkeep::sin_vector(upkeep::Clase::Trozo);
+                self.sin_vector_mem = lucy_core::upkeep::sin_vector(upkeep::Clase::Memoria);
+                self.mems = load_memories();
+            } else {
+                self.purga_armada = Some(p);
+            }
         }
     }
 }

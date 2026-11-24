@@ -2400,26 +2400,11 @@ pub const FRASES: &[Frase] = &[
         "Was Lucy in jedem Zug als gegeben ansieht. Der Betreiber schreibt es; das Modell schlägt nur vor, indem es sich erinnert.",
     ),
     f!(
-        "Lo que Lucy recuerda: hechos sueltos, sesiones destiladas, manuales que le has \
-         dado y los principios que le has puesto. Casi todo se escribe solo. Entra aquí \
-         cuando repita algo viejo o no encuentre lo que ya le contaste. Buscar por \
-         significado necesita Ollama.",
-        "What Lucy remembers: loose facts, distilled sessions, manuals you gave her and the \
-         principles you set. Almost all of it writes itself. Come here when she repeats \
-         something stale or cannot find what you already told her. Searching by meaning \
-         needs Ollama.",
-        "O que a Lucy recorda: factos soltos, sessões destiladas, manuais que lhe deste e \
-         os princípios que lhe puseste. Quase tudo se escreve sozinho. Entra aqui quando \
-         repetir algo velho ou não encontrar o que já lhe contaste. Procurar por significado \
-         precisa do Ollama.",
-        "Ce dont Lucy se souvient : faits isolés, sessions distillées, manuels que vous lui \
-         avez donnés et principes que vous avez fixés. Presque tout s'écrit tout seul. Venez \
-         ici quand elle répète du vieux ou ne retrouve pas ce que vous lui aviez dit. La \
-         recherche par le sens exige Ollama.",
-        "Woran Lucy sich erinnert: einzelne Fakten, destillierte Sitzungen, Handbücher, die \
-         du ihr gegeben hast, und die Grundsätze, die du gesetzt hast. Fast alles schreibt \
-         sich von selbst. Komm hierher, wenn sie Altes wiederholt oder nicht findet, was du \
-         ihr schon gesagt hast. Die Suche nach Bedeutung braucht Ollama.",
+        "Lo que Lucy recuerda: hechos sueltos, sesiones destiladas, manuales que le has dado y los principios que le has puesto. Casi todo se escribe solo. Entra aquí cuando repita algo viejo o no encuentre lo que ya le contaste. En Mantenimiento están lo que ocupa, la copia de seguridad y las purgas. Buscar por significado necesita Ollama.",
+        "What Lucy remembers: loose facts, distilled sessions, manuals you gave her and the principles you set. Almost all of it writes itself. Come here when she repeats something stale or cannot find what you already told her. Maintenance holds how much it takes up, the backup and the purges. Searching by meaning needs Ollama.",
+        "O que a Lucy recorda: factos soltos, sessões destiladas, manuais que lhe deste e os princípios que lhe puseste. Quase tudo se escreve sozinho. Entra aqui quando repetir algo velho ou não encontrar o que já lhe contaste. Em Manutenção estão o que ocupa, a cópia de segurança e as purgas. Procurar por significado precisa do Ollama.",
+        "Ce dont Lucy se souvient : faits isolés, sessions distillées, manuels que vous lui avez donnés et principes que vous avez fixés. Presque tout s'écrit tout seul. Venez ici quand elle répète du vieux ou ne retrouve pas ce que vous lui aviez dit. Maintenance contient la place occupée, la sauvegarde et les purges. La recherche par le sens exige Ollama.",
+        "Woran Lucy sich erinnert: einzelne Fakten, destillierte Sitzungen, Handbücher, die du ihr gegeben hast, und die Grundsätze, die du gesetzt hast. Fast alles schreibt sich von selbst. Komm hierher, wenn sie Altes wiederholt oder nicht findet, was du ihr schon gesagt hast. Unter Wartung stehen der belegte Platz, die Sicherung und das Aufräumen. Die Suche nach Bedeutung braucht Ollama.",
     ),
     f!(
         "Lo que se da de alta una vez: la clave del proveedor, tu nombre, el modelo y el \

@@ -18,7 +18,8 @@ use super::*;
 impl App {
     /// Modelo, privacidad, Ollama e interfaz: lo que gobierna cómo se comporta.
     ///
-    /// CINCO PANELES. `s` es la foto del equipo y la usa «Este equipo».
+    /// CINCO PANELES. Ya no recibe la foto del equipo: «Este equipo» sacaba de
+    /// ella el nombre y el sistema, que ya dicen el lateral y el tablero.
     ///
     /// LO QUE DECÍA AQUÍ ERA FALSO POR CONTEO, dos veces: que ese panel vive
     /// «al final de esta columna» —detrás de su `panel(` todavía va
@@ -30,12 +31,7 @@ impl App {
     /// queda en y=1910 y el de la derecha en y=1621. Son 289 px de columna
     /// izquierda sin nada al lado. No se podía saber antes: el instrumento que
     /// había pinta a 820 de alto y no ve lo que cae bajo el pliegue.
-    pub(crate) fn cfg_columna_izquierda(
-        &mut self,
-        ui: &mut egui::Ui,
-        col: f32,
-        s: &lucy_core::system::SysSnapshot,
-    ) {
+    pub(crate) fn cfg_columna_izquierda(&mut self, ui: &mut egui::Ui, col: f32) {
         // ── modelo y comportamiento ──────────────────────────────────────────
         let aviso = lucy_core::cloud::allowed(&self.chat_model, self.privacy).err();
         let mut privado = self.privacy;
@@ -914,7 +910,6 @@ impl App {
                 ("Sin privilegios · UAC desactivado", false)
             }
         };
-        let db = db_path().map(|p| p.display().to_string()).unwrap_or_default();
         let lg = log_path().map(|p| p.display().to_string()).unwrap_or_default();
         panel(
             ui,
@@ -923,42 +918,33 @@ impl App {
             "Este equipo",
             |_| {},
             |ui| {
-                fila(ui, "Equipo", None, false, |ui| {
-                    ui.label(
-                        egui::RichText::new(&s.host)
-                            .size(theme::FS_FOOTNOTE)
-                            .color(theme::txt2()),
-                    );
-                });
-                fila(ui, "Sistema", None, false, |ui| {
-                    ui.label(
-                        egui::RichText::new(&s.os)
-                            .size(theme::FS_FOOTNOTE)
-                            .color(theme::txt2()),
-                    );
-                });
+                // SIN «EQUIPO» NI «SISTEMA»: el nombre lo dice el pie del
+                // lateral y el sistema la tarjeta «Sistema» del tablero, así que
+                // eran la misma cifra en tres sitios. Y SIN LA RUTA DE LA BASE,
+                // que se fue a Memoria › Mantenimiento con la copia de seguridad,
+                // que es lo que copia ese fichero.
                 fila(ui, "Privilegios", None, false, |ui| {
                     insignia(ui, elev.0, elev.1);
                 });
-                for (i, (k, v)) in [("Base de datos", db), ("Log", lg)].into_iter().enumerate() {
-                    let mut copiar = false;
-                    fila(ui, k, None, i == 1, |ui| {
-                        copiar = ghost_icon(ui, icons::Icon::Copy)
-                            .on_hover_text(i18n::tr("Copiar la ruta"))
-                            .clicked();
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(&v)
-                                    .size(theme::FS_CAPTION)
-                                    .monospace()
-                                    .color(theme::txt3()),
-                            )
-                            .truncate(),
-                        );
-                    });
-                    if copiar {
-                        ui.ctx().copy_text(v.clone());
-                    }
+                // SOLA, LA ÚLTIMA: sin raya debajo. Era el segundo de un bucle de
+                // dos y la bandera salía de `i == 1`.
+                let mut copiar = false;
+                fila(ui, "Log", None, true, |ui| {
+                    copiar = ghost_icon(ui, icons::Icon::Copy)
+                        .on_hover_text(i18n::tr("Copiar la ruta"))
+                        .clicked();
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(&lg)
+                                .size(theme::FS_CAPTION)
+                                .monospace()
+                                .color(theme::txt3()),
+                        )
+                        .truncate(),
+                    );
+                });
+                if copiar {
+                    ui.ctx().copy_text(lg.clone());
                 }
             },
         );
@@ -1045,15 +1031,19 @@ impl App {
         }
     }
 
-    /// Claves, operador, skills y la memoria: lo que se da de alta una vez.
+    /// Claves, operador y skills: lo que se da de alta una vez.
     ///
-    /// CUATRO PANELES. YA NO LLEVA LA FOTO DEL EQUIPO: «Este equipo» se fue a
+    /// TRES PANELES. La memoria en disco, que cerraba esta columna, se fue a
+    /// Memoria › Mantenimiento, donde ya se consolidaba y se podaba la misma
+    /// base.
+    ///
+    /// YA NO LLEVA LA FOTO DEL EQUIPO: «Este equipo» se fue a
     /// la columna izquierda porque este lado es lo que se DA DE ALTA —claves,
     /// nombre, skills— y aquello era información de solo lectura sobre la
     /// máquina.
     ///
     /// EL RECUENTO QUE HABÍA ESCRITO AQUÍ SE QUEDÓ VIEJO. Decía «cinco paneles
-    /// contra tres» y hoy son CINCO a la izquierda y CUATRO en este lado, así
+    /// contra tres» y eran CINCO a la izquierda y CUATRO en este lado, así
     /// que la mudanza no igualó las columnas: solo acercó el reparto. El
     /// «medio panel negro debajo de Animaciones» que la justificaba sigue sin
     /// estar, que es lo único de la frase que se puede comprobar hoy.
@@ -1514,239 +1504,8 @@ impl App {
                 Err(e) => e,
             };
         }
-
-        // ── la base ──────────────────────────────────────────────────────────
-        //
-        // TODA LA MEMORIA DE LUCY VIVE EN UN FICHERO, y hasta ahora esta vista
-        // enseñaba su ruta y nada más. Enseñar dónde está algo irreemplazable
-        // sin ofrecer copiarlo es dar media instrucción.
-        //
-        // EL ESCALÓN DE SECCIÓN, QUE AQUÍ ERA EL DE CELDA. Contado el
-        // 13-nov-2026: nueve `panel(` en este fichero, siete huecos entre
-        // ellos —los otros dos abren columna— y solo SEIS llevaban
-        // `GAP_SECCION`. El que faltaba era justo este, así que «Skills» y «La
-        // memoria en disco» quedaban a 14 px, la misma distancia que dos
-        // celdas de una tabla, y se leían como un panel partido en dos. Ver
-        // la cabecera de `GAP_SECCION`.
-        ui.add_space(GAP_SECCION);
-        if self.recuento.is_none() {
-            if let Some(p) = db_path() {
-                self.recuento = Some(lucy_core::upkeep::recuento(&p));
-                self.sin_vector = lucy_core::upkeep::sin_vector(upkeep::Clase::Trozo);
-                self.sin_vector_mem = lucy_core::upkeep::sin_vector(upkeep::Clase::Memoria);
-            }
-        }
-        let r = self.recuento.clone().unwrap_or_default();
-        let armada = self.purga_armada;
-        let reembebiendo = self.reembeber_rx.is_some();
-        let sin_vec = self.sin_vector;
-        let sin_vec_mem = self.sin_vector_mem;
-        let mut copiar = false;
-        let mut recargar = false;
-        let mut reembeber: Option<upkeep::Clase> = None;
-        let mut purgar: Option<lucy_core::upkeep::Purga> = None;
-        panel(
-            ui,
-            col,
-            icons::Icon::Database,
-            "La memoria en disco",
-            |ui| {
-                let mb = r.bytes as f64 / 1_048_576.0;
-                insignia(ui, &format!("{mb:.1} MB"), true);
-            },
-            |ui| {
-                // El recuento por tipo es lo que convierte «ocupa 7 MB» en
-                // «casi todo es un PDF que ingeriste en abril» — que es una
-                // frase sobre la que se puede decidir algo.
-                for (etiqueta, n, explica) in [
-                    ("Memorias", r.memorias, "hechos que Lucy recuerda"),
-                    ("· de ellas, automáticas", r.automaticas, "escritas al cerrar un turno"),
-                    ("· fijadas", r.fijadas, "entran en todos los prompts"),
-                    ("Cristales", r.cristales, "sesiones destiladas"),
-                    ("Patrones", r.patrones, "lo que se repite entre memorias"),
-                    ("Trozos de documento", r.trozos, "de los manuales ingeridos"),
-                    ("Retiradas", r.retiradas, "fundidas por la consolidación; ya no se leen"),
-                ] {
-                    fila(ui, etiqueta, Some(explica), false, |ui| {
-                        ui.label(
-                            egui::RichText::new(n.to_string())
-                                .size(theme::FS_FOOTNOTE)
-                                .monospace()
-                                .color(if n == 0 { theme::faint() } else { theme::txt2() }),
-                        );
-                    });
-                }
-                // Sin vector: solo se encuentran por palabras. Cada fila aparece
-                // únicamente cuando hay algo que arreglar — una fila fija que
-                // dice «0» todos los días es ruido que se deja de leer, y el día
-                // que ponga «6» tampoco se leerá.
-                //
-                // Y SON DOS FILAS, no una suma. Rehacer los vectores de 797
-                // trozos de PDF y de 6 memorias son dos trabajos de duración muy
-                // distinta, y quien pulsa tiene derecho a saber en cuál se está
-                // metiendo. Sumarlos daría un botón que a veces tarda un segundo
-                // y a veces varios minutos, sin nada que lo anticipe.
-                for (clase, n, etiqueta, explica) in [
-                    (
-                        upkeep::Clase::Memoria,
-                        sin_vec_mem,
-                        "Memorias sin vector",
-                        "solo se encuentran por palabras — pasó si Ollama estaba caído al guardarlas",
-                    ),
-                    (
-                        upkeep::Clase::Trozo,
-                        sin_vec,
-                        "Trozos sin vector",
-                        "solo se encuentran por palabras — pasó si Ollama estaba caído al ingerir",
-                    ),
-                ] {
-                    if n == 0 {
-                        continue;
-                    }
-                    fila(ui, etiqueta, Some(explica), false, |ui| {
-                        if ui
-                            .add_enabled(
-                                !reembebiendo,
-                                egui::Button::new(i18n::tr(if reembebiendo {
-                                    "Rehaciendo…"
-                                } else {
-                                    "Rehacer"
-                                }))
-                                .small(),
-                            )
-                            .clicked()
-                        {
-                            reembeber = Some(clase);
-                        }
-                        ui.add_space(6.0);
-                        insignia(ui, &n.to_string(), false);
-                    });
-                }
-                fila(ui, "Copia de seguridad", Some("consistente, aunque Lucy esté escribiendo"), false, |ui| {
-                    copiar = ui.small_button(i18n::tr("Guardar copia…")).clicked();
-                });
-                // LA ETIQUETA ESTABA VACÍA, y la banda se pintaba igual: `fila`
-                // mide 50 px cuando hay subtítulo (ver su `base` en `main.rs`),
-                // así que eran cincuenta píxeles de alto sin una sola palabra en
-                // la mitad izquierda. El nombre va en singular y en sustantivo
-                // como el de la fila de encima —«Copia de seguridad»—, que es la
-                // otra acción de este panel.
-                fila(ui, "Recuento", Some("vuelve a contar lo de arriba"), true, |ui| {
-                    recargar = ui.small_button(i18n::tr("↻ Recontar")).clicked();
-                });
-                // ── purgas ───────────────────────────────────────────────────
-                //
-                // EN DOS TIEMPOS Y DICIENDO QUÉ SE PIERDE. «Se borrarán 14
-                // filas» no permite decidir; lo que hace falta saber es qué deja
-                // de poder hacerse después.
-                ui.add_space(10.0);
-                ui.label(
-                    egui::RichText::new(i18n::tr("Quitar en lote"))
-                        .size(theme::FS_FOOTNOTE)
-                        .color(theme::faint()),
-                );
-                ui.add_space(4.0);
-                for (p, nombre, n) in [
-                    (lucy_core::upkeep::Purga::Retiradas, "Retiradas", r.retiradas),
-                    (lucy_core::upkeep::Purga::Automaticas, "Memorias automáticas", r.automaticas),
-                    (lucy_core::upkeep::Purga::Documentos, "Documentos ingeridos", r.documentos),
-                ] {
-                    let lista = armada == Some(p);
-                    ui.horizontal(|ui| {
-                        if ui
-                            .add_enabled(
-                                n > 0,
-                                egui::Button::new(
-                                    egui::RichText::new(if lista {
-                                        i18n::trf(
-                                            "¿Borrar {nombre}?",
-                                            &[("nombre", i18n::tr(nombre))],
-                                        )
-                                    } else {
-                                        i18n::tr(nombre).to_string()
-                                    })
-                                    .size(theme::FS_FOOTNOTE)
-                                    .color(if lista { theme::red() } else { theme::txt3() }),
-                                )
-                                .small(),
-                            )
-                            .on_hover_text(p.describe(&r))
-                            .clicked()
-                        {
-                            purgar = Some(p);
-                        }
-                        ui.label(
-                            egui::RichText::new(format!("{n}"))
-                                .size(theme::FS_CAPTION)
-                                .color(theme::faint()),
-                        );
-                    });
-                    if lista {
-                        ui.label(
-                            egui::RichText::new(p.describe(&r))
-                                .size(theme::FS_CAPTION)
-                                .color(theme::amber()),
-                        );
-                    }
-                }
-                if !self.upkeep_msg.is_empty() {
-                    ui.add_space(6.0);
-                    ui.label(
-                        egui::RichText::new(&self.upkeep_msg)
-                            .size(theme::FS_FOOTNOTE)
-                            .color(theme::txt3()),
-                    );
-                }
-            },
-        );
-        if recargar {
-            self.recuento = None;
-        }
-        if let Some(clase) = reembeber {
-            let (tx, rx) = std::sync::mpsc::channel();
-            let stop = self.mant_stop.clone();
-            std::thread::spawn(move || {
-                let _ = tx.send(lucy_core::upkeep::reembeber(clase, &stop));
-            });
-            self.reembeber_rx = Some(rx);
-            self.upkeep_msg = i18n::tr("Rehaciendo los vectores que faltaban…").into();
-        }
-        if copiar {
-            // El diálogo del sistema es modal: bloquea mientras está abierto, y
-            // lo abre un clic — no pasa solo.
-            if let Some(d) = rfd::FileDialog::new()
-                .set_title(i18n::tr("Dónde guardar la copia"))
-                .set_file_name(format!("lucy-{}.db", ahora_epoch()))
-                .add_filter(i18n::tr("Base de datos"), &["db"])
-                .save_file()
-            {
-                self.upkeep_msg = match lucy_core::upkeep::backup(&d) {
-                    Ok(b) => format!(
-                        "Copia guardada: {:.1} MB en {}",
-                        b as f64 / 1_048_576.0,
-                        d.display()
-                    ),
-                    Err(e) => e,
-                };
-            }
-        }
-        if let Some(p) = purgar {
-            if armada == Some(p) {
-                self.purga_armada = None;
-                self.upkeep_msg = match lucy_core::upkeep::purga(p) {
-                    Ok(n) => format!("{n} filas quitadas."),
-                    Err(e) => e,
-                };
-                self.recuento = None;
-                self.sin_vector = lucy_core::upkeep::sin_vector(upkeep::Clase::Trozo);
-                self.sin_vector_mem = lucy_core::upkeep::sin_vector(upkeep::Clase::Memoria);
-                self.mems = load_memories();
-            } else {
-                self.purga_armada = Some(p);
-            }
-        }
-
     }
+
     /// Un aviso en texto, listo para pegar en un ticket, un correo o un cuaderno.
     ///
     /// ── POR QUÉ EL PORTAPAPELES Y NO UN FICHERO ─────────────────────────────
