@@ -9406,6 +9406,7 @@ impl App {
         // no solo al cambiar de tema: el modo Auto cambia solo, y la comprobación
         // de la copia de `egui_glow` es una comparación de enteros si no cambió.
         egui_glow::pon_gamma_del_texto(theme::gamma_del_texto());
+        self.mira_la_salud(now);
         let antes = self.foco_teclado;
         self.foco_teclado = ctx.input(|i| foco_por_teclado(antes, &i.events));
         self.salta_lo_que_no_es_un_control(ctx);
@@ -10061,6 +10062,29 @@ impl App {
         self.pinta_buscador(ctx);
         self.pinta_hoja_de_atajos(ctx);
         self.pinta_anillo_de_foco(ctx);
+    }
+
+    /// La salud del equipo, ESTABILIZADA, en cada fotograma y no solo en el
+    /// tablero. Ver `Salud`: una CPU que roza el corte mientras se compila lo
+    /// cruza varias veces por minuto, y sin estabilizar el indicador parpadeaba.
+    ///
+    /// ── «SALUDABLE» CON UN SERVICIO CAÍDO ──────────────────────────────────
+    ///
+    /// Se observaba DENTRO de `sistema()`, o sea solo mientras se pintaba el
+    /// tablero. El pie del lateral, que se ve en todas las pantallas, decía lo
+    /// último que el tablero había visto: se abría Lucy en la conversación, se
+    /// caía el Spooler, y el pie seguía en «Saludable» mientras la franja del
+    /// tablero —en cuanto se iba a mirarla— lo listaba. Los datos ya se medían
+    /// en todas las pantallas; lo que faltaba era mirarlos.
+    fn mira_la_salud(&mut self, ahora: Instant) {
+        let s = self.sys.snapshot();
+        let peor = self
+            .alerts(&s)
+            .iter()
+            .map(|a| a.nivel)
+            .max()
+            .unwrap_or(lucy_core::thresholds::Nivel::Ok);
+        self.salud.observa(peor, ahora);
     }
 
     /// El anillo del foco de teclado, encima de todo y del mismo modo para todo.
@@ -16749,15 +16773,7 @@ impl App {
         let alerts = self.alerts(&s);
         let ctx = ui.ctx().clone();
 
-        // La salud, ESTABILIZADA. Ver `Salud`: una CPU que roza el corte
-        // mientras se compila lo cruza varias veces por minuto, y sin esto el
-        // indicador del equipo parpadeaba entre rojo y verde a 1 Hz.
-        let peor = alerts
-            .iter()
-            .map(|a| a.nivel)
-            .max()
-            .unwrap_or(lucy_core::thresholds::Nivel::Ok);
-        self.salud.observa(peor, Instant::now());
+        // La salud ya no se mira aquí: ver `App::mira_la_salud`.
 
         // La entrada escalonada sigue corriendo aunque no llegue ningún dato:
         // hay que pedir repintado mientras dure, o se vería a saltos de 1 Hz.

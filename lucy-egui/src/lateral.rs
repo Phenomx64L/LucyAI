@@ -1130,6 +1130,35 @@ mod tests {
     }
 
     #[test]
+    fn el_pie_no_dice_saludable_con_un_servicio_caido_en_ninguna_pantalla() {
+        // La salud se observaba solo al pintar el tablero: desde la conversación,
+        // el pie del lateral seguía en «Saludable» con el Spooler caído.
+        let _t = crate::layout::turno_del_acento();
+        let _i = i18n::turno_del_idioma();
+        let previo = i18n::lang();
+        i18n::set(i18n::Lang::Es);
+        for v in [View::TerminalIa, View::NexShell, View::Inventario] {
+            let mut app = app_con_dos();
+            app.view = v;
+            app.services = vec![lucy_core::system::DownService { name: "Spooler".into(), exit_code: 1067 }];
+            app.svc_medidos = true;
+            // El plazo de `Salud` (tres segundos de un estado peor) ya cumplido.
+            app.salud.candidato = Some((
+                lucy_core::thresholds::Nivel::Aviso,
+                std::time::Instant::now() - std::time::Duration::from_secs(10),
+            ));
+            let textos = ventana(&mut app);
+            assert!(
+                !textos.iter().any(|(t, _)| t.contains("Saludable")),
+                "{}: el pie dice «Saludable» con el Spooler caído",
+                v.label()
+            );
+            assert!(textos.iter().any(|(t, _)| t.contains("Atención")), "{}: el pie no dice «Atención»", v.label());
+        }
+        i18n::set(previo);
+    }
+
+    #[test]
     fn el_anillo_es_del_teclado_y_el_raton_lo_apaga() {
         let tab = egui::Event::Key {
             key: egui::Key::Tab,
