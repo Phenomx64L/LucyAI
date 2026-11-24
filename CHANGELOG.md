@@ -85,6 +85,76 @@ por lo que necesita atención; Inventario y Cumplimiento dejan de ser pantallas
 vacías; la conversación al lado de una herramienta se nota; y el hilo se lee en
 una columna de unos 80 caracteres, con más interlineado y una negrita que pesa.
 
+Y **la fase 4 de la cara**, la primera vez y el silencio. Abrir Lucy ya no son dos
+notificaciones de Windows en el primer minuto; quien no tiene con qué modelo empezar
+lo ve en la conversación vacía, con las salidas a un clic; lo que se pulsa mide 28 px
+si es un icono y 24 si lleva texto; y al tabular se ve dónde está el foco.
+
+### Feat — la cara, fase 4: la primera vez y el silencio
+
+El plan de la auditoría UI/UX pedía cuatro cosas para esta fase. Están las cuatro,
+y cada una se midió antes de cambiarla.
+
+**Abrir Lucy no son dos alarmas** (hallazgo E1). En el primer minuto el vigilante
+lanzaba un globo de Windows por cada cosa que encontraba, y lo que encuentra nada más
+arrancar suele ser lo que ya estaba así antes de abrirla. Ahora calla los dos
+primeros minutos:
+
+- Los avisos se apuntan igual: están en la bandeja y en la franja «Atención» del
+  tablero, que es lo primero que se ve.
+- Lo encontrado en ese rato cuenta como dicho, así que al acabar el silencio no salta
+  de golpe. Lo que aparece después sí lleva su globo.
+- En el núcleo es una variante y no un cambio de firma: `watch::pasada_con` y
+  `pasada_remota_con` reciben si lo dicho lleva globo. Las de siempre siguen igual.
+
+**La primera vez** (hallazgo E2). El modelo de fábrica es de Gemini, así que quien
+instalaba Lucy escribía una orden que no podía contestar nadie, y la clave se pegaba
+en Configuración. Ahora, si con el modelo elegido no contesta nadie, la conversación
+vacía lleva una tarjeta encima de la caja:
+
+- **Por qué**: «Gemini 3.5 Flash necesita una clave de Google Gemini, y no hay ninguna
+  guardada», o que el modelo local no está en Ollama.
+- **Tres salidas**: pasar a un modelo de un proveedor que ya tiene clave; usar uno de
+  Ollama, o descargarlo y volver a mirar; o pegar la clave ahí mismo. Al guardarla,
+  Lucy pasa al primer modelo de ese proveedor.
+- **Sin las tareas de un clic** mientras tanto: mandarían una orden a nadie.
+- No mira si es la primera vez, sino si hay con qué: quien borra su única clave está
+  en el mismo sitio que quien acaba de instalar. Y un modelo local no se juzga hasta
+  que Ollama contesta, para que la tarjeta no salga un segundo en cada arranque.
+
+Y el saludo pasa a 28 px en peso medio, como pedía el plan desde la fase 1.
+
+**Objetivos de clic** (hallazgo E4). Los iconos bajo cada mensaje medían 20×18; los
+de la cabecera del carril, 22; los del compositor, 26; y un botón pequeño de egui
+mide lo que su texto, unos 20. Ahora un icono sin rótulo mide 28 y un botón con texto
+24, el suelo de control de la escala. La guardia lo mide en el árbol de
+accesibilidad que egui monta para los lectores de pantalla: todo lo que siente el
+clic, con su caja, en la ventana entera.
+
+**El foco se ve.** Recorriendo cada pantalla con el tabulador, casi ninguna parada
+enseñaba dónde estaba el foco. Cada control pintado a mano tenía que acordarse de
+dibujar su anillo, y cuatro no lo hacían. Además, un botón con borde propio pierde el
+que egui le pone con el foco. Ahora:
+
+- **Un anillo para todo**, encima de todo: dos píxeles del acento alrededor de lo que
+  tenga el foco.
+- **Solo con el teclado**, como en la web: el tabulador lo enciende y el ratón lo
+  apaga. En los campos de texto no sale, porque su señal es el cursor.
+- **El tabulador solo para en controles.** Se paraba en los ocho bordes de la ventana,
+  en la barra de título y en lo que egui mete por su cuenta: cada lista que se puede
+  arrastrar —una parada de 837×650 en Registro— y las rayas entre paneles.
+
+Y un resto de la fase 2: el panel de trabajo abre a 420 px, como pedía el plan. El
+suelo se queda en 340, porque con la ventana mínima uno de 420 dejaba la conversación
+en 196 px.
+
+**Qué garantía tiene.** 455 pruebas en el shell. Las guardias de objetivos y de
+foco recorren seis de las ocho pantallas; Configuración y Memoria entran cuando se
+fusione su rehechura, que va en otra rama. Treinta y ocho mutaciones, y cada una
+tira su prueba. Las que sobrevivieron al principio delataron dos pruebas que solo
+veían el fallo si otra prueba había preparado el terreno antes —un chip de
+tendencia, una lista que no cabe—, y ahora se lo preparan solas.
+
 ### Feat — la cara, fase 3 (primera parte), y lo que le faltaba a la fase 1
 
 Antes de seguir con la fase 3 se comprobó el plan de la auditoría punto por punto
