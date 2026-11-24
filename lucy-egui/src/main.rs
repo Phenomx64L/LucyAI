@@ -33,6 +33,7 @@
 mod archivo;
 mod atajos;
 mod reproponer;
+mod editar;
 mod avatar;
 mod drain;
 mod i18n;
@@ -2255,6 +2256,16 @@ struct ChatTab {
     /// vez, y otra, cada una con su petición de red. Se retiene el lote entero y
     /// sale solo cuando lo que se esperaba está.
     espera: Option<Espera>,
+    /// El comando de la tarjeta que el operador está reescribiendo, si lo está.
+    /// Ver `editar`.
+    edicion: Option<editar::Edicion>,
+    /// Los pasos que nacieron de una edición del operador: los escribió él, no
+    /// Lucy. Ver `editar`.
+    ///
+    /// AQUÍ Y NO EN EL PASO porque `PlanStep` es del núcleo y no tiene dónde
+    /// decirlo, y añadirle un campo para una sola interfaz es tocar `lucy-core`
+    /// por algo que solo esta pantalla necesita saber.
+    editados: Vec<String>,
 }
 
 /// Un lote de resultados esperando a que terminen unos sub-agentes.
@@ -2307,6 +2318,8 @@ impl ChatTab {
             rx: None,
             fork_rx: Vec::new(),
             espera: None,
+            edicion: None,
+            editados: Vec::new(),
         }
     }
 
@@ -11624,6 +11637,8 @@ impl App {
     /// - APROBAR ES EL MISMO CLIC QUE EL DEL PANEL: `run_step` con origen `"ai"` y
     ///   sin elevar. Elevar se sigue ofreciendo solo después de un fallo por
     ///   permisos, en el panel.
+    /// - EDITAR NO TOCA EL PASO: propone otro, que el guardarraíl juzga de nuevo
+    ///   y que se audita como escrito por el operador. Ver `editar`.
     /// - UN COMANDO CADA VEZ: con otro en vuelo, Ejecutar se apaga y lo dice.
     /// - NADA DE ESTO SE GUARDA: la tarjeta sale del plan, y el plan no se
     ///   persiste.
@@ -11634,6 +11649,18 @@ impl App {
             return;
         };
         let s = self.tabs[ti].ws.plan[k].clone();
+        // LA EDICIÓN ES DE UN PASO, NO DE LA TARJETA. Si el que espera ya es otro
+        // —el editado se ejecutó desde el panel, caducó con una orden nueva o lo
+        // retiró Lucy—, el borrador se tira: «Proponer este» sustituiría a un paso
+        // que el operador no estaba mirando cuando escribió.
+        if self.tabs[ti].edicion.as_ref().is_some_and(|e| e.id != s.id) {
+            self.tabs[ti].edicion = None;
+        }
+        let editando = self.tabs[ti].edicion.is_some();
+        let editado = self.tabs[ti].editados.contains(&s.id);
+        // ANTES DE PINTAR, que es cuando aún vale lo que el editor dejó escrito en
+        // el fotograma anterior: en el del Esc, egui ya le ha quitado el foco.
+        let esc_cancela = self.esc_cancela_la_edicion(ui, ti);
         let mas = self.tabs[ti]
             .ws
             .plan
@@ -11655,17 +11682,29 @@ impl App {
 
         let mut ejecutar = false;
         let mut rechazar = false;
+        let mut editar = false;
+        let mut proponer = false;
+        let mut cancelar = false;
         let aviso = s.needs_human.is_some();
         // EL TÍTULO ES DE LA TARJETA, NO LA ETIQUETA DEL PASO. Esa etiqueta —«Ejecutar
         // (EXECUTE)»— se fabrica sin traducir y con el nombre de la etiqueta XML
         // dentro; en el panel de Plan pasaba, en lo más visible de la conversación
         // no. Para un paso remoto, el nombre del equipo sale de su etiqueta, que ya
         // lo lleva resuelto.
-        let titulo = if s.host.is_empty() {
-            i18n::tr("Lucy quiere ejecutar esto").to_string()
-        } else {
-            let equipo = s.label.strip_prefix("Ejecutar en ").unwrap_or(&s.host);
-            i18n::trf("Lucy quiere ejecutar esto en {equipo}", &[("equipo", equipo)])
+        //
+        // Y UN PASO EDITADO NO LO QUIERE EJECUTAR LUCY: lo escribió el operador.
+        // Con el título de siempre, la tarjeta le atribuiría a Lucy un comando que
+        // no propuso, que es la misma mentira que el registro no puede contar.
+        let equipo = s.label.strip_prefix("Ejecutar en ").unwrap_or(&s.host);
+        let titulo = match (editado, s.host.is_empty()) {
+            (false, true) => i18n::tr("Lucy quiere ejecutar esto").to_string(),
+            (false, false) => {
+                i18n::trf("Lucy quiere ejecutar esto en {equipo}", &[("equipo", equipo)])
+            }
+            (true, true) => i18n::tr("Has editado este comando").to_string(),
+            (true, false) => {
+                i18n::trf("Has editado este comando para {equipo}", &[("equipo", equipo)])
+            }
         };
         // UN TOPE DE ALTO PARA EL COMANDO QUE DEPENDE DE LA VENTANA. La tarjeta va
         // dentro del panel de la caja, y ese panel recorta lo que no cabe POR
@@ -11721,27 +11760,34 @@ impl App {
                 // desplazamiento dentro, no con recorte: un script de cuarenta
                 // líneas no puede empujar la caja de escribir fuera de la ventana,
                 // y tampoco puede llegar a medias.
-                egui::Frame::none()
-                    .fill(theme::relleno_consola())
-                    .rounding(egui::Rounding::same(theme::R_SM))
-                    .inner_margin(egui::Margin::symmetric(10.0, 8.0))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        egui::ScrollArea::vertical()
-                            .id_salt(("tarjeta-comando", s.id.as_str()))
-                            .max_height(tope)
-                            .show(ui, |ui| {
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(&s.detail)
-                                            .size(theme::FS_FOOTNOTE)
-                                            .monospace()
-                                            .color(theme::txt()),
-                                    )
-                                    .wrap(),
-                                );
-                            });
-                    });
+                //
+                // Editando, en el MISMO SITIO va el campo con el comando: lo que se
+                // reescribe está donde estaba lo que se leía.
+                if editando {
+                    self.pinta_editor(ui, ti, tope);
+                } else {
+                    egui::Frame::none()
+                        .fill(theme::relleno_consola())
+                        .rounding(egui::Rounding::same(theme::R_SM))
+                        .inner_margin(egui::Margin::symmetric(10.0, 8.0))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            egui::ScrollArea::vertical()
+                                .id_salt(("tarjeta-comando", s.id.as_str()))
+                                .max_height(tope)
+                                .show(ui, |ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(&s.detail)
+                                                .size(theme::FS_FOOTNOTE)
+                                                .monospace()
+                                                .color(theme::txt()),
+                                        )
+                                        .wrap(),
+                                    );
+                                });
+                        });
+                }
                 if let Some(motivo) = &s.needs_human {
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 5.0;
@@ -11768,49 +11814,75 @@ impl App {
                     );
                 }
                 ui.add_space(4.0);
-                row_align(ui, theme::H_MD, egui::Align::Center, |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    let texto_ejecutar = if con_intro {
-                        format!("▸ {}   ↵", i18n::tr("Ejecutar"))
-                    } else {
-                        format!("▸ {}", i18n::tr("Ejecutar"))
-                    };
-                    let b = egui::Button::new(
-                        egui::RichText::new(texto_ejecutar)
-                            .font(theme::fuente(theme::Peso::Medio, theme::FS_BODY))
-                            .color(theme::acc_ink()),
-                    )
-                    .fill(theme::acc())
-                    .stroke(egui::Stroke::NONE)
-                    .rounding(egui::Rounding::same(theme::R_SM))
-                    .min_size(egui::vec2(0.0, theme::H_MD));
-                    let r = ui.add_enabled(!ocupado, b);
-                    let r = if ocupado {
-                        r.on_disabled_hover_text(i18n::tr(
-                            "Hay otro comando en marcha: se ejecuta uno cada vez",
-                        ))
-                    } else if con_intro {
-                        r.on_hover_text(i18n::tr("Ejecutar — también con Intro, con la caja vacía"))
-                    } else {
-                        r.on_hover_text(i18n::tr(
-                            "Este pide tu clic: no se aprueba con Intro",
-                        ))
-                    };
-                    ejecutar |= r.clicked();
-                    let r = ui.add(
-                        egui::Button::new(
-                            egui::RichText::new(format!("{}   Esc", i18n::tr("Rechazar")))
-                                .size(theme::FS_BODY)
-                                .color(theme::txt2()),
+                // Editando, la fila es la del editor: Ejecutar y Rechazar se van,
+                // porque los dos hablan del comando de Lucy y lo que está delante
+                // ya es otro.
+                if editando {
+                    let (p, c) = self.botones_de_la_edicion(ui, ti);
+                    proponer |= p;
+                    cancelar |= c;
+                } else {
+                    row_align(ui, theme::H_MD, egui::Align::Center, |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let texto_ejecutar = if con_intro {
+                            format!("▸ {}   ↵", i18n::tr("Ejecutar"))
+                        } else {
+                            format!("▸ {}", i18n::tr("Ejecutar"))
+                        };
+                        let b = egui::Button::new(
+                            egui::RichText::new(texto_ejecutar)
+                                .font(theme::fuente(theme::Peso::Medio, theme::FS_BODY))
+                                .color(theme::acc_ink()),
                         )
+                        .fill(theme::acc())
+                        .stroke(egui::Stroke::NONE)
                         .rounding(egui::Rounding::same(theme::R_SM))
-                        .min_size(egui::vec2(0.0, theme::H_MD)),
-                    );
-                    rechazar |= r.on_hover_text(i18n::tr("No ejecutarlo. Queda en el plan como rechazado")).clicked();
-                });
+                        .min_size(egui::vec2(0.0, theme::H_MD));
+                        let r = ui.add_enabled(!ocupado, b);
+                        let r = if ocupado {
+                            r.on_disabled_hover_text(i18n::tr(
+                                "Hay otro comando en marcha: se ejecuta uno cada vez",
+                            ))
+                        } else if con_intro {
+                            r.on_hover_text(i18n::tr("Ejecutar — también con Intro, con la caja vacía"))
+                        } else {
+                            r.on_hover_text(i18n::tr(
+                                "Este pide tu clic: no se aprueba con Intro",
+                            ))
+                        };
+                        ejecutar |= r.clicked();
+                        // ENTRE LOS DOS, como lo pide el plan de la auditoría: «Ejecutar /
+                        // Editar / Rechazar». Lo que hace con lo editado está en `editar`.
+                        let r = ui.add(
+                            egui::Button::new(
+                                egui::RichText::new(i18n::tr("Editar"))
+                                    .size(theme::FS_BODY)
+                                    .color(theme::txt2()),
+                            )
+                            .rounding(egui::Rounding::same(theme::R_SM))
+                            .min_size(egui::vec2(0.0, theme::H_MD)),
+                        );
+                        editar |= r
+                            .on_hover_text(i18n::tr(
+                                "Cambiar el comando antes de ejecutarlo. Lo que escribas se vuelve a \
+                                 juzgar y pide tu clic",
+                            ))
+                            .clicked();
+                        let r = ui.add(
+                            egui::Button::new(
+                                egui::RichText::new(format!("{}   Esc", i18n::tr("Rechazar")))
+                                    .size(theme::FS_BODY)
+                                    .color(theme::txt2()),
+                            )
+                            .rounding(egui::Rounding::same(theme::R_SM))
+                            .min_size(egui::vec2(0.0, theme::H_MD)),
+                        );
+                        rechazar |= r.on_hover_text(i18n::tr("No ejecutarlo. Queda en el plan como rechazado")).clicked();
+                    });
+                }
                 // EN SU PROPIA LÍNEA, que envuelve: en la fila de los botones, a
                 // 320 de carril, se salía por la derecha.
-                if ocupado {
+                if ocupado && !editando {
                     ui.label(
                         egui::RichText::new(i18n::tr("hay otro comando en marcha"))
                             .size(theme::FS_CAPTION)
@@ -11850,21 +11922,55 @@ impl App {
         // la guardia de fuente de entonces casaba con su propio texto y no lo vio.
         //
         // `caja_con_foco` lo deja escrito la caja al final de cada fotograma.
+        //
+        // Y NUNCA MIENTRAS SE EDITA: ese Esc cancela la edición
+        // (`esc_cancela_la_edicion`). Con la mano vuelta a la caja vacía a media
+        // edición, el mismo Esc tiraba el paso entero en vez del borrador.
         let menu = ui.memory(|m| m.any_popup_open());
         let paleta = !slash_hits(&self.tabs[ti].input).is_empty();
-        if !menu
+        if !editando
+            && !menu
             && !paleta
             && self.caja_con_foco
             && ui.input(|i| i.key_pressed(egui::Key::Escape))
         {
             rechazar = true;
         }
+        cancelar |= esc_cancela;
+        // LO QUE SE DECIDIÓ SOBRE LA EDICIÓN, antes de devolver el foco: quién lo
+        // recibe depende de si sigue abierta.
+        if editar {
+            self.tabs[ti].edicion = Some(editar::Edicion::de(&s));
+        } else if cancelar {
+            self.tabs[ti].edicion = None;
+        } else if proponer {
+            let texto = self.tabs[ti].edicion.as_ref().map(|e| e.texto.clone()).unwrap_or_default();
+            match self.propone_editado(ti, &s.id, &texto) {
+                Ok(_) => self.tabs[ti].edicion = None,
+                // NO SE CIERRA: el operador tiene delante lo que escribió y por qué
+                // no salió, y puede corregirlo sin volver a empezar.
+                Err(motivo) => {
+                    if let Some(e) = self.tabs[ti].edicion.as_mut() {
+                        e.aviso = Some(motivo);
+                    }
+                }
+            }
+        }
         // Y LA CAJA RECUPERA EL FOCO para que Intro funcione: mientras Lucy escribe
         // el campo está deshabilitado y egui le quita el foco, y al cerrarse el
         // turno —que es cuando nace el paso— nadie se lo devolvía. Solo si no lo
         // tiene nadie: nunca se le quita a otro campo.
+        //
+        // Editando, el que lo recupera es el editor: un clic en un hueco de la
+        // tarjeta dejaba la mano en la caja de escribir, y lo siguiente que se
+        // tecleaba iba a una orden para Lucy en vez de al comando. Y es también
+        // lo que le da el foco al abrirse: en ese momento no lo tiene nadie.
         if ui.memory(|m| m.focused().is_none()) && !self.tabs[ti].busy() {
-            ui.memory_mut(|m| m.request_focus(id_caja));
+            let a = match self.tabs[ti].edicion {
+                Some(_) => editar::id_editor(self.tabs[ti].uid),
+                None => id_caja,
+            };
+            ui.memory_mut(|m| m.request_focus(a));
         }
 
         if rechazar {
@@ -12502,7 +12608,12 @@ impl App {
         // INTRO APRUEBA el paso que espera, con las mismas puertas que el botón
         // y una más: que sea de los que se aprueban con Intro. Ver
         // `se_aprueba_con_intro`.
-        if aprobar_con_intro && self.exec_rx.is_none() {
+        //
+        // NI MIENTRAS SE EDITA EL COMANDO. El paso que espera es el que el operador
+        // está reescribiendo, y si vuelve con la mano a la caja vacía —un clic
+        // fuera del editor basta— un Intro ejecutaría el ORIGINAL, justo el que
+        // acaba de decir que no quiere tal cual.
+        if aprobar_con_intro && self.exec_rx.is_none() && self.tabs[self.tab].edicion.is_none() {
             let ti = self.tab;
             if let Some(k) = paso_que_espera(&self.tabs[ti].ws.plan, self.tabs[ti].auto) {
                 let p = &self.tabs[ti].ws.plan[k];
@@ -14455,7 +14566,10 @@ impl App {
     /// se sabe — ver `exec_origen`.
     fn run_step(&mut self, ti: usize, id: String, cmd: String, elevated: bool, origen: &'static str) {
         use lucy_core::agent::StepStatus;
-        self.exec_origen = origen;
+        // AQUÍ Y NO EN CADA BOTÓN: un paso editado se lanza desde la tarjeta, desde
+        // el panel de Plan o desde la cola, y los tres pasan por esta función. Ver
+        // `ChatTab::origen_del_paso`.
+        self.exec_origen = self.tabs[ti].origen_del_paso(&id, origen);
         self.tabs[ti].ws.plan_update(&id, StepStatus::Running, None);
         // Y EL VEREDICTO DEL INTENTO ANTERIOR SE BORRA. El reintento elevado es
         // el caso real: el paso ya falló una vez y su comprobación dijo «sin
@@ -26137,6 +26251,20 @@ mod las_ocho_vistas {
         let ejecutar = empieza(&t, "▸ Ejecutar");
         assert!(comando.bottom() <= ejecutar.top() + 0.5);
         assert!(comando.right() <= 380.5, "el comando se sale del carril");
+    }
+
+    #[test]
+    fn los_tres_botones_de_la_tarjeta_caben_en_el_carril_mas_estrecho() {
+        // «Editar» entró ENTRE los otros dos, en la misma fila, y esa fila ya se
+        // salía por la derecha a 320 de carril con una frase de menos (ver
+        // `tarjeta_de_aprobacion`). Se mide el último de los tres.
+        let t = pinta_carril(320.0, 900.0);
+        let ejecutar = empieza(&t, "▸ Ejecutar");
+        let editar = donde(&t, "Editar");
+        let rechazar = empieza(&t, "Rechazar");
+        assert!(ejecutar.right() < editar.left() && editar.right() < rechazar.left(), "no van en ese orden");
+        assert!((editar.center().y - rechazar.center().y).abs() < 2.0, "no van en la misma fila");
+        assert!(rechazar.right() <= 320.5, "«Rechazar» acaba en {:.0}, fuera de 320", rechazar.right());
     }
 
     #[test]

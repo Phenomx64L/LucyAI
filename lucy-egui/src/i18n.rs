@@ -870,6 +870,13 @@ pub const FRASES: &[Frase] = &[
         "Hinfällig — es kam ein neuer Befehl",
     ),
     f!(
+        "Cambiar el comando antes de ejecutarlo. Lo que escribas se vuelve a juzgar y pide tu clic",
+        "Change the command before running it. What you write is judged again and needs your click",
+        "Alterar o comando antes de o executar. O que escreveres volta a ser avaliado e pede o teu clique",
+        "Modifier la commande avant de l'exécuter. Ce que vous écrivez est jugé à nouveau et demande votre clic",
+        "Den Befehl vor dem Ausführen ändern. Was du schreibst, wird neu beurteilt und braucht deinen Klick",
+    ),
+    f!(
         "Cambiar el modelo activo",
         "Change the active model",
         "Mudar o modelo ativo",
@@ -967,6 +974,13 @@ pub const FRASES: &[Frase] = &[
         "Cor de destaque",
         "Couleur d'accent",
         "Akzentfarbe",
+    ),
+    f!(
+        "Comando editado por el operador",
+        "Command edited by the operator",
+        "Comando editado pelo operador",
+        "Commande modifiée par l'opérateur",
+        "Befehl vom Operator bearbeitet",
     ),
     f!(
         "Comando fallido",
@@ -1242,6 +1256,13 @@ pub const FRASES: &[Frase] = &[
         "Déclare que cette machine est dans l'état voulu. À partir de là, on voit ce qui change.",
         "Erklärt, dass dieser Rechner so ist, wie er sein soll. Ab hier lässt sich sehen, was sich ändert.",
     ),
+    f!(
+        "Deja el paso como estaba",
+        "Leaves the step as it was",
+        "Deixa o passo como estava",
+        "Laisse l'étape telle qu'elle était",
+        "Lässt den Schritt, wie er war",
+    ),
     f!("Del sistema", "System", "Do sistema", "Du système", "Systemvorgabe"),
     f!(
         "Descargar Ollama",
@@ -1429,6 +1450,13 @@ pub const FRASES: &[Frase] = &[
         "Où regarder sur {equipo}",
         "Wo auf {equipo} nachsehen",
     ),
+    f!(
+        "Editado por el operador",
+        "Edited by the operator",
+        "Editado pelo operador",
+        "Modifié par l'opérateur",
+        "Vom Operator bearbeitet",
+    ),
     f!("Editar", "Edit", "Editar", "Modifier", "Bearbeiten"),
     f!(
         "Editar equipo",
@@ -1522,6 +1550,20 @@ pub const FRASES: &[Frase] = &[
         "O ficheiro não tem linhas.",
         "Le fichier n'a aucune ligne.",
         "Die Datei hat keine Zeilen.",
+    ),
+    f!(
+        "El guardarraíl lo vuelve a juzgar como si lo propusiera Lucy, y espera tu clic",
+        "The guardrail judges it again as if Lucy had proposed it, and it waits for your click",
+        "O guarda-corpos volta a avaliá-lo como se a Lucy o propusesse, e espera o teu clique",
+        "Le garde-fou la juge à nouveau comme si Lucy l'avait proposée, et elle attend votre clic",
+        "Die Leitplanke beurteilt ihn neu, als hätte Lucy ihn vorgeschlagen, und er wartet auf deinen Klick",
+    ),
+    f!(
+        "El guardarraíl no deja proponer este comando: {motivo}",
+        "The guardrail does not allow proposing this command: {motivo}",
+        "O guarda-corpos não deixa propor este comando: {motivo}",
+        "Le garde-fou ne permet pas de proposer cette commande : {motivo}",
+        "Die Leitplanke lässt diesen Befehl nicht zu: {motivo}",
     ),
     f!(
         "El hilo que traía la respuesta terminó sin decir nada. Es un fallo dentro de \
@@ -1768,6 +1810,13 @@ pub const FRASES: &[Frase] = &[
         "Aktuelle Fehler",
     ),
     f!(
+        "Es el mismo comando: no hay nada que proponer.",
+        "It is the same command: there is nothing to propose.",
+        "É o mesmo comando: não há nada para propor.",
+        "C'est la même commande : il n'y a rien à proposer.",
+        "Es ist derselbe Befehl: Es gibt nichts vorzuschlagen.",
+    ),
+    f!(
         "Escanea el software instalado en busca de vulnerabilidades conocidas y dime cómo parcharlas.",
         "Scan installed software for known vulnerabilities and tell me how to patch them.",
         "Analisa o software instalado à procura de vulnerabilidades conhecidas e diz-me como as corrigir.",
@@ -1794,6 +1843,13 @@ pub const FRASES: &[Frase] = &[
         "Analisar {equipo}",
         "Analyser {equipo}",
         "{equipo} scannen",
+    ),
+    f!(
+        "Escribe el comando que quieres proponer.",
+        "Write the command you want to propose.",
+        "Escreve o comando que queres propor.",
+        "Écrivez la commande que vous voulez proposer.",
+        "Schreib den Befehl, den du vorschlagen willst.",
     ),
     f!(
         "Escribe la ruta de un fichero y pulsa Enter.",
@@ -1844,6 +1900,13 @@ pub const FRASES: &[Frase] = &[
         "Essa máquina já não está registada. Escolhe outra no menu pendente.",
         "Ce poste n'est plus enregistré. Choisis-en un autre dans la liste déroulante.",
         "Dieser Rechner ist nicht mehr registriert. Wähl einen anderen in der Liste.",
+    ),
+    f!(
+        "Ese paso ya no espera: se ejecutó, se rechazó o caducó.",
+        "That step is no longer waiting: it ran, was rejected or expired.",
+        "Esse passo já não está à espera: foi executado, rejeitado ou caducou.",
+        "Cette étape n'attend plus : elle a été exécutée, refusée ou a expiré.",
+        "Dieser Schritt wartet nicht mehr: Er lief, wurde abgelehnt oder ist abgelaufen.",
     ),
     f!(
         "Esfuerzo Alto (razonamiento profundo)",
@@ -1944,6 +2007,13 @@ pub const FRASES: &[Frase] = &[
         "Este pede o teu clique: não se aprova com Enter",
         "Celle-ci demande votre clic : Entrée ne l'approuve pas",
         "Dieser braucht deinen Klick: Enter gibt ihn nicht frei",
+    ),
+    f!(
+        "Este texto lleva algo que se leería como otra etiqueta de Lucy. Quítalo para proponerlo.",
+        "This text contains something that would be read as another Lucy tag. Remove it to propose it.",
+        "Este texto contém algo que seria lido como outra etiqueta da Lucy. Retira-o para o propor.",
+        "Ce texte contient quelque chose qui serait lu comme une autre balise de Lucy. Retirez-le pour le proposer.",
+        "Dieser Text enthält etwas, das als weiteres Lucy-Tag gelesen würde. Entferne es, um ihn vorzuschlagen.",
     ),
     f!(
         "Esto es lo que el tablero marca en {equipo}: {filas}. Dime por dónde empezarías y qué propones.",
@@ -2150,6 +2220,20 @@ pub const FRASES: &[Frase] = &[
         "Kopie speichern…",
     ),
     f!(
+        "Has editado este comando",
+        "You edited this command",
+        "Editaste este comando",
+        "Vous avez modifié cette commande",
+        "Du hast diesen Befehl bearbeitet",
+    ),
+    f!(
+        "Has editado este comando para {equipo}",
+        "You edited this command for {equipo}",
+        "Editaste este comando para {equipo}",
+        "Vous avez modifié cette commande pour {equipo}",
+        "Du hast diesen Befehl für {equipo} bearbeitet",
+    ),
+    f!(
         "Hay otro comando en marcha: se ejecuta uno cada vez",
         "Another command is running: one runs at a time",
         "Há outro comando em curso: executa-se um de cada vez",
@@ -2213,6 +2297,13 @@ pub const FRASES: &[Frase] = &[
     f!("Instalar…", "Install…", "Instalar…", "Installer…", "Installieren…"),
     f!("Interfaz", "Interface", "Interface", "Interface", "Oberfläche"),
     f!("Intro", "Enter", "Enter", "Entrée", "Eingabe"),
+    f!(
+        "Intro salta de línea. El paso de Lucy sigue esperando hasta que propongas el tuyo.",
+        "Enter starts a new line. Lucy's step keeps waiting until you propose yours.",
+        "Enter muda de linha. O passo da Lucy continua à espera até propores o teu.",
+        "Entrée passe à la ligne. L'étape de Lucy attend jusqu'à ce que vous proposiez la vôtre.",
+        "Enter beginnt eine neue Zeile. Lucys Schritt wartet, bis du deinen vorschlägst.",
+    ),
     f!("Inventario", "Inventory", "Inventário", "Inventaire", "Bestand"),
     f!(
         "La búsqueda semántica necesita Ollama con un modelo de embeddings (ollama pull nomic-embed-text).",
@@ -2412,6 +2503,13 @@ pub const FRASES: &[Frase] = &[
         "Volta a pô-lo acima da caixa para o aprovar ou rejeitar. Nada é executado sem o seu clique.",
         "Le remet au-dessus de la zone de saisie pour l'approuver ou le refuser. Rien ne s'exécute sans votre clic.",
         "Legt ihn wieder über das Eingabefeld zum Genehmigen oder Ablehnen. Nichts läuft ohne Ihren Klick.",
+    ),
+    f!(
+        "Lo has escrito tú: un comando editado se aprueba con el clic.",
+        "You wrote it: an edited command is approved with a click.",
+        "Foste tu que o escreveste: um comando editado aprova-se com o clique.",
+        "C'est vous qui l'avez écrite : une commande modifiée s'approuve d'un clic.",
+        "Du hast ihn geschrieben: Ein bearbeiteter Befehl wird per Klick genehmigt.",
     ),
     f!(
         "Lo ingerido alimenta el recuerdo y a pdf_search. Los secretos se redactan al entrar.",
@@ -3028,6 +3126,13 @@ pub const FRASES: &[Frase] = &[
         "Auflisten von «{ruta}» fehlgeschlagen: {e}",
     ),
     f!(
+        "No se pudo proponer el comando.",
+        "The command could not be proposed.",
+        "Não foi possível propor o comando.",
+        "Impossible de proposer la commande.",
+        "Der Befehl konnte nicht vorgeschlagen werden.",
+    ),
+    f!(
         "No se pudo registrar en la auditoría",
         "Could not write to the audit log",
         "Não foi possível registar na auditoria",
@@ -3320,6 +3425,13 @@ pub const FRASES: &[Frase] = &[
         "Profundidade do fundo",
         "Profondeur de l'arrière-plan",
         "Tiefe des Hintergrunds",
+    ),
+    f!(
+        "Proponer este",
+        "Propose this one",
+        "Propor este",
+        "Proposer celle-ci",
+        "Diesen vorschlagen",
     ),
     f!("Protocolo", "Protocol", "Protocolo", "Protocole", "Protokoll"),
     f!(
@@ -5711,6 +5823,7 @@ mod tests {
         include_str!("lateral.rs"),
         include_str!("atajos.rs"),
         include_str!("reproponer.rs"),
+        include_str!("editar.rs"),
     ];
 
     /// Los fuentes SIN los módulos de test, pegados.
