@@ -7883,7 +7883,12 @@ const K_THEME: &str = "lucy.theme";
 // con la letra nueva, y el carril minimo dejaba 252. 340 deja 312.
 const WS_MIN: f32 = 340.0;
 const WS_MAX: f32 = 560.0;
-const WS_DEF: f32 = 380.0;
+// ABRE A 420, COMO PIDE EL PLAN DE LA AUDITORÍA UI/UX («redimensionable, de 420
+// a 560»), pero el SUELO sigue en 340: con la ventana mínima —900 de ancho, el
+// lateral de 248 y los márgenes— un suelo de 420 dejaba la conversación en 196
+// px, la mitad de su propio mínimo (`CENTRO_MIN`). Ver
+// `el_panel_abre_a_420_y_cede_en_una_ventana_estrecha`.
+const WS_DEF: f32 = 420.0;
 
 /// El alto de la barra de título. 36, y eran 44 con una barra de estado de 26
 /// debajo: el cromo que rodea al contenido pasa de 70 px a 36.
@@ -26078,6 +26083,17 @@ mod las_ocho_vistas {
         let s = greeting(&user_name());
         let (_, r, _) = textos.iter().find(|(t, _, _)| *t == s).expect("no se pinta el saludo");
         assert!(r.height() > 33.0, "el saludo mide {:.1} de alto: no está a 28", r.height());
+    }
+
+    #[test]
+    fn el_panel_abre_a_420_y_cede_en_una_ventana_estrecha() {
+        // El plan pide el panel de 420 a 560. Abre a 420 cuando cabe...
+        assert_eq!(WS_DEF, 420.0, "el panel no abre al ancho del plan");
+        assert!(App::new_con(None, false).ws_width >= 420.0, "la App de fábrica abre el panel más estrecho");
+        // ...y en la ventana mínima cede hasta donde la conversación sigue
+        // teniendo sitio: con un suelo de 420 quedarían 196 px.
+        let centro = VENTANA_MIN[0] - lateral::LATERAL_W - 36.0 - tope_de_panel(VENTANA_MIN[0], WS_MIN, WS_MAX);
+        assert!(centro >= 270.0, "en la ventana mínima la conversación se queda en {centro:.0} px");
     }
 
     #[test]
