@@ -227,10 +227,7 @@ impl App {
         // barra de título: se arrastra la ventana desde ella y el doble clic
         // maximiza, como en el resto de la barra. Lleva la marca y el botón de
         // plegar.
-        let (r, resp) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width(), BARRA_TITULO),
-            egui::Sense::click_and_drag(),
-        );
+        let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), BARRA_TITULO), crate::ARRASTRE);
         if resp.double_clicked() {
             let max = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
@@ -1019,6 +1016,177 @@ mod tests {
         assert!(malos.is_empty(), "objetivos de clic pequeños:
   {}", malos.join("
   "));
+    }
+
+    /// Recorre la ventana con el tabulador: por cada paso, el widget con el foco
+    /// (rol, nombre, caja) y si hay pintado un anillo del acento a su alrededor.
+    fn tabula(app: &mut App, pasos: usize) -> Vec<(String, egui::Rect, bool)> {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        ctx.enable_accesskit();
+        let base = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))),
+            ..Default::default()
+        };
+        for _ in 0..2 {
+            let _ = ctx.run(base.clone(), |ctx| app.fotograma(ctx));
+        }
+        fn anillos(s: &egui::Shape, acc: egui::Color32, fuera: &mut Vec<egui::Rect>) {
+            match s {
+                egui::Shape::Rect(r) if r.stroke.width > 0.0 && r.stroke.color == acc => fuera.push(r.rect),
+                egui::Shape::Circle(c) if c.stroke.width > 0.0 && c.stroke.color == acc => {
+                    fuera.push(egui::Rect::from_center_size(c.center, egui::Vec2::splat(c.radius * 2.0)))
+                }
+                egui::Shape::Vec(v) => v.iter().for_each(|s| anillos(s, acc, fuera)),
+                _ => {}
+            }
+        }
+        let mut fuera = Vec::new();
+        for _ in 0..pasos {
+            let mut input = base.clone();
+            input.events.push(egui::Event::Key {
+                key: egui::Key::Tab,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            });
+            app.antes_del_fotograma(&mut input);
+            let _ = ctx.run(input, |ctx| app.fotograma(ctx));
+            // Fotogramas sin teclas hasta que el foco se asienta —lo que haría
+            // eframe, que vuelve a pintar mientras alguien lo pida—: el anillo
+            // se pinta con el foco ya puesto.
+            let mut salida = ctx.run(base.clone(), |ctx| app.fotograma(ctx));
+            for _ in 0..40 {
+                let mut i = base.clone();
+                app.antes_del_fotograma(&mut i);
+                if i.events.is_empty() {
+                    break;
+                }
+                let _ = ctx.run(i, |ctx| app.fotograma(ctx));
+                salida = ctx.run(base.clone(), |ctx| app.fotograma(ctx));
+            }
+            let Some(arbol) = salida.platform_output.accesskit_update else { continue };
+            let Some((_, n)) = arbol.nodes.iter().find(|(id, _)| *id == arbol.focus) else { continue };
+            let Some(b) = n.bounds() else { continue };
+            let r = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
+            let mut rs = Vec::new();
+            for cs in &salida.shapes {
+                anillos(&cs.shape, theme::acc(), &mut rs);
+            }
+            let visto = rs.iter().any(|a| a.expand(4.0).contains_rect(r) && r.expand(4.0).contains_rect(*a));
+            fuera.push((format!("{:?} {}", n.role(), n.name().unwrap_or_default()), r, visto));
+        }
+        fuera
+    }
+
+    #[test]
+    fn al_tabular_se_ve_donde_esta_el_foco_y_solo_se_para_en_controles() {
+        // Fase 4, «foco visible». Se recorre cada vista con el tabulador y en cada
+        // parada se busca, en lo pintado, un trazo del acento alrededor de lo que
+        // tiene el foco. Los campos de texto no lo llevan: su señal es el cursor.
+        //
+        // Y CADA PARADA ES UN CONTROL: ni los bordes de la ventana ni la barra de
+        // título, que se paraban en el orden del tabulador. Las rayas de
+        // redimensionar paneles de egui —de 10 px— son suyas y no se pueden
+        // sacar; se saltan.
+        //
+        // Configuración y Memoria se están rehaciendo en otra rama (fase 3) y
+        // entran aquí cuando se fusionen.
+        let _t = crate::layout::turno_del_acento();
+        let _i = i18n::turno_del_idioma();
+        let previo = i18n::lang();
+        i18n::set(i18n::Lang::Es);
+        let mut malos = std::collections::BTreeSet::new();
+        for v in View::ALL {
+            if matches!(v, View::Configuracion | View::Memoria) {
+                continue;
+            }
+            let mut app = app_con_dos();
+            // UNA CONVERSACIÓN QUE NO CABE: su `ScrollArea` se puede arrastrar, y
+            // eso es lo que egui mete en el orden del tabulador. Sin esto la
+            // superficie solo salía cuando otra prueba había llenado algo antes.
+            for i in 0..40 {
+                app.tabs[0].log.push(ChatMsg::new(i % 2 == 0, "Una línea de la conversación que ocupa su sitio.".into()));
+            }
+            app.view = v;
+            let pasos = tabula(&mut app, 50);
+            assert!(pasos.len() > 10, "{}: el tabulador no recorre nada", v.label());
+            for (n, r, visto) in pasos {
+                let lado = r.width().min(r.height());
+                if lado <= 12.0 && r.width().max(r.height()) > 100.0 {
+                    continue;
+                }
+                let donde = format!("{}: «{n}» {:.0}×{:.0} en ({:.0},{:.0})", v.label(), r.width(), r.height(), r.min.x, r.min.y);
+                if lado <= 8.0 || r.width() > 600.0 {
+                    malos.insert(format!("{donde}: no es un control"));
+                } else if !visto && !n.contains("TextInput") {
+                    malos.insert(format!("{donde}: sin anillo"));
+                }
+            }
+        }
+        i18n::set(previo);
+        assert!(malos.is_empty(), "al tabular:\n  {}", malos.into_iter().collect::<Vec<_>>().join("\n  "));
+    }
+
+    #[test]
+    fn el_anillo_es_del_teclado_y_el_raton_lo_apaga() {
+        let tab = egui::Event::Key {
+            key: egui::Key::Tab,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let clic = egui::Event::PointerButton {
+            pos: egui::Pos2::ZERO,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        };
+        assert!(crate::foco_por_teclado(false, std::slice::from_ref(&tab)));
+        assert!(!crate::foco_por_teclado(true, std::slice::from_ref(&clic)), "el ratón no lo apaga");
+        assert!(crate::foco_por_teclado(true, &[]), "se apaga solo, sin que nadie toque nada");
+        assert!(!crate::foco_por_teclado(false, &[]), "se enciende solo");
+        // El tabulador de más que salta una superficie va en el MISMO sentido:
+        // con Mayús, hacia atrás. Y uno solo.
+        let mut app = App::new_con(None, false);
+        app.saltar_foco = Some(egui::Modifiers::SHIFT);
+        let mut entrada = egui::RawInput::default();
+        app.antes_del_fotograma(&mut entrada);
+        assert!(
+            matches!(entrada.events.as_slice(), [egui::Event::Key { key: egui::Key::Tab, pressed: true, modifiers, .. }] if modifiers.shift),
+            "{:?}",
+            entrada.events
+        );
+        let mut otra = egui::RawInput::default();
+        app.antes_del_fotograma(&mut otra);
+        assert!(otra.events.is_empty(), "el salto se repite");
+    }
+
+    /// INSTRUMENTO. Qué se queda sin anillo al tabular, por vista.
+    #[test]
+    #[ignore]
+    fn foco_sin_anillo_por_vista() {
+        let _t = crate::layout::turno_del_acento();
+        let _i = i18n::turno_del_idioma();
+        let previo = i18n::lang();
+        i18n::set(i18n::Lang::Es);
+        for v in View::ALL {
+            let mut app = app_con_dos();
+            app.view = v;
+            let pasos = tabula(&mut app, 60);
+            let sin: Vec<_> = pasos.iter().filter(|(_, _, visto)| !visto).collect();
+            let distintos: std::collections::BTreeSet<String> = pasos.iter().map(|(n, r, _)| format!("{n} {:.0},{:.0}", r.min.x, r.min.y)).collect();
+            println!("{:<14} {:>3} paradas distintas, {:>3} pasos sin anillo", v.label(), distintos.len(), sin.len());
+            let mut vistos = std::collections::BTreeSet::new();
+            for (n, r, _) in sin {
+                if vistos.insert(format!("{n}{:.0}{:.0}", r.min.x, r.min.y)) {
+                    println!("      {:>5.0} x {:<5.0} en ({:>5.0},{:>5.0})  «{}»", r.width(), r.height(), r.min.x, r.min.y, n);
+                }
+            }
+        }
+        i18n::set(previo);
     }
 
     /// INSTRUMENTO. Los objetivos de clic de menos de 24 px de lado, por vista.

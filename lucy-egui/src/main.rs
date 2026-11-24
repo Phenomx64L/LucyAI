@@ -6229,8 +6229,11 @@ fn que_le_falta(
     ollama: &[String],
     hay: impl Fn(&str) -> bool,
 ) -> Option<Falta> {
-    match lucy_core::models::proveedor_de(modelo) {
-        Some(p) if p == "ollama" => None,
+    let proveedor = lucy_core::models::proveedor_de(modelo);
+    if proveedor.is_some_and(|p| p == "ollama") {
+        return None;
+    }
+    match proveedor {
         Some(p) if !hay(p) => Some(Falta::Clave(p)),
         Some(_) => None,
         None if ollama_contesto && !ollama.iter().any(|m| m == modelo) => Some(Falta::Local),
@@ -6987,6 +6990,14 @@ struct App {
     /// 2,1 s y la cifra no cambiaba con la vista ni con el tamaño, que es la
     /// forma de un coste fijo y no de un pintado.
     models_rx: Option<std::sync::mpsc::Receiver<Vec<String>>>,
+    /// Si el foco lo movió el teclado y no el ratón. Ver `foco_por_teclado`.
+    foco_teclado: bool,
+    /// Un tabulador de más para el fotograma siguiente, con sus modificadores:
+    /// el foco cayó en algo que no es un control. Ver `App::antes_del_fotograma`.
+    saltar_foco: Option<egui::Modifiers>,
+    /// Cuántos saltos seguidos lleva, para no dar vueltas sin fin si en la
+    /// ventana no quedara ningún control.
+    saltos_de_foco: u8,
     /// Si Ollama ya ha contestado alguna vez —con modelos o sin ellos—. Hasta
     /// entonces, que `models` esté vacío no dice nada. Ver `que_le_falta`.
     ollama_contesto: bool,
@@ -8240,6 +8251,9 @@ impl App {
             ws_tab: WsTab::Plan,
             models: Vec::new(),
             models_rx,
+            foco_teclado: false,
+            saltar_foco: None,
+            saltos_de_foco: 0,
             ollama_contesto: false,
             hay_clave: if vivo { with_key } else { |_| true },
             bienvenida_prov: None,
@@ -9280,6 +9294,10 @@ impl App {
 }
 
 impl eframe::App for App {
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, entrada: &mut egui::RawInput) {
+        self.antes_del_fotograma(entrada);
+    }
+
     /// Con qué se borra el fotograma antes de pintar.
     ///
     /// SIN ESTO NO SE VE EL CRISTAL. `eframe` limpia con el color del tema —opaco—
@@ -9383,6 +9401,9 @@ impl App {
         // no solo al cambiar de tema: el modo Auto cambia solo, y la comprobación
         // de la copia de `egui_glow` es una comparación de enteros si no cambió.
         egui_glow::pon_gamma_del_texto(theme::gamma_del_texto());
+        let antes = self.foco_teclado;
+        self.foco_teclado = ctx.input(|i| foco_por_teclado(antes, &i.events));
+        self.salta_lo_que_no_es_un_control(ctx);
         // LOS ATAJOS, LO PRIMERO: un campo de texto con el foco borra con Ctrl+K y
         // Ctrl+W, y el Intro de la caja manda el mensaje. Lo que es de los atajos
         // se quita de la cola antes de que se pinte ningún campo. Ver `atajos.rs`.
@@ -9641,11 +9662,7 @@ impl App {
             )
             .show(ctx, |ui| {
                 let bar = ui.max_rect();
-                let drag = ui.interact(
-                    bar,
-                    egui::Id::new("titlebar-drag"),
-                    egui::Sense::click_and_drag(),
-                );
+                let drag = ui.interact(bar, egui::Id::new("titlebar-drag"), ARRASTRE);
                 if drag.double_clicked() {
                     let max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
@@ -10038,8 +10055,124 @@ impl App {
         });
         self.pinta_buscador(ctx);
         self.pinta_hoja_de_atajos(ctx);
+        self.pinta_anillo_de_foco(ctx);
+    }
+
+    /// El anillo del foco de teclado, encima de todo y del mismo modo para todo.
+    ///
+    /// ── AL TABULAR NO SE VEÍA DÓNDE ESTABA EL FOCO ─────────────────────────────
+    ///
+    /// Medido el 23-nov-2026 recorriendo la ventana con el tabulador: de las
+    /// paradas de cada vista, casi ninguna enseñaba nada. `anillo` existía, pero
+    /// cada control pintado a mano tenía que acordarse de llamarlo —el plegado
+    /// del lateral, la cabecera del carril, el micrófono y el automático no lo
+    /// hacían—, y un botón de egui con `.stroke(..)` propio pierde el borde del
+    /// estado activo, que es su única señal de foco.
+    ///
+    /// Así que el anillo deja de ser cosa de cada control: se pinta aquí, una vez,
+    /// alrededor de lo que tenga el foco. Dos píxeles del acento, separado dos del
+    /// control para que no se confunda con su borde.
+    ///
+    /// SOLO SI EL FOCO LO MOVIÓ EL TECLADO, como el `:focus-visible` de la web:
+    /// quien hace clic ya sabe dónde está. Y no en los campos de texto: el cursor
+    /// que parpadea dentro ya es su señal.
+    fn pinta_anillo_de_foco(&self, ctx: &egui::Context) {
+        if !self.foco_teclado {
+            return;
+        }
+        let Some(id) = ctx.memory(|m| m.focused()) else { return };
+        if egui::text_edit::TextEditState::load(ctx, id).is_some() {
+            return;
+        }
+        let Some(r) = ctx.read_response(id) else { return };
+        if !r.rect.is_positive() || no_es_un_control(r.sense) {
+            return;
+        }
+        ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("anillo-de-foco")))
+            .rect_stroke(
+                r.rect.expand(2.0),
+                egui::Rounding::same(theme::R_SM),
+                egui::Stroke::new(2.0_f32, theme::acc()),
+            );
     }
 }
+
+/// Lo que siente el arrastre pero no el clic: no es un control, es una
+/// superficie. Ver `App::salta_lo_que_no_es_un_control`.
+fn no_es_un_control(s: egui::Sense) -> bool {
+    s.drag && !s.click
+}
+
+impl App {
+    /// Si el tabulador dejó el foco en algo que no es un control, pide otro.
+    ///
+    /// ── EL TABULADOR SE PARABA EN SUPERFICIES ────────────────────────────────
+    ///
+    /// egui mete en el orden del tabulador todo lo que siente el arrastre: el
+    /// contenido de cada `ScrollArea` que se puede arrastrar —en Registro, una
+    /// parada de 837×650 sin nada que hacer—, la raya para redimensionar un
+    /// panel y el propio `Area` de los bordes de la ventana. Con
+    /// `drag_to_scroll(false)` el primero se iría, pero también el
+    /// desplazamiento con el dedo en una pantalla táctil, y los otros dos son de
+    /// egui. Y egui no deja mover el foco desde fuera: su `FocusDirection` es
+    /// privada.
+    ///
+    /// Así que se hace lo que haría la persona: pulsar el tabulador otra vez. El
+    /// tabulador de más se mete en la entrada del fotograma siguiente
+    /// —`antes_del_fotograma`, que eframe llama con `raw_input_hook`— con los
+    /// mismos modificadores, para que Mayús+Tab siga yendo hacia atrás.
+    fn salta_lo_que_no_es_un_control(&mut self, ctx: &egui::Context) {
+        self.saltar_foco = None;
+        if !self.foco_teclado {
+            return;
+        }
+        let Some(id) = ctx.memory(|m| m.focused()) else { return };
+        if !ctx.read_response(id).is_some_and(|r| no_es_un_control(r.sense) || !r.rect.is_positive()) {
+            self.saltos_de_foco = 0;
+            return;
+        }
+        if self.saltos_de_foco < 40 {
+            self.saltos_de_foco += 1;
+            self.saltar_foco = Some(ctx.input(|i| i.modifiers));
+            ctx.request_repaint();
+        }
+    }
+
+    /// Lo que se mete en la entrada antes de cada fotograma. Ver
+    /// `salta_lo_que_no_es_un_control`.
+    pub(crate) fn antes_del_fotograma(&mut self, entrada: &mut egui::RawInput) {
+        if let Some(m) = self.saltar_foco.take() {
+            entrada.events.push(egui::Event::Key {
+                key: egui::Key::Tab,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers { shift: m.shift, ..Default::default() },
+            });
+        }
+    }
+}
+
+/// Si el foco lo ha movido el teclado: el tabulador lo enciende y cualquier
+/// pulsación del ratón lo apaga. Ver `App::pinta_anillo_de_foco`.
+fn foco_por_teclado(antes: bool, eventos: &[egui::Event]) -> bool {
+    let mut v = antes;
+    for e in eventos {
+        match e {
+            egui::Event::Key { key: egui::Key::Tab, pressed: true, .. } => v = true,
+            egui::Event::PointerButton { pressed: true, .. } => v = false,
+            _ => {}
+        }
+    }
+    v
+}
+
+/// Lo que se arrastra o se pulsa dos veces pero no es un control: la barra de
+/// título, los bordes de la ventana. FUERA DEL ORDEN DEL TABULADOR: con
+/// `Sense::click_and_drag()` el tabulador se paraba en los ocho bordes de la
+/// ventana y en la barra de título, nueve paradas invisibles antes de llegar a
+/// nada que se pudiera usar.
+pub(crate) const ARRASTRE: egui::Sense = egui::Sense { click: true, drag: true, focusable: false };
 
 impl App {
     /// El botón «Plan ▸ N» que vuelve a abrir el panel de trabajo plegado. Lo pinta
@@ -12470,11 +12603,16 @@ impl App {
         // ellas. El área NO pinta nada ni reclama la superficie — solo los ocho
         // rectángulos finos responden, y el resto de la ventana sigue viva.
         egui::Area::new(egui::Id::new("resize"))
+            // SIN SENTIDO PROPIO. Un `Area` de posición fija siente el clic —para
+            // traerla al frente— y eso la mete en el orden del tabulador: una
+            // parada de 0×0 en la esquina de la ventana. Ver
+            // `App::salta_lo_que_no_es_un_control`.
+            .sense(egui::Sense::hover())
             .order(egui::Order::Foreground)
             .fixed_pos(pantalla.min)
             .show(ctx, |ui| {
                 for (id, rect, dir, cursor) in zonas {
-                    let r = ui.interact(rect, egui::Id::new(id), egui::Sense::click_and_drag());
+                    let r = ui.interact(rect, egui::Id::new(id), ARRASTRE);
                     if r.hovered() || r.is_pointer_button_down_on() {
                         ui.ctx().set_cursor_icon(cursor);
                     }
