@@ -11152,7 +11152,13 @@ impl App {
         let provs = lucy_core::keys::PROVIDERS;
         let hay = self.hay_clave;
         // Un proveedor que ya tiene clave, para pasar a él con un clic.
-        let con_clave = provs.iter().map(|(p, _, _)| *p).find(|p| hay(p)).and_then(primer_modelo);
+        let privado = self.privacy;
+        let con_clave = provs
+            .iter()
+            .map(|(p, _, _)| *p)
+            .find(|p| hay(p))
+            .and_then(primer_modelo)
+            .filter(|m| lucy_core::cloud::allowed(m, privado).is_ok());
         let sel = self
             .bienvenida_prov
             .or_else(|| match falta {
@@ -11279,6 +11285,22 @@ impl App {
         accion
     }
 
+    /// Cambia el modelo activo, si el modo privacidad lo deja.
+    ///
+    /// ── LA BIENVENIDA SE SALTABA LA PRIVACIDAD ───────────────────────────────
+    ///
+    /// «Usar Claude…» en la tarjeta de bienvenida escribía `chat_model` a mano,
+    /// sin el filtro que `/model` sí aplica (`cloud::allowed`): con la
+    /// privacidad puesta se elegía un modelo de nube, y el siguiente mensaje
+    /// salía del equipo. Lo vio la guardia `el_modelo_tiene_dos_escritores` al
+    /// fusionar Configuración. Ahora hay un camino con el filtro, y lo usan los
+    /// dos.
+    pub(crate) fn pon_modelo(&mut self, id: &str) -> Result<(), String> {
+        lucy_core::cloud::allowed(id, self.privacy)?;
+        self.chat_model = id.to_string();
+        Ok(())
+    }
+
     /// Aplica lo pulsado en la bienvenida. `escribe` guarda la clave: en la
     /// aplicación, `keys::set`; en las pruebas, una que no toca el Credential
     /// Manager de la máquina.
@@ -11288,7 +11310,11 @@ impl App {
         escribe: impl FnOnce(&str, &str) -> Result<(), String>,
     ) {
         match a {
-            EnBienvenida::Usar(m) => self.chat_model = m,
+            EnBienvenida::Usar(m) => {
+                if let Err(e) = self.pon_modelo(&m) {
+                    self.api_key_msg = e;
+                }
+            }
             EnBienvenida::Mirar => {
                 if self.models_rx.is_none() {
                     self.models_rx = Some(pide_modelos());
@@ -11303,7 +11329,11 @@ impl App {
                     olvidar_claves();
                     if lucy_core::models::proveedor_de(&self.chat_model) != Some(p.as_str()) {
                         if let Some(m) = primer_modelo(&p) {
-                            self.chat_model = m.to_string();
+                            // La clave queda guardada aunque el modelo no se pueda
+                            // usar todavía: con la privacidad puesta, se dice.
+                            if let Err(e) = self.pon_modelo(m) {
+                                self.api_key_msg = e;
+                            }
                         }
                     }
                 }
@@ -26566,6 +26596,37 @@ mod las_ocho_vistas {
         let marca = textos.iter().find(|(t, r, _)| t == "✦" && r.bottom() <= saludo.top() + 1.0);
         let (_, m, _) = marca.expect("no hay marca encima del saludo");
         assert!(m.height() > 40.0, "la marca mide {:.0}: no se lee como marca", m.height());
+    }
+
+    #[test]
+    fn la_bienvenida_no_se_salta_el_modo_privacidad() {
+        let mut app = App::new_con(None, false);
+        app.privacy = true;
+        app.chat_model = "qwen3:4b".into();
+        let nube = primer_modelo("anthropic").unwrap().to_string();
+        app.aplica_bienvenida(EnBienvenida::Usar(nube.clone()), |_, _| unreachable!());
+        assert_eq!(app.chat_model, "qwen3:4b", "con la privacidad puesta pasó a {nube}");
+        assert!(!app.api_key_msg.is_empty(), "no dice por qué no cambia");
+        // Guardar la clave sí la guarda, pero no pasa a la nube.
+        app.api_key_msg.clear();
+        let mut guardada = false;
+        app.aplica_bienvenida(EnBienvenida::Guardar("anthropic".into(), "k".into()), |_, _| {
+            guardada = true;
+            Ok(())
+        });
+        assert!(guardada, "con la privacidad puesta no se puede ni guardar una clave");
+        assert_eq!(app.chat_model, "qwen3:4b", "al guardar la clave pasó a la nube con la privacidad puesta");
+        assert!(!app.api_key_msg.is_empty(), "no dice por qué no cambia de modelo");
+        // Y la tarjeta no ofrece «Usar» un modelo de nube.
+        let t = pinta_con(View::TerminalIa, 1200.0, ALTO_ENTERO, |a| {
+            a.privacy = true;
+            a.chat_model = "qwen3:4b".into();
+            a.ollama_contesto = true;
+            a.hay_clave = |p| p == "anthropic";
+        });
+        let m = nombre_corto(primer_modelo("anthropic").unwrap());
+        assert!(t.iter().any(|(s, _, _)| s.contains("no está en Ollama")), "no sale la bienvenida");
+        assert!(!t.iter().any(|(s, _, _)| s.contains(&format!("Usar {m}"))), "ofrece un modelo de nube con la privacidad puesta");
     }
 
     #[test]

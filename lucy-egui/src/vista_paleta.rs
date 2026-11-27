@@ -260,14 +260,14 @@ impl App {
                         &[("id", id)],
                     );
                     self.di(&m);
-                } else if let Err(e) = lucy_core::cloud::allowed(id, self.privacy) {
-                    // El mismo filtro que aplica `/privacy` al modelo que ya hay.
-                    // Sin esto, escribir un modelo de nube con el modo privacidad
-                    // puesto lo activaba, y el siguiente mensaje salía del equipo.
+                } else if let Err(e) = self.pon_modelo(id) {
+                    // El mismo filtro que aplica `/privacy` al modelo que ya hay,
+                    // dentro de `pon_modelo`. Sin él, escribir un modelo de nube
+                    // con el modo privacidad puesto lo activaba, y el siguiente
+                    // mensaje salía del equipo.
                     let m = i18n::trf("No lo cambio: {e}", &[("e", &e)]);
                     self.di(&m);
                 } else {
-                    self.chat_model = id.to_string();
                     let m = i18n::trf(
                         "Modelo: **{modelo}**.",
                         &[("modelo", lucy_core::models::describe(id))],
