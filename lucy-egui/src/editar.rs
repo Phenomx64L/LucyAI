@@ -693,4 +693,135 @@ mod tests {
         assert_eq!((origen, estado), ("ai", StepStatus::Error), "el arnés no llega a `run_step`");
         assert_eq!(ejecuta(true), ("manual", StepStatus::Error), "lo editado se audita como de Lucy");
     }
+
+    /// Lo que el panel de Plan ofrece tras un fallo por permisos, sea cual sea el
+    /// UAC de la máquina que corre la prueba: el botón, o la frase que lo
+    /// sustituye cuando el botón no podría cumplir.
+    fn ofrece_elevar(v: &Ventana) -> bool {
+        ["⇈ Reintentar como administrador", "Lucy ya corre como administrador", "Sin privilegios y con UAC"]
+            .iter()
+            .any(|t| v.empieza(t))
+    }
+
+    /// Una ejecución anterior de `cmd` que murió por permisos, como la deja
+    /// `pump_exec` en el carril de Ejecución.
+    fn denegado(app: &mut App, cmd: &str) {
+        app.tabs[0].ws.exec_push(lucy_core::agent::ExecEntry {
+            cmd: cmd.into(),
+            ok: false,
+            output: "Restart-Service : Acceso denegado".into(),
+            ..Default::default()
+        });
+    }
+
+    #[test]
+    fn el_original_que_sustituye_editar_no_se_ofrece_para_reintentar_como_administrador() {
+        // EL CAMINO NATURAL, y por eso el peligroso: el comando falló por
+        // permisos, Lucy lo vuelve a proponer y el operador lo edita. El original
+        // queda rechazado con el MISMO TEXTO que el que falló, y el panel casa
+        // los pasos con el carril de Ejecución por el texto. El botón corría por
+        // UAC justo lo que el operador acababa de sustituir.
+        let mut v = Ventana::con(|app| {
+            propone(app, "<EXECUTE>Restart-Service Spooler</EXECUTE>");
+            denegado(app, "Restart-Service Spooler");
+        });
+        v.clic("Editar");
+        v.escribe("Restart-Service Spooler -Force");
+        v.clic("Proponer este");
+        v.app.ws_tab = WsTab::Plan;
+        v.fotograma(vec![]);
+        v.fotograma(vec![]);
+        let plan = v.plan();
+        assert_eq!((plan[0].status, plan[0].label.as_str()), (StepStatus::Error, "Editado por el operador"));
+        assert!(!ofrece_elevar(&v), "se ofrece elevar el original que el operador acaba de sustituir");
+        // EL CONTROL, con el mismo panel pintado: el editado corre —`pump_exec`
+        // le pone la duración— y falla por permisos. A ése sí se le ofrece; si
+        // no, lo de arriba no distinguiría nada.
+        let id = v.plan()[1].id.clone();
+        v.app.tabs[0].ws.plan_update(&id, StepStatus::Error, Some(40));
+        denegado(&mut v.app, "Restart-Service Spooler -Force");
+        v.fotograma(vec![]);
+        v.fotograma(vec![]);
+        assert!(ofrece_elevar(&v), "tras un fallo por permisos de verdad no se ofrece elevar");
+    }
+
+    #[test]
+    fn run_step_no_lanza_un_paso_que_ya_no_espera_ni_pidiendolo_elevado() {
+        // LA PUERTA DE ABAJO: aunque un botón vuelva a ofrecer lo que no debe,
+        // `run_step` mira el paso. Con un equipo que no está dado de alta, a
+        // propósito: si la puerta deja pasar, `run_step` se para en «Equipo
+        // desconocido» sin lanzar nada ni abrir un UAC, y esa traza es lo que se
+        // mira. El idioma se fija mientras dure: las trazas van traducidas.
+        let _i = i18n::turno_del_idioma();
+        let llega = |prepara: &dyn Fn(&mut App, &str), cmd: &str, elevado: bool| -> bool {
+            let mut app = App::new_con(None, false);
+            propone(&mut app, "<EXECUTE_REMOTE target=\"SRV-NADIE\">Restart-Service Spooler</EXECUTE_REMOTE>");
+            let id = app.tabs[0].ws.plan[0].id.clone();
+            prepara(&mut app, &id);
+            let antes = app.tabs[0].ws.plan[0].clone();
+            app.exec_origen = "";
+            app.run_step(0, id, cmd.into(), elevado, "ai");
+            let traza = |t: &str| app.tabs[0].ws.trace.iter().any(|e| e.label == i18n::tr(t));
+            let paso = traza("Equipo desconocido");
+            if !paso {
+                // Y SE DICE, sin tocar nada: ni el origen ni el paso.
+                assert!(traza("Paso no lanzado"), "se niega en silencio");
+                assert_eq!(app.exec_origen, "", "se apunta un origen de algo que no corre");
+                let p = &app.tabs[0].ws.plan[0];
+                assert_eq!((p.status, &p.label), (antes.status, &antes.label), "se toca un paso que no corre");
+            }
+            paso
+        };
+        let nada = |_: &mut App, _: &str| {};
+        let rechazado = |app: &mut App, id: &str| assert!(app.tabs[0].rechazar_paso(id, "Editado por el operador"));
+        let fallido = |app: &mut App, id: &str| {
+            app.tabs[0].ws.plan_update(id, StepStatus::Error, Some(40));
+        };
+        let hecho = |app: &mut App, id: &str| {
+            app.tabs[0].ws.plan_update(id, StepStatus::Done, Some(40));
+        };
+        const CMD: &str = "Restart-Service Spooler";
+        // Lo que tiene que seguir pasando, o la prueba no mide la puerta.
+        assert!(llega(&nada, CMD, false), "un pendiente ya no se lanza");
+        assert!(llega(&fallido, CMD, true), "el reintento elevado de uno que falló ya no se lanza");
+        // Y lo que no.
+        assert!(!llega(&rechazado, CMD, true), "un rechazado se lanza elevado");
+        assert!(!llega(&rechazado, CMD, false), "un rechazado se lanza");
+        assert!(!llega(&fallido, CMD, false), "uno que falló se repite sin pedir elevar");
+        assert!(!llega(&hecho, CMD, true), "uno terminado se vuelve a lanzar");
+        assert!(!llega(&nada, "Restart-Service Spooler -Force", false), "se lanza otro comando que el del paso");
+    }
+
+    #[test]
+    fn la_auditoria_de_las_pruebas_va_a_una_base_temporal_y_no_a_la_del_operador() {
+        // POR DONDE LA ABRE LA APLICACIÓN, que es por donde la abría la prueba
+        // del constructor: el pool es uno por proceso y manda quien llega antes.
+        let _ = load_memories();
+        let fichero = lucy_core::with_db(|c| {
+            c.query_row("PRAGMA database_list", [], |r| r.get::<_, String>(2)).map_err(|e| e.to_string())
+        })
+        .map(std::path::PathBuf::from)
+        .expect("el pool no se abre");
+        let operador = dirs::config_dir().expect("sin carpeta de configuración").join("com.lucy.dev");
+        assert!(!fichero.starts_with(&operador), "las pruebas escriben en la base del operador: {}", fichero.display());
+        assert!(
+            fichero.starts_with(std::env::temp_dir()),
+            "la base de las pruebas no está en la carpeta temporal: {}",
+            fichero.display()
+        );
+        // Y LO QUE ESCRIBE EDITAR VA AHÍ: la fila «descartado» del original, con
+        // un comando que no puede haber escrito nadie más.
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let unico = format!("Get-Date -Format 'prueba-{nanos}'");
+        let _v = edita(&unico, "Get-Date -Format o");
+        let filas = lucy_core::with_db(|c| {
+            c.query_row(
+                "SELECT COUNT(*) FROM audit_trail WHERE command = ?1 AND source = 'descartado'",
+                [&unico],
+                |r| r.get::<_, i64>(0),
+            )
+            .map_err(|e| e.to_string())
+        });
+        assert_eq!(filas, Ok(1), "el original que Editar sustituye no queda en la base de las pruebas");
+    }
 }

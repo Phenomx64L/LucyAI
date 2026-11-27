@@ -2458,6 +2458,48 @@ impl ChatTab {
     }
 }
 
+/// Si el paso CORRIÓ y falló, y no es uno que se rechazó o caducó sin correr.
+///
+/// ── LOS DOS `Error` QUE NO SON LO MISMO ─────────────────────────────────────
+///
+/// El plan pone `Error` a un paso que falló al ejecutarse y TAMBIÉN a uno que
+/// nunca corrió: el que rechaza el operador, el que «Editar» sustituye, el que
+/// caduca por una orden nueva (`rechazar_paso`, `caducar_pendientes`) y el que
+/// iba a un equipo que no está dado de alta. Lo que los separa es la duración:
+/// solo `pump_exec` la pone, al recoger un comando que volvió.
+///
+/// Sin esta distinción, el panel de Plan ofrecía «Reintentar como
+/// administrador» sobre el original que «Editar» acababa de sustituir. El panel
+/// casa el paso con el carril de Ejecución POR EL TEXTO del comando, y bastaba
+/// con que ese mismo comando hubiera fallado antes por permisos —que es
+/// justamente cuando Lucy lo vuelve a proponer y el operador lo edita—. El clic
+/// corría por UAC lo que el operador acababa de decir que no, y como el id del
+/// original no está en `editados`, lo auditaba como de Lucy.
+fn corrio_y_fallo(s: &lucy_core::agent::PlanStep) -> bool {
+    s.status == lucy_core::agent::StepStatus::Error && s.ms.is_some()
+}
+
+/// Si `run_step` puede lanzar este paso con este comando.
+///
+/// LA PUERTA DE ABAJO, por si un botón vuelve a equivocarse como el de
+/// `corrio_y_fallo`: los cuatro sitios que lanzan —la tarjeta, Intro, el panel
+/// y la cola— deciden cada uno si ofrecen el botón, y `run_step` no miraba el
+/// estado del paso. Ahora solo corre un pendiente, o el reintento elevado de uno
+/// que corrió y falló. Uno rechazado, caducado, bloqueado por el guardarraíl, en
+/// marcha o terminado no se lanza venga de donde venga el clic.
+///
+/// Y EL COMANDO TIENE QUE SER EL DEL PASO: lo que el operador aprobó es lo que
+/// el plan le enseñaba, no lo que el llamante pase al lado.
+fn se_puede_lanzar(s: &lucy_core::agent::PlanStep, cmd: &str, elevado: bool) -> bool {
+    use lucy_core::agent::StepStatus;
+    s.detail == cmd
+        && match s.status {
+            StepStatus::Pending => true,
+            StepStatus::Error => elevado && corrio_y_fallo(s),
+            _ => false,
+        }
+}
+
 /// Con quién habla Lucy.
 ///
 /// La V2 usa `lucyConfig.name`, que el operador escribe en Configuración… y que
@@ -2754,8 +2796,36 @@ pub(crate) fn bitacora(nivel: &str, mensaje: &str) {
 /// `%APPDATA%\com.lucy.dev\lucy.db` — la ruta que fijó la V1, y por eso se
 /// respeta: ahí está la base de todo el que ya venía usando Lucy. Cambiarla
 /// ahora que la aplicación es solo ésta dejaría atrás la memoria de cada uno.
+#[cfg(not(test))]
 fn db_path() -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join("com.lucy.dev").join("lucy.db"))
+}
+
+/// EN LAS PRUEBAS, UNA BASE DEL PROCESO EN LA CARPETA TEMPORAL, nunca la del
+/// operador.
+///
+/// El pool de `lucy_core` es uno por proceso, y lo abre quien llega primero.
+/// `el_constructor_no_espera_a_que_ollama_conteste` construye la `App` en vivo
+/// y lo abría sobre `%APPDATA%\com.lucy.dev\lucy.db`; desde ahí, cada
+/// `rechazar_paso`, `caducar_pendientes` o `auditar` de las pruebas que vinieran
+/// detrás escribía en el registro de verdad. Se encontraron 30 filas
+/// «descartado» con la nota «Editado por el operador», todas de las pruebas de
+/// `editar`, contadas luego en el resumen de aprobados y descartados y en
+/// `fallos_recientes`. Y solo cuando esa prueba corría antes: el daño dependía
+/// del orden.
+///
+/// Aquí, y no en cada prueba, porque todo lo que abre la base pasa por esta
+/// función: `main`, `load_memories` y Configuración.
+///
+/// POR PROCESO Y NO UNA FIJA: dos `cargo test` a la vez —uno por worktree— se
+/// contarían los fallos el uno al otro.
+#[cfg(test)]
+fn db_path() -> Option<PathBuf> {
+    Some(
+        std::env::temp_dir()
+            .join(format!("lucy-egui-pruebas-{}", std::process::id()))
+            .join("lucy.db"),
+    )
 }
 
 /// Inicializa el pool del CORAZÓN sobre tu DB real y llama a
@@ -14566,6 +14636,23 @@ impl App {
     /// se sabe — ver `exec_origen`.
     fn run_step(&mut self, ti: usize, id: String, cmd: String, elevated: bool, origen: &'static str) {
         use lucy_core::agent::StepStatus;
+        // LO PRIMERO, antes de apuntar el origen o de tocar el paso. Ver
+        // `se_puede_lanzar`: un paso que ya no espera no se lanza, y se dice.
+        let lanzable = self.tabs[ti]
+            .ws
+            .plan
+            .iter()
+            .find(|s| s.id == id)
+            .is_some_and(|s| se_puede_lanzar(s, &cmd, elevated));
+        if !lanzable {
+            self.tabs[ti].ws.trace_push(lucy_core::agent::TraceEntry {
+                phase: "error".into(),
+                label: i18n::tr("Paso no lanzado").into(),
+                detail: cmd,
+                ..Default::default()
+            });
+            return;
+        }
         // AQUÍ Y NO EN CADA BOTÓN: un paso editado se lanza desde la tarjeta, desde
         // el panel de Plan o desde la cola, y los tres pasan por esta función. Ver
         // `ChatTab::origen_del_paso`.

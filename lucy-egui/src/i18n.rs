@@ -3300,6 +3300,13 @@ pub const FRASES: &[Frase] = &[
          und woran das jeweils gemessen wurde. Du musst auf Scannen drücken. Es zeigt die \
          Schwachstellen; das Beheben bleibt deine Sache.",
     ),
+    f!(
+        "Paso no lanzado",
+        "Step not launched",
+        "Passo não executado",
+        "Étape non lancée",
+        "Schritt nicht gestartet",
+    ),
     f!("Paso rechazado", "Step rejected", "Passo rejeitado", "Étape refusée", "Schritt abgelehnt"),
     f!(
         "Pasos que Lucy ha encadenado sola en esta orden. Al llegar al tope se apaga y sigue aprobando el operador.",
