@@ -26,11 +26,10 @@ impl App {
     /// hubiera sin leer.
     ///
     /// LO PRIMERO DE SU COLUMNA EN «AVANZADO», para que `abre_los_avisos` la
-    /// deje a la vista. Y LO PRIMERO DE ESTE FICHERO por otra razón:
-    /// `cada_panel_de_configuracion_empieza_con_el_escalon_de_seccion` recorre
-    /// los `panel(` en el orden del TEXTO, y escrita detrás de `cfg_umbrales` el
-    /// tramo entre los dos no tendría ni escalón ni firma de columna. Saldría
-    /// como «pegado al de encima» sin estarlo en la pantalla.
+    /// deje a la vista. El escalón que la separa de «Operador» va en la columna,
+    /// detrás de la llamada, y lo mira
+    /// `cada_panel_de_configuracion_empieza_con_el_escalon_de_seccion`, que
+    /// cuenta como panel tanto un `panel(` como una llamada a `self.cfg_…`.
     pub(crate) fn cfg_avisos(&mut self, ui: &mut egui::Ui, col: f32) {
         // A LA VISTA, una vez: lo pide `abre_los_avisos`. El salto es seco
         // porque el `ScrollArea` de la vista no anima; ver `configuracion`.
@@ -61,7 +60,7 @@ impl App {
                 if self.avisos_abiertos && self.avisos_l.is_none() {
                     // VEINTE, no todos: la bandeja marca lo que tiene pintado, y
                     // pintar doscientos es la forma de que nadie lea ninguno.
-                    self.avisos_l = Some(lucy_core::notify::sin_ver(20));
+                    self.avisos_l = Some(de_la_base("notify::sin_ver", || lucy_core::notify::sin_ver(20)));
                 }
                 let mut abrir: Option<bool> = None;
                 let mut marcar: Vec<i64> = Vec::new();
@@ -431,11 +430,11 @@ impl App {
                 // app vieja hasta agosto— y lo que faltaba era la línea que las
                 // guarda y ésta que las lee.
                 if self.gasto_hist.is_none() {
-                    self.gasto_hist = lucy_core::usage::resumen(30).ok();
+                    self.gasto_hist = de_la_base("usage::resumen", || lucy_core::usage::resumen(30)).ok();
                     // LO DE HOY EN LA MISMA LECTURA, y no en cada fotograma. Ver
                     // `gasto_hoy`.
                     if self.gasto_hist.is_some() {
-                        self.gasto_hoy = lucy_core::usage::gasto_de_hoy();
+                        self.gasto_hoy = de_la_base("usage::gasto_de_hoy", lucy_core::usage::gasto_de_hoy);
                     }
                 }
                 let hoy = self.gasto_hoy;
@@ -592,6 +591,23 @@ impl App {
         self.enrutado = enrutado;
     }
 
+    /// Lo que pasa al elegir un proveedor en «Añadir proveedor…».
+    ///
+    /// LO PEGADO PARA EL ANTERIOR SE VA CON ÉL. El desplegable sigue ofreciendo
+    /// los demás con una clave a medio dar de alta, y elegir otro solo cambiaba
+    /// `clave_nueva`: la fila del primero dejaba de pintarse y lo que se había
+    /// pegado en ella se quedaba en `api_keys`, en la memoria del proceso y sin
+    /// nada en pantalla que lo dijera, hasta cerrar la aplicación; y volver a
+    /// elegirlo sacaba el campo relleno. La «×» ya lo borraba; este camino no.
+    /// Lo encontró la revisión de la fase 3.
+    pub(crate) fn elige_proveedor_nuevo(&mut self, k: &'static str) {
+        if let Some(antes) = self.clave_nueva.replace(k) {
+            if antes != k {
+                self.api_keys.remove(antes);
+            }
+        }
+    }
+
     /// «Esencial», a la derecha: las claves y Ollama.
     ///
     /// DOS PANELES. Las claves arriba porque sin ninguna solo funcionan los
@@ -622,7 +638,7 @@ impl App {
         let pistas: Vec<(&'static str, &'static str, &'static str, Option<String>)> =
             lucy_core::keys::PROVIDERS
                 .iter()
-                .map(|(k, e, d)| (*k, *e, *d, lucy_core::keys::hint(k)))
+                .map(|(k, e, d)| (*k, *e, *d, pista_de_clave(k)))
                 .collect();
         let guardadas: Vec<&str> = pistas.iter().filter(|p| p.3.is_some()).map(|p| p.0).collect();
         let nueva = self.clave_nueva;
@@ -788,7 +804,7 @@ impl App {
             },
         );
         if let Some(k) = anadir {
-            self.clave_nueva = Some(k);
+            self.elige_proveedor_nuevo(k);
         }
         if cancelar {
             // Lo escrito se va con ella: una clave a medio pegar en memoria es
@@ -798,7 +814,7 @@ impl App {
             }
         }
         if let Some((p, k)) = guardar {
-            self.api_key_msg = match lucy_core::keys::set(&p, &k) {
+            self.api_key_msg = match de_la_base("keys::set", || lucy_core::keys::set(&p, &k)) {
                 // El campo se vacía al guardar: dejar la clave escrita en un
                 // cuadro de texto es dejarla en memoria y en pantalla para nada.
                 Ok(()) => {
@@ -812,7 +828,7 @@ impl App {
             };
         }
         if let Some(p) = borrar {
-            self.api_key_msg = lucy_core::keys::delete(&p).err().unwrap_or_default();
+            self.api_key_msg = de_la_base("keys::delete", || lucy_core::keys::delete(&p)).err().unwrap_or_default();
             self.claves_probadas.remove(&p);
             olvidar_claves();
         }
@@ -1278,7 +1294,7 @@ impl App {
         ui.add_space(GAP_SECCION);
         // UNA VEZ POR VISITA y no por fotograma. Ver `perfil_l`.
         if self.perfil_l.is_none() {
-            self.perfil_l = Some(lucy_core::profile::all().unwrap_or_default());
+            self.perfil_l = Some(de_la_base("profile::all", lucy_core::profile::all).unwrap_or_default());
         }
         let perfil = self.perfil_l.clone().unwrap_or_default();
         let mut olvidar: Option<String> = None;
@@ -1585,8 +1601,9 @@ impl App {
 /// proveedores: con el bucle de antes la bandera salía de `i == 5`, y filtrando
 /// sin recalcularla la última clave guardada se quedaría con una raya debajo.
 ///
-/// APARTE Y PURA porque el pintado no se puede probar de forma estable:
-/// `keys::hint` lee el Credential Manager de la máquina donde corre la prueba.
+/// APARTE Y PURA para poder probar la cuenta sola. El pintado se prueba
+/// también —`las_filas_de_claves_api_llevan_su_raya_donde_toca`—, con las
+/// claves que pone el arnés en lugar de las del Credential Manager.
 pub(crate) fn claves_a_ensenar(
     guardadas: &[&str],
     nueva: Option<&str>,

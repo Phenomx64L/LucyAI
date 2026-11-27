@@ -5726,6 +5726,12 @@ fn aviso_de_clave(modelo: &str, hay: impl Fn(&str) -> bool) -> &'static str {
 /// consultar el Credential Manager en cada frame son siete llamadas al sistema
 /// por fotograma. El valor de la clave NUNCA sale de aquí — solo si existe.
 fn with_key(provider: &str) -> bool {
+    // LA MÁQUINA DE LA PRUEBA, si la hay, y SIN PASAR POR LA CACHÉ: la caché es
+    // del proceso y la leen pruebas que corren a la vez con la máquina de verdad.
+    #[cfg(test)]
+    if let Some(v) = maquina_de_prueba::hay(provider) {
+        return v;
+    }
     let Ok(mut c) = cache_claves().lock() else { return true };
     if let Some(v) = c.get(provider) {
         return *v;
@@ -5733,6 +5739,104 @@ fn with_key(provider: &str) -> bool {
     let v = lucy_core::keys::has(provider);
     c.insert(provider.to_string(), v);
     v
+}
+
+/// La pista de cuatro caracteres de la clave de un proveedor, o `None` si no
+/// tiene ninguna guardada.
+///
+/// POR AQUÍ Y NO POR `keys::hint` DIRECTO, para que el arnés de las vistas
+/// pueda dar las claves hechas. «Claves API» pinta una fila por clave guardada,
+/// así que la métrica de «Esencial» dependía del Credential Manager de la
+/// máquina donde corría la batería: medido el 23-nov-2026, con una clave
+/// guardada eran 57 formas, y con las seis habrían sido unas 81 sin que ninguna
+/// prueba lo viera. Ver `maquina_de_prueba`.
+fn pista_de_clave(provider: &str) -> Option<String> {
+    #[cfg(test)]
+    if let Some(p) = maquina_de_prueba::pista(provider) {
+        return p;
+    }
+    lucy_core::keys::hint(provider)
+}
+
+/// Una lectura de la base del operador hecha AL PINTAR, o una escritura en su
+/// Credential Manager hecha desde un clic.
+///
+/// En producción solo llama a `f`. En la batería, si el arnés vedó la máquina
+/// —lo hace `sin_base` en las pruebas de Configuración—, cae con el nombre de
+/// la llamada: una prueba que pinta no puede depender de lo que haya en
+/// `%APPDATA%`, y la base está abierta o no según el orden en que corran las
+/// pruebas (`el_constructor_no_espera_a_que_ollama_conteste` la abre). Sin
+/// esto, una prueba que se dejaba un dato sin dar leía la base real y pasaba
+/// en verde: lo encontró la revisión de la fase 3. Y desde que el arnés sabe
+/// hacer clic, un «Guardar» o un «Quitar» pulsado en una prueba escribiría
+/// en las claves de verdad: cae igual.
+fn de_la_base<T>(que: &str, f: impl FnOnce() -> T) -> T {
+    #[cfg(test)]
+    assert!(
+        !maquina_de_prueba::base_vedada(),
+        "una prueba que pinta ha ido a la máquina del operador: {que}"
+    );
+    let _ = que;
+    f()
+}
+
+/// Lo que el arnés de las vistas le pone delante a una prueba EN LUGAR DE la
+/// máquina: las claves que "tiene guardadas" y si la base está vedada.
+///
+/// POR HILO, y es lo que lo hace seguro: cada prueba corre en el suyo, y lo
+/// que una pone no lo ve la de al lado. Todo vuelve a «la máquina de verdad»
+/// al soltar el `Turno`, que el arnés toma al empezar a pintar.
+#[cfg(test)]
+pub(crate) mod maquina_de_prueba {
+    use std::cell::{Cell, RefCell};
+
+    thread_local! {
+        static CLAVES: RefCell<Option<Vec<&'static str>>> = const { RefCell::new(None) };
+        static VEDADA: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Mientras viva, lo que se ponga aquí manda. Al soltarse, nada.
+    pub(crate) struct Turno(());
+
+    impl Turno {
+        pub(crate) fn toma() -> Self {
+            suelta();
+            Turno(())
+        }
+    }
+
+    impl Drop for Turno {
+        fn drop(&mut self) {
+            suelta();
+        }
+    }
+
+    fn suelta() {
+        CLAVES.with(|c| *c.borrow_mut() = None);
+        VEDADA.with(|v| v.set(false));
+    }
+
+    /// Esta máquina tiene guardadas exactamente `claves`, y la base no se toca.
+    pub(crate) fn sin_maquina(claves: &[&'static str]) {
+        CLAVES.with(|c| *c.borrow_mut() = Some(claves.to_vec()));
+        VEDADA.with(|v| v.set(true));
+    }
+
+    pub(crate) fn base_vedada() -> bool {
+        VEDADA.with(|v| v.get())
+    }
+
+    /// `None` = no hay máquina de prueba puesta: que conteste la de verdad.
+    pub(crate) fn pista(p: &str) -> Option<Option<String>> {
+        CLAVES.with(|c| {
+            c.borrow().as_ref().map(|v| v.contains(&p).then(|| "••••7357".to_string()))
+        })
+    }
+
+    /// Lo mismo que `keys::has`: Ollama no necesita clave.
+    pub(crate) fn hay(p: &str) -> Option<bool> {
+        CLAVES.with(|c| c.borrow().as_ref().map(|v| p == "ollama" || v.contains(&p)))
+    }
 }
 
 type CacheClaves = std::sync::Mutex<std::collections::HashMap<String, bool>>;
@@ -8506,6 +8610,8 @@ impl App {
                             lucy_core::usage::Para::Chat,
                             &c.uid.to_string(),
                         );
+                        // Que «Gastado de verdad» lo relea. Ver `turn_finished`.
+                        self.gasto_hist = None;
                     }
                     // Lo demas se tira a proposito: el operador dijo que no
                     // queria ver esta respuesta, y el texto que llegue tarde no
@@ -8689,6 +8795,8 @@ impl App {
                                 lucy_core::usage::Para::Chat,
                                 &t.uid.to_string(),
                             );
+                            // Que «Gastado de verdad» lo relea. Ver `turn_finished`.
+                            self.gasto_hist = None;
                         }
                         // ── LA RESPUESTA NO TERMINÓ, Y HASTA AHORA NO SE DECÍA ──
                         //
@@ -14269,6 +14377,15 @@ impl App {
 
     /// Cierra el turno en el workspace cuando el stream termina.
     fn turn_finished(&mut self, uid: usize, chars: usize) {
+        // LO QUE ESTE TURNO GASTÓ Y LO QUE LUCY APUNTÓ DEL OPERADOR, que
+        // Configuración lee una vez por visita y no por fotograma (ver
+        // `gasto_hoy` y `perfil_l`). El carril de Lucy está abierto junto a
+        // Configuración de serie, así que se puede conversar con «Avanzado»
+        // delante: sin esto, el «hoy» de «Gastado de verdad» y el panel
+        // «Operador» no lo enseñaban hasta salir y volver a entrar. Antes de
+        // buscar la pestaña: aunque se haya cerrado, lo gastado se gastó.
+        self.gasto_hist = None;
+        self.perfil_l = None;
         let Some(ti) = self.tabs.iter().position(|t| t.uid == uid) else { return };
         let ms = self.tabs[ti].turn_start.take().map(|t| t.elapsed().as_millis() as u64);
         self.tabs[ti].ws.status.running = false;
@@ -15715,6 +15832,52 @@ impl App {
         // estaba en ninguna pantalla, y es el primer dato que pide cualquiera
         // que reporte un fallo.
         let mut idioma_nuevo: Option<i18n::Lang> = None;
+        // ── EL IDIOMA, EN LA CABECERA Y NO EN UNA PESTAÑA ─────────────────────
+        //
+        // Es lo único de esta pantalla que alguien puede necesitar sin entender
+        // el resto de la pantalla. Vivía en el panel «Interfaz», y ese panel se
+        // fue a «Avanzado» con el tema y el acento: quien no lee español habría
+        // tenido que adivinar cuál de dos palabras en español esconde su idioma.
+        // Aquí se ve desde las dos.
+        //
+        // UNO SOLO, y por eso la fila «Idioma» de «Interfaz» se fue: dos
+        // controles para el mismo ajuste en la misma pantalla son la duplicación
+        // que esta fase vino a quitar —«Equipo» y «Sistema» se fueron de «Este
+        // equipo» por lo mismo—.
+        //
+        // Los idiomas se nombran EN SU IDIOMA: «Deutsch» se reconoce, «Alemán»
+        // no si no sabes español.
+        let mut selector_de_idioma = |ui: &mut egui::Ui| {
+            right(ui, 30.0, |ui| {
+                let idioma = i18n::lang();
+                egui::ComboBox::from_id_salt("cfg-idioma")
+                    .selected_text(idioma.nombre())
+                    .width(ANCHO_IDIOMA)
+                    .show_ui(ui, |ui| {
+                        for l in i18n::Lang::ALL {
+                            if ui.selectable_label(l == idioma, l.nombre()).clicked() {
+                                idioma_nuevo = Some(l);
+                            }
+                        }
+                    })
+                    .response
+                    // LA COBERTURA SE SIGUE DICIENDO mientras sea parcial: era
+                    // la explicación de la fila, y una aplicación a medio
+                    // traducir se lee como una traducción rota si nadie lo avisa.
+                    .on_hover_text(format!(
+                        "{} · {}",
+                        i18n::tr("Idioma"),
+                        i18n::tr(
+                            "de la interfaz y de lo que Lucy responde · traducidas esta pantalla, \
+                             la navegación y la ayuda; las demás van en camino",
+                        )
+                    ));
+            });
+        };
+        // ANCHO EXTERIOR del desplegable: `ComboBox::width` fija el del botón
+        // entero, no el del texto.
+        const ANCHO_IDIOMA: f32 = 130.0;
+        let mut idioma_debajo = false;
         row_align(ui, 30.0, egui::Align::Center, |ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
             titulo_modulo(ui, View::Configuracion);
@@ -15742,47 +15905,25 @@ impl App {
             {
                 self.pestana_ajustes = PestanaAjustes::Avanzado;
             }
-            // ── EL IDIOMA, EN LA CABECERA Y NO EN UNA PESTAÑA ─────────────────
-            //
-            // Es lo único de esta pantalla que alguien puede necesitar sin
-            // entender el resto de la pantalla. Vivía en el panel «Interfaz», y
-            // ese panel se fue a «Avanzado» con el tema y el acento: quien no lee
-            // español habría tenido que adivinar cuál de dos palabras en español
-            // esconde su idioma. Aquí se ve desde las dos.
-            //
-            // UNO SOLO, y por eso la fila «Idioma» de «Interfaz» se fue: dos
-            // controles para el mismo ajuste en la misma pantalla son la
-            // duplicación que esta fase vino a quitar —«Equipo» y «Sistema» se
-            // fueron de «Este equipo» por lo mismo—.
-            //
-            // Los idiomas se nombran EN SU IDIOMA: «Deutsch» se reconoce,
-            // «Alemán» no si no sabes español.
-            right(ui, 30.0, |ui| {
-                let idioma = i18n::lang();
-                egui::ComboBox::from_id_salt("cfg-idioma")
-                    .selected_text(idioma.nombre())
-                    .width(130.0)
-                    .show_ui(ui, |ui| {
-                        for l in i18n::Lang::ALL {
-                            if ui.selectable_label(l == idioma, l.nombre()).clicked() {
-                                idioma_nuevo = Some(l);
-                            }
-                        }
-                    })
-                    .response
-                    // LA COBERTURA SE SIGUE DICIENDO mientras sea parcial: era
-                    // la explicación de la fila, y una aplicación a medio
-                    // traducir se lee como una traducción rota si nadie lo avisa.
-                    .on_hover_text(format!(
-                        "{} · {}",
-                        i18n::tr("Idioma"),
-                        i18n::tr(
-                            "de la interfaz y de lo que Lucy responde · traducidas esta pantalla, \
-                             la navegación y la ayuda; las demás van en camino",
-                        )
-                    ));
-            });
+            // SI NO CABE, A SU PROPIA FILA. `right` reparte de derecha a
+            // izquierda, y lo que no cabe ahí desborda hacia la IZQUIERDA: el
+            // desplegable se pintaba encima de «Avanzado». Medido el 23-nov-2026
+            // con el arnés: a 560 de ancho «Avanzado» acababa en x=441 y
+            // «Español» empezaba en x=440. Y ese ancho es real: la ventana de
+            // arranque (1180) con el lateral y el carril de Lucy abiertos —el
+            // carril está abierto junto a Configuración de serie— deja unos 512
+            // de contenido. Se mide lo que queda en la fila y no un ancho de
+            // ventana, porque el título y las pestañas cambian de largo con el
+            // idioma.
+            if ui.available_width() >= ANCHO_IDIOMA {
+                selector_de_idioma(ui);
+            } else {
+                idioma_debajo = true;
+            }
         });
+        if idioma_debajo {
+            selector_de_idioma(ui);
+        }
         if let Some(l) = idioma_nuevo {
             i18n::set(l);
         }
@@ -24830,7 +24971,44 @@ mod las_ocho_vistas {
         prepara: impl FnOnce(&mut App),
         luego: Option<Box<dyn FnOnce(&mut App)>>,
     ) -> Vec<(String, egui::Rect, egui::Rect)> {
+        pinta_con_rayas(v, ancho, alto, prepara, luego, &[]).0
+    }
+
+    /// Lo que el arnés le hace a la vista después de pintarla: lo que haría el
+    /// operador con el ratón y el teclado.
+    #[derive(Clone, Copy)]
+    enum Gesto<'a> {
+        /// Un clic en el centro del primer texto pintado que sea exactamente
+        /// éste. Cae si no se pinta: un clic en el vacío pasaría en verde.
+        Clic(&'a str),
+        /// Texto tecleado en lo que tenga el foco.
+        Escribe(&'a str),
+    }
+
+    /// `pinta_y_luego`, y además las rayas: cada `LineSegment` pintado, como el
+    /// rectángulo que va de un extremo al otro.
+    ///
+    /// Para lo que no es texto y sí se ve: la raya que `fila` pinta debajo de
+    /// cada fila menos la última. Ver
+    /// `las_filas_de_claves_api_llevan_su_raya_donde_toca`.
+    ///
+    /// Y DESPUÉS, `gestos`, cada uno con sus fotogramas: lo que no se puede
+    /// provocar desde `prepara` porque vive en egui y no en `App` —un
+    /// desplegable abierto, el foco de un campo—. Hasta esto, «Añadir
+    /// proveedor…» y el selector de modelos no se podían abrir en una prueba,
+    /// y lo que pasaba dentro se comprobaba leyendo el código.
+    fn pinta_con_rayas(
+        v: View,
+        ancho: f32,
+        alto: f32,
+        prepara: impl FnOnce(&mut App),
+        luego: Option<Box<dyn FnOnce(&mut App)>>,
+        gestos: &[Gesto],
+    ) -> (Vec<(String, egui::Rect, egui::Rect)>, Vec<egui::Rect>) {
         let _t = crate::layout::turno_del_acento();
+        // LA MÁQUINA DE LA PRUEBA, suelta al empezar y al acabar. La pone
+        // `sin_base` dentro de `prepara`; ver `maquina_de_prueba`.
+        let _m = crate::maquina_de_prueba::Turno::toma();
         // EN ESPAÑOL Y CON EL CERROJO PUESTO. El idioma es un global del
         // proceso y hay pruebas que lo cambian; pintar una vista lleva décimas
         // de segundo, así que sin esto una guardia que busque un rótulo —las
@@ -24853,19 +25031,31 @@ mod las_ocho_vistas {
             )),
             ..Default::default()
         };
-        let mut fuera = Vec::new();
-        let mut luego = luego;
-        let pasadas = if luego.is_some() { 4 } else { 2 };
-        // Dos pasadas, como el resto de los arneses: en la primera el atlas de
-        // fuentes todavía se está montando.
-        for pasada in 0..pasadas {
-            if pasada == 2 {
-                if let Some(f) = luego.take() {
-                    f(&mut app);
+        type Textos = Vec<(String, egui::Rect, egui::Rect)>;
+        fn recorre(
+            s: &egui::Shape,
+            clip: egui::Rect,
+            fuera: &mut Textos,
+            rayas: &mut Vec<egui::Rect>,
+        ) {
+            match s {
+                egui::Shape::Text(t) => fuera.push((
+                    t.galley.text().to_string(),
+                    t.galley.rect.translate(t.pos.to_vec2()),
+                    clip,
+                )),
+                egui::Shape::LineSegment { points, .. } => {
+                    rayas.push(egui::Rect::from_two_pos(points[0], points[1]))
                 }
+                egui::Shape::Vec(v) => v.iter().for_each(|s| recorre(s, clip, fuera, rayas)),
+                _ => {}
             }
-            fuera.clear();
-            let salida = ctx.run(input.clone(), |ctx| {
+        }
+        // UN FOTOGRAMA, con los eventos que se le den.
+        let corre = |app: &mut App, eventos: Vec<egui::Event>| -> (Textos, Vec<egui::Rect>) {
+            let mut entrada = input.clone();
+            entrada.events = eventos;
+            let salida = ctx.run(entrada, |ctx| {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::none())
                     .show(ctx, |ui| match v {
@@ -24879,27 +25069,52 @@ mod las_ocho_vistas {
                         View::Configuracion => app.configuracion(ui),
                     });
             });
-            fn recorre(
-                s: &egui::Shape,
-                clip: egui::Rect,
-                fuera: &mut Vec<(String, egui::Rect, egui::Rect)>,
-            ) {
-                match s {
-                    egui::Shape::Text(t) => fuera.push((
-                        t.galley.text().to_string(),
-                        t.galley.rect.translate(t.pos.to_vec2()),
-                        clip,
-                    )),
-                    egui::Shape::Vec(v) => v.iter().for_each(|s| recorre(s, clip, fuera)),
-                    _ => {}
+            let (mut fuera, mut rayas) = (Vec::new(), Vec::new());
+            for cs in &salida.shapes {
+                recorre(&cs.shape, cs.clip_rect, &mut fuera, &mut rayas);
+            }
+            (fuera, rayas)
+        };
+        // Dos pasadas, como el resto de los arneses: en la primera el atlas de
+        // fuentes todavía se está montando.
+        corre(&mut app, vec![]);
+        let mut ultimo = corre(&mut app, vec![]);
+        if let Some(f) = luego {
+            f(&mut app);
+            corre(&mut app, vec![]);
+            ultimo = corre(&mut app, vec![]);
+        }
+        for gesto in gestos {
+            match *gesto {
+                // APRETAR Y SOLTAR EN DOS FOTOGRAMAS, que es lo que egui llama un
+                // clic; y dos más detrás, porque lo que el clic abre —un
+                // desplegable es un `Area` aparte— se pinta un fotograma tarde.
+                Gesto::Clic(aguja) => {
+                    let pos = ultimo
+                        .0
+                        .iter()
+                        .find(|(s, _, _)| s == aguja)
+                        .unwrap_or_else(|| panic!("no se pinta «{aguja}», no hay donde hacer clic"))
+                        .1
+                        .center();
+                    let boton = |pressed| egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::default(),
+                    };
+                    corre(&mut app, vec![egui::Event::PointerMoved(pos), boton(true)]);
+                    corre(&mut app, vec![boton(false)]);
+                }
+                Gesto::Escribe(texto) => {
+                    corre(&mut app, vec![egui::Event::Text(texto.to_string())]);
                 }
             }
-            for cs in &salida.shapes {
-                recorre(&cs.shape, cs.clip_rect, &mut fuera);
-            }
+            corre(&mut app, vec![]);
+            ultimo = corre(&mut app, vec![]);
         }
         i18n::set(idioma_previo);
-        fuera
+        ultimo
     }
 
     /// Alto con el que cualquier vista cabe ENTERA dentro de su recorte.
@@ -25113,8 +25328,9 @@ mod las_ocho_vistas {
     /// por visita— depende de si otra prueba abrió la base antes, así que esa
     /// cifra puede ser un SUELO; las tres lecturas se imprimen al final para
     /// saber cuál se midió. La segunda, con `con_la_bandeja_llena`: sin base, con
-    /// el gasto dado hecho y la bandeja abierta con veinte avisos, que es el
-    /// peor caso de las dos pestañas.
+    /// el gasto dado hecho, la bandeja abierta con veinte avisos y NINGUNA clave
+    /// guardada —las pone el arnés, ver `maquina_de_prueba`—; las tres cifras de
+    /// la máquina del final solo valen para la primera pasada.
     #[test]
     #[ignore]
     fn cuanto_hay_de_verdad_en_configuracion() {
@@ -25885,6 +26101,18 @@ mod las_ocho_vistas {
     /// consulta al pintar.
     fn sin_base(a: &mut App, p: PestanaAjustes) {
         a.pestana_ajustes = p;
+        da_lo_leido(a);
+    }
+
+    /// `sin_base` sin tocar la pestaña: para después de `abre_los_avisos`,
+    /// que pasa por `ir_a` y deja por leer el gasto y el operador. Volver a
+    /// poner la pestaña ahí taparía justo lo que esas pruebas miran, que
+    /// `abre_los_avisos` cambie a «Avanzado» —así sobrevivió una mutación—.
+    fn da_lo_leido(a: &mut App) {
+        // NI LA BASE NI LAS CLAVES DE ESTA MÁQUINA: lo que se lea de la base al
+        // pintar cae con su nombre, y «Claves API» ve cero claves guardadas. Una
+        // prueba que quiera alguna la pone detrás con `sin_maquina`.
+        crate::maquina_de_prueba::sin_maquina(&[]);
         a.gasto_hist = Some(lucy_core::usage::Resumen {
             total: 4.2,
             llamadas: 120,
@@ -25919,10 +26147,9 @@ mod las_ocho_vistas {
         //
         // EL PEOR CASO QUE SE PUEDE PROVOCAR SIN LA MÁQUINA: la fila del gasto,
         // el ⚠ de un modelo de nube con la privacidad puesta, y la bandeja
-        // ABIERTA con veinte avisos. Lo único que no se puede fijar son las
-        // claves —`keys::hint` lee el Credential Manager—; con las seis
-        // guardadas «Claves API» pinta treinta y dos y la pestaña sigue por
-        // debajo, ver la cuenta del informe de la fase.
+        // ABIERTA con veinte avisos. Sin ninguna clave guardada: las claves las
+        // pone `sin_base`, y lo que pasa con las seis lo mide
+        // `la_metrica_de_esencial_no_depende_de_las_claves_de_la_maquina`.
         let peor = |a: &mut App| {
             con_la_bandeja_llena(a, PestanaAjustes::Esencial);
             a.privacy = true;
@@ -25983,7 +26210,9 @@ mod las_ocho_vistas {
             let t = pinta_con(View::Configuracion, ancho, 820.0, |a| {
                 a.pestana_ajustes = PestanaAjustes::Esencial;
                 a.abre_los_avisos();
-                // Lo que `abre_los_avisos` manda releer, dado hecho.
+                // Lo que `abre_los_avisos` manda releer, dado hecho, y la base
+                // vedada.
+                da_lo_leido(a);
                 a.avisos_l = Some(vec![lucy_core::notify::Registrado {
                     id: 7,
                     ts: ahora_epoch() - 120,
@@ -25997,7 +26226,6 @@ mod las_ocho_vistas {
                     visto: false,
                 }]);
                 a.avisos_sin_ver = 1;
-                a.perfil_l = Some(Vec::new());
             });
             let r = donde(&t, "PRUEBA-AVISO");
             assert!(
@@ -26037,16 +26265,67 @@ mod las_ocho_vistas {
         // Quien no lee español tiene que poder volver a su idioma sin adivinar
         // cuál de dos palabras en español lo esconde: el selector va en la
         // cabecera, encima de las pestañas, y se pinta con las dos.
-        for p in [PestanaAjustes::Esencial, PestanaAjustes::Avanzado] {
-            let t = pinta_con(View::Configuracion, 1136.0, 820.0, |a| sin_base(a, p));
-            let titulo = donde(&t, View::Configuracion.label());
-            let idioma = donde(&t, i18n::Lang::Es.nombre());
-            assert!(
-                (idioma.center().y - titulo.center().y).abs() < 12.0,
-                "en {p:?} el idioma no está en la cabecera: y={:.0} contra el título en y={:.0}",
-                idioma.center().y,
-                titulo.center().y
-            );
+        //
+        // A VARIOS ANCHOS, Y SIN PISAR NADA. Solo se miraba la altura y solo a
+        // 1136, y a 560 el desplegable se pintaba encima de «Avanzado»: lo que
+        // no cabe en un reparto de derecha a izquierda desborda hacia la
+        // izquierda. 512 es el contenido que deja la ventana de arranque (1180)
+        // con el lateral (248) y el carril de Lucy (384) abiertos, que es como
+        // se abre Configuración de serie. Lo encontró la revisión de la fase 3.
+        //
+        // DIECISÉIS DE HUECO ENTRE TEXTOS: el marco del desplegable empieza
+        // diez antes de su texto y el de la pestaña acaba cuatro después del
+        // suyo, así que con menos los dos marcos ya se tocan.
+        for ancho in [480.0, 512.0, 560.0, 600.0, 640.0, 1136.0] {
+            for p in [PestanaAjustes::Esencial, PestanaAjustes::Avanzado] {
+                let t = pinta_con(View::Configuracion, ancho, 820.0, |a| sin_base(a, p));
+                let titulo = donde(&t, View::Configuracion.label());
+                let idioma = donde(&t, i18n::Lang::Es.nombre());
+                let version = donde(&t, &format!("Lucy v{}", env!("CARGO_PKG_VERSION")));
+                assert!(
+                    idioma.left() >= 0.0 && idioma.right() <= ancho,
+                    "a {ancho}, en {p:?}, el idioma se sale de la vista: x {:.0}–{:.0}",
+                    idioma.left(),
+                    idioma.right()
+                );
+                for (nombre, r) in [
+                    ("el título", titulo),
+                    ("la versión", version),
+                    ("«Esencial»", donde(&t, "Esencial")),
+                    ("«Avanzado»", donde(&t, "Avanzado")),
+                ] {
+                    let misma_fila = idioma.top() < r.bottom() && r.top() < idioma.bottom();
+                    assert!(
+                        !misma_fila || idioma.left() >= r.right() + 16.0,
+                        "a {ancho}, en {p:?}, el idioma (x={:.0}) pisa {nombre} (acaba en x={:.0})",
+                        idioma.left(),
+                        r.right()
+                    );
+                }
+                // Y SIGUE SIENDO CABECERA: encima del primer panel, y en la fila
+                // del título cuando cabe —a 1136 cabe de sobra—.
+                let primero = donde(
+                    &t,
+                    match p {
+                        PestanaAjustes::Esencial => "Modelo y comportamiento",
+                        PestanaAjustes::Avanzado => "Interfaz",
+                    },
+                );
+                assert!(
+                    idioma.bottom() < primero.top(),
+                    "a {ancho}, en {p:?}, el idioma (y={:.0}) cae debajo del primer panel (y={:.0})",
+                    idioma.top(),
+                    primero.top()
+                );
+                if ancho >= 1136.0 {
+                    assert!(
+                        (idioma.center().y - titulo.center().y).abs() < 12.0,
+                        "en {p:?} el idioma no está en la cabecera: y={:.0} contra el título en y={:.0}",
+                        idioma.center().y,
+                        titulo.center().y
+                    );
+                }
+            }
         }
     }
 
@@ -26062,8 +26341,13 @@ mod las_ocho_vistas {
             880.0,
             820.0,
             |a| {
-                sin_base(a, PestanaAjustes::Esencial);
+                a.pestana_ajustes = PestanaAjustes::Esencial;
                 a.abre_los_avisos();
+                // DESPUÉS DE `abre_los_avisos` y no antes: pasa por `ir_a`, que
+                // deja el gasto y el operador por leer, y al volver a «Esencial»
+                // la fila del gasto se iba a la base del operador. Lo encontró la
+                // revisión de la fase 3; ahora la veda de `sin_base` lo tira.
+                da_lo_leido(a);
                 a.avisos_l = Some(Vec::new());
             },
             Some(Box::new(|a: &mut App| a.pestana_ajustes = PestanaAjustes::Esencial)),
@@ -26074,6 +26358,297 @@ mod las_ocho_vistas {
             "«Esencial» abre con su primer panel en y={:.0}: heredó el scroll de «Avanzado»",
             r.top()
         );
+    }
+
+    #[test]
+    fn la_metrica_de_esencial_no_depende_de_las_claves_de_la_maquina() {
+        // «CON LAS SEIS GUARDADAS SIGUE POR DEBAJO» lo decía un comentario y no
+        // lo comprobaba nadie: `keys::hint` leía el Credential Manager de la
+        // máquina donde corría la batería, así que la métrica medía las claves
+        // de quien la corriera —una de seis en la de la revisión—. Ahora las
+        // claves las pone `sin_maquina`, y se miden los dos extremos y el caso
+        // de en medio: ninguna, las seis, y cinco con la sexta a medio pegar.
+        let todas: Vec<&'static str> =
+            lucy_core::keys::PROVIDERS.iter().map(|(k, _, _)| *k).collect();
+        let casos: [(&str, &[&'static str], Option<&'static str>); 3] = [
+            ("ninguna", &[], None),
+            ("las seis", &todas, None),
+            ("cinco y una a medio pegar", &todas[..5], Some(todas[5])),
+        ];
+        for (nombre, claves, nueva) in casos {
+            let t = pinta_con(View::Configuracion, 1136.0, ALTO_ENTERO, |a| {
+                con_la_bandeja_llena(a, PestanaAjustes::Esencial);
+                crate::maquina_de_prueba::sin_maquina(claves);
+                a.clave_nueva = nueva;
+                a.privacy = true;
+                a.chat_model = "claude-opus-5-5::high".into();
+            });
+            assert!(
+                t.len() < 90,
+                "con {nombre}, «Esencial» pinta {} formas de texto:\n{:#?}",
+                t.len(),
+                t.iter().map(|(s, _, _)| s.as_str()).collect::<Vec<_>>()
+            );
+            // Y que las claves de la prueba son las que se pintan: con las de la
+            // máquina, «las seis» no tendría por qué enseñar la sexta.
+            let filas = lucy_core::keys::PROVIDERS
+                .iter()
+                .filter(|(_, e, _)| t.iter().any(|(s, _, _)| s == e))
+                .count();
+            assert_eq!(
+                filas,
+                claves.len() + usize::from(nueva.is_some()),
+                "con {nombre}, «Claves API» no pinta las claves de la prueba"
+            );
+            // Y LA PÍLDORA DEL MODELO, que pregunta por otro camino —`with_key`,
+            // con su caché de proceso—: el «sin clave» de un Opus sale si y solo
+            // si la prueba no le dio la de Anthropic.
+            assert_eq!(
+                t.iter().any(|(s, _, _)| s == "sin clave"),
+                !claves.contains(&"anthropic"),
+                "con {nombre}, la píldora del modelo no mira las claves de la prueba"
+            );
+        }
+    }
+
+    #[test]
+    fn las_filas_de_claves_api_llevan_su_raya_donde_toca() {
+        // LA BANDERA `ultima`, PINTADA. `claves_a_ensenar` la calcula bien y
+        // `las_claves_que_se_pintan_llevan_bien_su_ultima_fila` lo comprueba,
+        // pero si el panel la ignorara no caía nada: cambiar las dos `*ultima`
+        // por `false` pasaba la batería en verde —la mutación de la revisión de
+        // la fase 3—. Aquí se mira la raya que `fila` pinta debajo: entre dos
+        // claves tiene que haberla, y debajo de la última no.
+        //
+        // LAS DOS RAMAS DEL PANEL: dos guardadas, y una guardada con otra a
+        // medio dar de alta, que es la otra llamada a `fila`.
+        for (claves, nueva) in [
+            (&["anthropic", "openai"][..], None),
+            (&["anthropic"][..], Some("openai")),
+        ] {
+            let (t, rayas) = pinta_con_rayas(
+                View::Configuracion,
+                1136.0,
+                ALTO_ENTERO,
+                |a| {
+                    sin_base(a, PestanaAjustes::Esencial);
+                    crate::maquina_de_prueba::sin_maquina(claves);
+                    a.clave_nueva = nueva;
+                },
+                None,
+                &[],
+            );
+            let primera = donde(&t, "Anthropic");
+            let ultima = donde(&t, "OpenAI");
+            let anadir = donde(&t, "Añadir proveedor…");
+            // Una raya de la fila: cruza la etiqueta de lado a lado, a la altura
+            // que se le pida.
+            let hay_raya = |desde: f32, hasta: f32| {
+                rayas.iter().any(|r| {
+                    r.height() < 0.5
+                        && r.left() <= primera.left()
+                        && r.right() >= primera.right()
+                        && r.top() > desde
+                        && r.top() < hasta
+                })
+            };
+            assert!(
+                hay_raya(primera.bottom(), ultima.top()),
+                "con {claves:?} y {nueva:?}, entre la primera clave y la segunda no hay raya"
+            );
+            assert!(
+                !hay_raya(ultima.bottom(), anadir.top()),
+                "con {claves:?} y {nueva:?}, la última clave lleva una raya debajo que no separa nada"
+            );
+        }
+    }
+
+    #[test]
+    fn elegir_otro_proveedor_tira_la_clave_a_medio_pegar() {
+        // LA FUGA. Con un proveedor elegido en «Añadir proveedor…» y su clave
+        // pegada sin guardar, el desplegable sigue ofreciendo los demás, y
+        // elegir otro solo cambiaba `clave_nueva`: la fila del primero dejaba de
+        // pintarse y lo pegado se quedaba en `api_keys`, invisible, hasta cerrar
+        // la aplicación. Volver a elegirlo sacaba el campo relleno. Lo encontró
+        // la revisión de la fase 3, leyendo el código: no había forma de abrir
+        // el desplegable en una prueba.
+        //
+        // CON EL RATÓN Y EL TECLADO: se elige OpenAI, se pega una clave en su
+        // campo, se elige xAI y se vuelve a OpenAI. Su campo tiene que salir
+        // vacío, con su «pegar clave». Sin «Guardar» ni Intro: con la máquina
+        // vedada, `keys::set` caería.
+        use Gesto::{Clic, Escribe};
+        let (t, _) = pinta_con_rayas(
+            View::Configuracion,
+            1136.0,
+            ALTO_ENTERO,
+            |a| sin_base(a, PestanaAjustes::Esencial),
+            None,
+            &[
+                Clic("Añadir proveedor…"),
+                Clic("OpenAI"),
+                Clic("pegar clave"),
+                Escribe("sk-PEGADA-SIN-GUARDAR"),
+                Clic("Añadir proveedor…"),
+                Clic("xAI"),
+                Clic("Añadir proveedor…"),
+                Clic("OpenAI"),
+            ],
+        );
+        assert!(t.iter().any(|(s, _, _)| s == "OpenAI"), "la fila de OpenAI no se pinta");
+        assert!(!t.iter().any(|(s, _, _)| s == "xAI"), "la fila de xAI sigue pintada");
+        assert!(
+            t.iter().any(|(s, _, _)| s == "pegar clave"),
+            "al volver a OpenAI el campo sale relleno con lo que se pegó antes"
+        );
+        // EL CONTROL: el campo SÍ se rellena al teclear. Si no, lo de arriba
+        // pasaría en verde porque nada llegó a escribirse nunca.
+        let (t, _) = pinta_con_rayas(
+            View::Configuracion,
+            1136.0,
+            ALTO_ENTERO,
+            |a| sin_base(a, PestanaAjustes::Esencial),
+            None,
+            &[
+                Clic("Añadir proveedor…"),
+                Clic("OpenAI"),
+                Clic("pegar clave"),
+                Escribe("sk-PEGADA-SIN-GUARDAR"),
+            ],
+        );
+        assert!(
+            !t.iter().any(|(s, _, _)| s == "pegar clave"),
+            "lo tecleado no llega al campo de la clave: la prueba no mide nada"
+        );
+        // Y elegir el mismo que ya estaba no borra lo que se está escribiendo.
+        let mut a = App::new_con(None, false);
+        a.elige_proveedor_nuevo("gemini");
+        a.api_keys.insert("gemini".into(), "a medias".into());
+        a.elige_proveedor_nuevo("gemini");
+        assert_eq!(a.api_keys.get("gemini").map(String::as_str), Some("a medias"));
+    }
+
+    #[test]
+    fn el_selector_de_modelos_abre_hacia_donde_hay_sitio() {
+        // EL MISMO `model_picker` EN DOS SITIOS, con la dirección como
+        // parámetro. En la caja de la conversación la píldora vive abajo y el
+        // menú tiene que abrir hacia arriba; en Configuración la fila está a
+        // y≈111, y hacia arriba se saldría por el techo. La revisión de la fase
+        // 3 lo comprobó leyendo el código, porque abrir el desplegable no se
+        // podía en una prueba.
+        //
+        // La aguja es lo primero del menú, la casilla de búsqueda.
+        let pildora = "Claude Opus 5.5 — Alto";
+        let modelo = |a: &mut App| {
+            sin_base(a, PestanaAjustes::Esencial);
+            a.chat_model = "claude-opus-5-5::high".into();
+        };
+        let (t, _) =
+            pinta_con_rayas(View::Configuracion, 1136.0, 820.0, modelo, None, &[Gesto::Clic(pildora)]);
+        let (p, menu) = (donde(&t, pildora), donde(&t, "Buscar modelo…"));
+        assert!(
+            menu.top() > p.bottom(),
+            "en Configuración el menú abre hacia arriba: búsqueda en y={:.0}, píldora en y={:.0}",
+            menu.top(),
+            p.top()
+        );
+        // LA CAJA, A DOS ANCHOS: con sitio la píldora va junto a la carpeta, y
+        // por debajo de 260 px sola. Son dos llamadas a `model_picker`, y a
+        // 1136 solo se pinta la primera.
+        //
+        // Y ALTA: en la pantalla de inicio la caja va centrada, y a 820 un
+        // menú abierto hacia abajo no cabe y egui lo sube hasta el borde, por
+        // encima de la píldora. Con eso la dirección equivocada pasaba en verde.
+        for ancho in [1136.0, 420.0] {
+            let (t, _) =
+                pinta_con_rayas(View::TerminalIa, ancho, 2400.0, modelo, None, &[Gesto::Clic(pildora)]);
+            let (p, menu) = (donde(&t, pildora), donde(&t, "Buscar modelo…"));
+            assert!(
+                menu.bottom() < p.top(),
+                "a {ancho}, en la caja el menú abre hacia abajo: búsqueda en y={:.0}, píldora en y={:.0}",
+                menu.top(),
+                p.top()
+            );
+        }
+    }
+
+    #[test]
+    fn al_acabar_un_turno_configuracion_relee_el_gasto_y_el_operador() {
+        // Configuración lee el gasto y lo apuntado del operador UNA VEZ POR
+        // VISITA, y el carril de Lucy está abierto a su lado de serie: lo que
+        // un turno gastaba y lo que Lucy apuntaba en él no salía hasta salir y
+        // volver a entrar. Lo encontró la revisión de la fase 3.
+        let mut a = App::new_con(None, false);
+        a.gasto_hist = Some(lucy_core::usage::Resumen::default());
+        a.perfil_l = Some(Vec::new());
+        let uid = a.tabs[0].uid;
+        a.turn_finished(uid, 12);
+        assert!(a.gasto_hist.is_none(), "el gasto de este turno no se relee");
+        assert!(a.perfil_l.is_none(), "lo que Lucy apuntó en este turno no se relee");
+    }
+
+    #[test]
+    fn cada_gasto_apuntado_hace_que_configuracion_lo_relea() {
+        // LO QUE SE GASTA FUERA DE UN TURNO: los títulos, las sugerencias de
+        // inicio, los sub-agentes y lo que llega de un turno detenido. Cada
+        // `usage::apunta` va seguido de la línea que deja el gasto por leer;
+        // con `turn_finished` solo, un título pedido después del turno no
+        // llegaba al «hoy» hasta la vuelta siguiente.
+        //
+        // LA AGUJA SE ARMA EN EJECUCIÓN, y se lee la producción sin pruebas ni
+        // comentarios: ver «Guardias que no guardan».
+        let aguja = format!("lucy_core::{}::apunta(", "usage");
+        let relee = format!("self.{} = None;", "gasto_hist");
+        let mut mirados = 0;
+        for (nombre, crudo) in [("main.rs", include_str!("main.rs")), ("bombas.rs", include_str!("bombas.rs"))] {
+            let p = crate::fuente_sin_pruebas::produccion(crudo);
+            for (i, _) in p.match_indices(&aguja) {
+                mirados += 1;
+                // Hasta el final de la llamada y la línea siguiente.
+                let tras = &p[i..];
+                let fin = tras.find(");").expect("una llamada sin cerrar");
+                let siguiente = tras[fin + 2..].trim_start().lines().next().unwrap_or("");
+                assert!(
+                    siguiente.trim() == relee,
+                    "en {nombre}, un `usage::apunta` no deja el gasto por releer; sigue con: {siguiente:?}"
+                );
+            }
+        }
+        assert!(mirados >= 5, "solo he visto {mirados} sitios que apuntan gasto");
+    }
+
+    #[test]
+    fn la_veda_de_la_base_cae_con_el_nombre_de_la_llamada() {
+        // LA VEDA ES LA GUARDIA, y nadie la miraba: con todo dado hecho, quitar
+        // el `assert!` de `de_la_base` dejaba la batería en verde, y la prueba
+        // del scroll que leía la base real habría vuelto a pasar sin que nada lo
+        // dijera —es el «(control)» de las mutaciones de la revisión—. Se mira
+        // con un cierre que no toca nada: la prueba no lee la base ni con la
+        // veda rota.
+        let _m = crate::maquina_de_prueba::Turno::toma();
+        assert_eq!(de_la_base("libre", || 7), 7, "sin veda, `de_la_base` no llama");
+        crate::maquina_de_prueba::sin_maquina(&[]);
+        let r = std::panic::catch_unwind(|| de_la_base("usage::resumen", || 7));
+        let msg = r
+            .expect_err("con la base vedada, `de_la_base` deja pasar la llamada")
+            .downcast::<String>()
+            .map(|s| *s)
+            .unwrap_or_default();
+        assert!(msg.contains("usage::resumen"), "la veda no dice qué llamada cayó: {msg:?}");
+    }
+
+    #[test]
+    #[should_panic(expected = "ha ido a la máquina del operador: usage::resumen")]
+    fn pintar_esencial_sin_el_gasto_dado_cae_en_vez_de_leer_la_base() {
+        // Y QUE «ESENCIAL» PASA POR ELLA. Si la lectura del gasto volviera a
+        // llamar a `usage::resumen` a pelo, una prueba que se dejara el gasto
+        // sin dar leería `%APPDATA%` en verde, que es lo que hacía la del
+        // scroll. Aquí se deja sin dar a propósito, con la base vedada: tiene
+        // que caer ANTES de leer.
+        pinta_con(View::Configuracion, 1136.0, 820.0, |a| {
+            sin_base(a, PestanaAjustes::Esencial);
+            a.gasto_hist = None;
+        });
     }
 
     #[test]
@@ -26197,14 +26772,38 @@ mod la_maqueta_de_configuracion {
         // empiece una columna. Contar —«paneles menos dos igual a escalones»—
         // daría el mismo verde con un escalón de más en un sitio y uno de
         // menos en otro, y no diría cuál falta.
+        //
+        // UN PANEL ES UN `panel(` O UNA LLAMADA A UN `self.cfg_…`, y desde la
+        // fase 3 hace falta lo segundo. «Avisos del vigilante» y los umbrales
+        // son métodos aparte que la columna llama, y su `panel(` está escrito
+        // en otro sitio del fichero. Mirando solo `panel(`, el tramo entre el
+        // de los umbrales y el de «Operador» contenía la firma de
+        // `cfg_columna_avanzada_der` y se saltaba entero: el escalón entre
+        // los avisos y «Operador» no lo miraba nadie, y cambiarlo por `GAP`
+        // pasaba la batería en verde —la mutación de la revisión—. Con las
+        // llamadas en la lista, ese hueco es el tramo de `self.cfg_avisos(`
+        // a `panel(`, que no cruza ninguna firma y se mira.
+        //
+        // Y SE SALTA TODO TRAMO QUE CRUCE UNA FIRMA `fn cfg_`, no solo las de
+        // columna: el de la llamada `self.cfg_umbrales(` a su propio `panel(`
+        // es el mismo panel, no un hueco entre dos.
         let p = produccion();
-        let donde: Vec<usize> = p.match_indices("panel(").map(|(i, _)| i).collect();
+        let mut donde: Vec<usize> = p
+            .match_indices("panel(")
+            .chain(p.match_indices("self.cfg_"))
+            .map(|(i, _)| i)
+            .collect();
+        donde.sort_unstable();
         assert!(donde.len() >= 4, "solo veo {} paneles: la aguja ya no casa", donde.len());
+        assert!(
+            p.matches("self.cfg_").count() >= 2,
+            "no veo las llamadas a los paneles aparte: la aguja ya no casa"
+        );
         let mut sin_escalon: Vec<String> = Vec::new();
         let mut mirados = 0;
         for par in donde.windows(2) {
             let tramo = &p[par[0]..par[1]];
-            if tramo.contains("fn cfg_columna_") {
+            if tramo.contains("fn cfg_") {
                 continue;
             }
             mirados += 1;
@@ -26424,8 +27023,9 @@ mod la_maqueta_de_configuracion {
         // «Claves API» pinta solo las guardadas, y la bandera `ultima` de cada
         // fila se calcula sobre ESA lista. Con el bucle de antes salía de
         // `i == 5`: filtrando sin recalcularla, la última clave guardada se
-        // quedaba con una raya debajo que no separa nada. Ninguna otra guardia
-        // mira las banderas de este panel.
+        // quedaba con una raya debajo que no separa nada. Que el panel use lo
+        // que esto devuelve lo mira, pintado,
+        // `las_filas_de_claves_api_llevan_su_raya_donde_toca`.
         use crate::vista_config::claves_a_ensenar;
         let (filas, anadir) = claves_a_ensenar(&[], None);
         assert!(filas.is_empty(), "sin claves pinta filas: {filas:?}");
