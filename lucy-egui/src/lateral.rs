@@ -1000,17 +1000,12 @@ mod tests {
         // la raya entre paneles— miden 6 px o menos a propósito y egui ensancha
         // su zona de agarre por su cuenta, así que no cuentan.
         //
-        // Configuración y Memoria se están rehaciendo en otra rama (fase 3) y
-        // entran aquí cuando se fusionen.
         let _t = crate::layout::turno_del_acento();
         let _i = i18n::turno_del_idioma();
         let previo = i18n::lang();
         i18n::set(i18n::Lang::Es);
         let mut malos = Vec::new();
         for v in View::ALL {
-            if matches!(v, View::Configuracion | View::Memoria) {
-                continue;
-            }
             let mut app = app_con_dos();
             app.view = v;
             for (r, n) in objetivos(&mut app, 1280.0) {
@@ -1103,17 +1098,12 @@ mod tests {
         // redimensionar paneles de egui —de 10 px— son suyas y no se pueden
         // sacar; se saltan.
         //
-        // Configuración y Memoria se están rehaciendo en otra rama (fase 3) y
-        // entran aquí cuando se fusionen.
         let _t = crate::layout::turno_del_acento();
         let _i = i18n::turno_del_idioma();
         let previo = i18n::lang();
         i18n::set(i18n::Lang::Es);
         let mut malos = std::collections::BTreeSet::new();
         for v in View::ALL {
-            if matches!(v, View::Configuracion | View::Memoria) {
-                continue;
-            }
             let mut app = app_con_dos();
             // UNA CONVERSACIÓN QUE NO CABE: su `ScrollArea` se puede arrastrar, y
             // eso es lo que egui mete en el orden del tabulador. Sin esto la
@@ -1130,9 +1120,15 @@ mod tests {
                     continue;
                 }
                 let donde = format!("{}: «{n}» {:.0}×{:.0} en ({:.0},{:.0})", v.label(), r.width(), r.height(), r.min.x, r.min.y);
-                if lado <= 8.0 || r.width() > 600.0 {
+                // Una superficie, no un control: el borde de 6 px de la ventana o un
+                // área grande sin nada que hacer. Un campo ancho de una línea —el
+                // buscador de Memoria, 676×24— sí es un control.
+                if lado <= 8.0 || (r.width() > 600.0 && r.height() > 100.0) {
                     malos.insert(format!("{donde}: no es un control"));
-                } else if !visto && !n.contains("TextInput") {
+                // Los campos de texto no llevan anillo: su señal es el cursor. Un
+                // número arrastrable (`DragValue`, «SpinButton») con el foco del
+                // teclado se vuelve un campo de texto con su cursor.
+                } else if !visto && !n.contains("TextInput") && !n.contains("SpinButton") {
                     malos.insert(format!("{donde}: sin anillo"));
                 }
             }

@@ -239,7 +239,7 @@ impl App {
                                         // hacer dentro del bucle, al contrario que
                                         // marcar leído.
                                         if ui
-                                            .small_button(i18n::tr("Copiar"))
+                                            .add(egui::Button::new(i18n::tr("Copiar")).small().min_size(egui::vec2(0.0, theme::H_SM)))
                                             .on_hover_text(i18n::tr(
                                                 "Copiar el aviso para pegarlo en un ticket",
                                             ))
@@ -694,7 +694,7 @@ impl App {
                                 None => pista.clone(),
                             };
                             fila(ui, etiqueta, Some(&sub), *ultima, |ui| {
-                                if ui.small_button(i18n::tr("Quitar")).clicked() {
+                                if ui.add(egui::Button::new(i18n::tr("Quitar")).small().min_size(egui::vec2(0.0, theme::H_SM))).clicked() {
                                     borrar = Some(clave.to_string());
                                 }
                                 ui.add_space(4.0);
@@ -706,7 +706,7 @@ impl App {
                                         } else {
                                             "Probar"
                                         }))
-                                        .small(),
+                                        .small().min_size(egui::vec2(0.0, theme::H_SM)),
                                     )
                                     .on_hover_text(i18n::tr("Pide el catálogo de modelos — no gasta"))
                                     .clicked()
@@ -747,7 +747,7 @@ impl App {
                                 let pulsado = ui
                                     .add_enabled(
                                         !buf.trim().is_empty(),
-                                        egui::Button::new(i18n::tr("Guardar")).small(),
+                                        egui::Button::new(i18n::tr("Guardar")).small().min_size(egui::vec2(0.0, theme::H_SM)),
                                     )
                                     .clicked();
                                 pedir = (intro || pulsado) && !buf.trim().is_empty();
@@ -755,7 +755,7 @@ impl App {
                                 // control son 260 px, y la casilla, «Guardar» y
                                 // un «Cancelar» con su aire no caben en ella.
                                 if ui
-                                    .small_button("×")
+                                    .add(egui::Button::new("×").small().min_size(egui::vec2(theme::H_MD, theme::H_MD)))
                                     .on_hover_text(i18n::tr("Cancelar"))
                                     .clicked()
                                 {
@@ -931,7 +931,7 @@ impl App {
                 ui.add_space(8.0);
                 row_align(ui, 24.0, egui::Align::Center, |ui| {
                     right(ui, 24.0, |ui| {
-                        redetectar = ui.small_button(i18n::tr("↻ Redetectar")).clicked();
+                        redetectar = ui.add(egui::Button::new(i18n::tr("↻ Redetectar")).small().min_size(egui::vec2(0.0, theme::H_SM))).clicked();
                     });
                 });
             },
@@ -1218,7 +1218,7 @@ impl App {
                 // un control que no hace nada, y esos enseñan a no leer los
                 // demás.
                 if !de_fabrica
-                    && ui.small_button(i18n::tr("Volver a los de fábrica")).clicked()
+                    && ui.add(egui::Button::new(i18n::tr("Volver a los de fábrica")).small().min_size(egui::vec2(0.0, theme::H_SM))).clicked()
                 {
                     restaurar = true;
                 }
@@ -1349,7 +1349,7 @@ impl App {
                     let etiqueta = e.key.replace('_', " ");
                     fila(ui, &etiqueta, Some(&e.value), i == ultimo, |ui| {
                         if ui
-                            .small_button("×")
+                            .add(egui::Button::new("×").small().min_size(egui::vec2(theme::H_MD, theme::H_MD)))
                             .on_hover_text(i18n::tr("Que Lucy lo olvide"))
                             .clicked()
                         {
@@ -1387,7 +1387,7 @@ impl App {
             "Skills",
             |ui| {
                 if ui
-                    .small_button(i18n::tr("Instalar…"))
+                    .add(egui::Button::new(i18n::tr("Instalar…")).small().min_size(egui::vec2(0.0, theme::H_SM)))
                     .on_hover_text(
                         "Elige la carpeta de un skill, o una que contenga varios — un \
                          repositorio descargado sirve tal cual",
@@ -1416,7 +1416,7 @@ impl App {
                         // derecha. La «×» va al borde y el interruptor a su
                         // izquierda, que es el orden de las filas de claves.
                         if ui
-                            .small_button("×")
+                            .add(egui::Button::new("×").small().min_size(egui::vec2(theme::H_MD, theme::H_MD)))
                             .on_hover_text(i18n::tr("Desinstalar: borra la carpeta del skill"))
                             .clicked()
                         {

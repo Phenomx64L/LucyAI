@@ -1774,7 +1774,7 @@ impl App {
                                 } else {
                                     "Rehacer"
                                 }))
-                                .small(),
+                                .small().min_size(egui::vec2(0.0, theme::H_SM)),
                             )
                             .clicked()
                         {
@@ -1801,7 +1801,7 @@ impl App {
                     );
                 });
                 fila(ui, "Copia de seguridad", Some("consistente, aunque Lucy esté escribiendo"), false, |ui| {
-                    copiar = ui.small_button(i18n::tr("Guardar copia…")).clicked();
+                    copiar = ui.add(egui::Button::new(i18n::tr("Guardar copia…")).small().min_size(egui::vec2(0.0, theme::H_SM))).clicked();
                 });
                 // LA ETIQUETA ESTABA VACÍA, y la banda se pintaba igual: `fila`
                 // mide 50 px cuando hay subtítulo (ver su `base` en `main.rs`),
@@ -1810,7 +1810,7 @@ impl App {
                 // como el de la fila de encima —«Copia de seguridad»—, que es la
                 // otra acción de este panel.
                 fila(ui, "Recuento", Some("vuelve a contar lo de arriba"), true, |ui| {
-                    recargar = ui.small_button(i18n::tr("↻ Recontar")).clicked();
+                    recargar = ui.add(egui::Button::new(i18n::tr("↻ Recontar")).small().min_size(egui::vec2(0.0, theme::H_SM))).clicked();
                 });
                 // ── purgas ───────────────────────────────────────────────────
                 //
@@ -1846,7 +1846,7 @@ impl App {
                                     .size(theme::FS_FOOTNOTE)
                                     .color(if lista { theme::red() } else { theme::txt3() }),
                                 )
-                                .small(),
+                                .small().min_size(egui::vec2(0.0, theme::H_SM)),
                             )
                             .on_hover_text(p.describe(&r))
                             .clicked()

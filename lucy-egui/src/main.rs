@@ -24570,7 +24570,9 @@ mod llevarse_un_aviso {
         let p = crate::fuente_sin_pruebas::produccion(include_str!("vista_config.rs"));
         let i = p.find("copy_text(Self::aviso_para_ticket").expect("ya no se copia el aviso");
         // El manejador del boton de copiar, hasta que se cierra su `if`.
-        let ini = p[..i].rfind("small_button").expect("el boton de copiar no existe");
+        // Por su rótulo y no por `small_button`: el botón pasó a llevar el suelo
+        // de alto de un control (fase 4) y ya no se escribe así.
+        let ini = p[..i].rfind("tr(\"Copiar\")").expect("el boton de copiar no existe");
         let bloque = &p[ini..i + 200];
         assert!(!bloque.contains("uno_visto"), "copiar marca el aviso leido:\n{bloque}");
         assert!(!bloque.contains("marca_vistos"), "copiar marca el aviso leido:\n{bloque}");
