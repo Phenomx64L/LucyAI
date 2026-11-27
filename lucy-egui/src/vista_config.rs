@@ -16,140 +16,51 @@
 use super::*;
 
 impl App {
-    /// Modelo, privacidad, Ollama e interfaz: lo que gobierna cómo se comporta.
+    /// «Avisos del vigilante»: la bandeja y cómo se redactan los avisos.
     ///
-    /// CINCO PANELES. `s` es la foto del equipo y la usa «Este equipo».
+    /// UN PANEL PROPIO, Y ANTES ERA UN TROZO DE «MODELO Y COMPORTAMIENTO»:
+    /// doscientas treinta líneas en mitad de aquel panel. Abierta, la bandeja
+    /// pinta hasta veinte avisos de unas siete formas de texto cada uno, o sea
+    /// hasta ciento cuarenta, y «Esencial» tiene que quedarse por debajo de
+    /// noventa. Con la bandeja dentro, la pestaña cabía o no según cuántos avisos
+    /// hubiera sin leer.
     ///
-    /// LO QUE DECÍA AQUÍ ERA FALSO POR CONTEO, dos veces: que ese panel vive
-    /// «al final de esta columna» —detrás de su `panel(` todavía va
-    /// `cfg_umbrales` con el suyo— y que así «las dos quedan a la misma
-    /// altura» —no quedan—.
-    ///
-    /// MEDIDO EL 13-NOV-2026 con `cuanto_hay_de_verdad_en_configuracion`, a
-    /// 1136 de ancho y con la base sin abrir: el último texto de esta columna
-    /// queda en y=1910 y el de la derecha en y=1621. Son 289 px de columna
-    /// izquierda sin nada al lado. No se podía saber antes: el instrumento que
-    /// había pinta a 820 de alto y no ve lo que cae bajo el pliegue.
-    pub(crate) fn cfg_columna_izquierda(
-        &mut self,
-        ui: &mut egui::Ui,
-        col: f32,
-        s: &lucy_core::system::SysSnapshot,
-    ) {
-        // ── modelo y comportamiento ──────────────────────────────────────────
-        let aviso = lucy_core::cloud::allowed(&self.chat_model, self.privacy).err();
-        let mut privado = self.privacy;
-        let mut tope = self.max_loops;
-        let mut tope_gasto = self.spend_limit;
-        let mut tono = self.tono;
-        let mut enrutado = self.enrutado;
-        let gastado = self.gasto_sesion();
-        let modelo = self.chat_model.clone();
-        let desc = i18n::modelo(lucy_core::models::describe(&modelo));
+    /// LO PRIMERO DE SU COLUMNA EN «AVANZADO», para que `abre_los_avisos` la
+    /// deje a la vista. El escalón que la separa de «Operador» va en la columna,
+    /// detrás de la llamada, y lo mira
+    /// `cada_panel_de_configuracion_empieza_con_el_escalon_de_seccion`, que
+    /// cuenta como panel tanto un `panel(` como una llamada a `self.cfg_…`.
+    pub(crate) fn cfg_avisos(&mut self, ui: &mut egui::Ui, col: f32) {
+        // A LA VISTA, una vez: lo pide `abre_los_avisos`. El salto es seco
+        // porque el `ScrollArea` de la vista no anima; ver `configuracion`.
+        if std::mem::take(&mut self.avisos_a_la_vista) {
+            ui.scroll_to_cursor(Some(egui::Align::TOP));
+        }
         panel(
             ui,
             col,
-            icons::Icon::Sparkles,
-            "Modelo y comportamiento",
+            icons::Icon::Shield,
+            "Avisos del vigilante",
             |_| {},
             |ui| {
-                // La descripción SOLO si dice algo distinto del id. Para un
-                // modelo de Ollama, `describe` devuelve el id tal cual, y la
-                // fila quedaba con la misma cadena arriba y abajo — una línea
-                // que no informa y que hace dudar de si son dos cosas distintas.
-                let sub = (desc != modelo).then_some(desc.as_str());
-                fila(ui, "Modelo activo", sub, false, |ui| {
-                    // TRUNCADO: un id como `gemini-3.1-pro-preview::high` son
-                    // veintiocho caracteres en monoespaciada, y en una ventana
-                    // estrecha no cabe en su mitad. Sin esto pediría el ancho
-                    // entero y volvería a desbordar la fila.
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(&modelo)
-                                .size(theme::FS_FOOTNOTE)
-                                .monospace()
-                                .color(theme::txt()),
-                        )
-                        .truncate(),
-                    )
-                    .on_hover_text(&modelo);
-                });
-                // EL SEGMENTADO Y NO UNA CASILLA, porque los dos estados tienen
-                // nombre y consecuencia. Una casilla marcada obliga a deducir
-                // qué significa estar marcada, y para el ajuste que decide si
-                // tus datos salen del equipo esa deducción no se puede pedir.
-                fila(
-                    ui,
-                    "Modo privacidad",
-                    Some("todo el tráfico a Ollama local"),
-                    false,
-                    |ui| {
-                        if let Some(i) =
-                            segmentado(
-                                ui,
-                                "privacidad",
-                                180.0,
-                                &["Activado", "Apagado"],
-                                usize::from(!privado),
-                            )
-                        {
-                            privado = i == 0;
-                        }
-                    },
-                );
-                fila(
-                    ui,
-                    "Tope de pasos seguidos",
-                    Some("comandos encadenados sin aprobar, por orden"),
-                    false,
-                    |ui| {
-                        // De uno en uno: cada paso es un comando que se ejecuta
-                        // solo en la máquina de alguien, así que la unidad en la
-                        // que se piensa este número es el paso.
-                        numero(ui, &mut tope, MAX_LOOPS_MIN, MAX_LOOPS_MAX, 1.0, |d| {
-                            d.speed(0.25)
-                        });
-                    },
-                );
-                // El gasto se enseña JUNTO al tope, no solo el tope: «llevas
-                // 0,42 de 1,00» es lo que permite decidir si el número está
-                // bien puesto. Un límite sin el consumo al lado es un número
-                // que se pone a ojo una vez y no se vuelve a mirar.
-                fila(
-                    ui,
-                    "Tope de gasto de la sesión",
-                    Some(&if tope_gasto > 0.0 {
-                        i18n::trf(
-                            "llevas {g} · al cruzarlo se apaga el automático",
-                            &[("g", &lucy_core::pricing::fmt_usd(gastado))],
-                        )
-                    } else {
-                        i18n::trf(
-                            "llevas {g} · 0 = sin límite",
-                            &[("g", &lucy_core::pricing::fmt_usd(gastado))],
-                        )
-                    }),
-                    false,
-                    |ui| {
-                        // De cuarto en cuarto: es dinero, y en dinero nadie
-                        // piensa de céntimo en céntimo ni de dólar en dólar.
-                        numero(ui, &mut tope_gasto, 0.0, 500.0, 0.25, |d| {
-                            d.speed(0.05).prefix("$").max_decimals(2)
-                        });
-                    },
-                );
                 // ── EL VIGILANTE ────────────────────────────────────────
                 //
-                // Los avisos sin leer van AQUÍ y no en un icono aparte, porque
-                // aquí es donde el operador viene a decidir cuánto habla Lucy.
                 // Ver `lucy_core::notify`: el globo de Windows se pierde en
                 // cuanto se va de pantalla, así que este recuento es la única
                 // memoria fiable de lo que se dijo.
-                let sin_ver = lucy_core::notify::cuantos_sin_ver();
+                //
+                // EL CONTADOR DE `App` Y NO UNA CONSULTA. Esto era
+                // `notify::cuantos_sin_ver()` en cada fotograma, que es lo que el
+                // propio campo dice que no se hace: sesenta consultas por segundo
+                // para un número que cambia cuando el vigilante habla. El campo
+                // se refresca donde cambia —al acabar una ronda y al marcar— y
+                // es el mismo que enseña el lateral, así que los dos ya no pueden
+                // decir cifras distintas.
+                let sin_ver = self.avisos_sin_ver;
                 if self.avisos_abiertos && self.avisos_l.is_none() {
                     // VEINTE, no todos: la bandeja marca lo que tiene pintado, y
                     // pintar doscientos es la forma de que nadie lea ninguno.
-                    self.avisos_l = Some(lucy_core::notify::sin_ver(20));
+                    self.avisos_l = Some(de_la_base("notify::sin_ver", || lucy_core::notify::sin_ver(20)));
                 }
                 let mut abrir: Option<bool> = None;
                 let mut marcar: Vec<i64> = Vec::new();
@@ -388,14 +299,123 @@ impl App {
                         "las cifras se comprueban una a una contra la medición; hoy con un \
                          modelo pequeño la plantilla suele salir mejor",
                     ),
-                    false,
+                    // LA ÚLTIMA DEL PANEL desde que es suyo: sin raya debajo.
+                    true,
                     |ui| {
                         if ui.checkbox(&mut redactar, "").changed() {
                             lucy_core::redacta::pon_activa(redactar);
                         }
                     },
                 );
+            },
+        );
+    }
 
+    /// «Esencial», a la izquierda: el modelo y cómo se comporta Lucy.
+    ///
+    /// UN PANEL, y eran cinco. Con las pestañas, Interfaz, Este equipo y los
+    /// umbrales se fueron a «Avanzado», y Ollama a la otra columna, debajo de
+    /// las claves: la nota de las claves ya dice «Ollama no necesita clave: es
+    /// local», y es lo que se mira justo después de no tener ninguna.
+    ///
+    /// LOS AVISOS DEL VIGILANTE TAMPOCO ESTÁN YA AQUÍ: tienen panel propio en
+    /// «Avanzado». Ver `cfg_avisos`.
+    pub(crate) fn cfg_columna_izquierda(&mut self, ui: &mut egui::Ui, col: f32) {
+        // ── modelo y comportamiento ──────────────────────────────────────────
+        let aviso = lucy_core::cloud::allowed(&self.chat_model, self.privacy).err();
+        let mut privado = self.privacy;
+        let mut tope = self.max_loops;
+        let mut tope_gasto = self.spend_limit;
+        let mut tono = self.tono;
+        let mut enrutado = self.enrutado;
+        let gastado = self.gasto_sesion();
+        panel(
+            ui,
+            col,
+            icons::Icon::Sparkles,
+            "Modelo y comportamiento",
+            |_| {},
+            |ui| {
+                // UN SELECTOR Y NO UN ESPEJO. Esta fila enseñaba el id del
+                // modelo en monoespaciada, y para cambiarlo había que ir a la
+                // caja de la conversación: la pantalla que se abre para dar de
+                // alta el modelo no dejaba darlo de alta.
+                //
+                // ES EL MISMO SELECTOR QUE EL DE LA CAJA, abierto hacia abajo.
+                // Uno propio sería un tercer sitio que escribe `chat_model`, con
+                // su propia idea de qué se puede elegir con la privacidad puesta
+                // —los dos que hay ya no piensan lo mismo—. Ver `model_picker`.
+                //
+                // SIN SUBTÍTULO: la píldora ya dice el nombre largo del modelo, y
+                // repetirlo debajo de la etiqueta era la misma frase dos veces.
+                fila(ui, "Modelo activo", None, false, |ui| {
+                    let w = ui.available_width();
+                    self.model_picker(ui, w, egui::AboveOrBelow::Below);
+                });
+                // EL SEGMENTADO Y NO UNA CASILLA, porque los dos estados tienen
+                // nombre y consecuencia. Una casilla marcada obliga a deducir
+                // qué significa estar marcada, y para el ajuste que decide si
+                // tus datos salen del equipo esa deducción no se puede pedir.
+                fila(
+                    ui,
+                    "Modo privacidad",
+                    Some("todo el tráfico a Ollama local"),
+                    false,
+                    |ui| {
+                        if let Some(i) =
+                            segmentado(
+                                ui,
+                                "privacidad",
+                                180.0,
+                                &["Activado", "Apagado"],
+                                usize::from(!privado),
+                            )
+                        {
+                            privado = i == 0;
+                        }
+                    },
+                );
+                fila(
+                    ui,
+                    "Tope de pasos seguidos",
+                    Some("comandos encadenados sin aprobar, por orden"),
+                    false,
+                    |ui| {
+                        // De uno en uno: cada paso es un comando que se ejecuta
+                        // solo en la máquina de alguien, así que la unidad en la
+                        // que se piensa este número es el paso.
+                        numero(ui, &mut tope, MAX_LOOPS_MIN, MAX_LOOPS_MAX, 1.0, |d| {
+                            d.speed(0.25)
+                        });
+                    },
+                );
+                // El gasto se enseña JUNTO al tope, no solo el tope: «llevas
+                // 0,42 de 1,00» es lo que permite decidir si el número está
+                // bien puesto. Un límite sin el consumo al lado es un número
+                // que se pone a ojo una vez y no se vuelve a mirar.
+                fila(
+                    ui,
+                    "Tope de gasto de la sesión",
+                    Some(&if tope_gasto > 0.0 {
+                        i18n::trf(
+                            "llevas {g} · al cruzarlo se apaga el automático",
+                            &[("g", &lucy_core::pricing::fmt_usd(gastado))],
+                        )
+                    } else {
+                        i18n::trf(
+                            "llevas {g} · 0 = sin límite",
+                            &[("g", &lucy_core::pricing::fmt_usd(gastado))],
+                        )
+                    }),
+                    false,
+                    |ui| {
+                        // De cuarto en cuarto: es dinero, y en dinero nadie
+                        // piensa de céntimo en céntimo ni de dólar en dólar.
+                        numero(ui, &mut tope_gasto, 0.0, 500.0, 0.25, |d| {
+                            d.speed(0.05).prefix("$").max_decimals(2)
+                        });
+                    },
+                );
                 // LO QUE COSTÓ DE VERDAD, Y NO SOLO ESTA SESIÓN.
                 //
                 // El tope de arriba es POR SESIÓN y se reinicia en cada
@@ -410,8 +430,14 @@ impl App {
                 // app vieja hasta agosto— y lo que faltaba era la línea que las
                 // guarda y ésta que las lee.
                 if self.gasto_hist.is_none() {
-                    self.gasto_hist = lucy_core::usage::resumen(30).ok();
+                    self.gasto_hist = de_la_base("usage::resumen", || lucy_core::usage::resumen(30)).ok();
+                    // LO DE HOY EN LA MISMA LECTURA, y no en cada fotograma. Ver
+                    // `gasto_hoy`.
+                    if self.gasto_hist.is_some() {
+                        self.gasto_hoy = de_la_base("usage::gasto_de_hoy", lucy_core::usage::gasto_de_hoy);
+                    }
                 }
+                let hoy = self.gasto_hoy;
                 if let Some(h) = &self.gasto_hist {
                     // EL DESGLOSE POR PARA QUÉ es la mitad útil: saber que se
                     // gastaron doce dólares no sugiere nada, y saber que cuatro
@@ -450,12 +476,7 @@ impl App {
                                 egui::RichText::new(i18n::trf(
                                     "hoy {hoy} · 30 días {mes}",
                                     &[
-                                        (
-                                            "hoy",
-                                            &lucy_core::pricing::fmt_usd(
-                                                lucy_core::usage::gasto_de_hoy(),
-                                            ),
-                                        ),
+                                        ("hoy", &lucy_core::pricing::fmt_usd(hoy)),
                                         ("mes", &lucy_core::pricing::fmt_usd(h.total)),
                                     ],
                                 ))
@@ -568,6 +589,259 @@ impl App {
         self.spend_limit = tope_gasto.max(0.0);
         self.tono = tono;
         self.enrutado = enrutado;
+    }
+
+    /// Lo que pasa al elegir un proveedor en «Añadir proveedor…».
+    ///
+    /// LO PEGADO PARA EL ANTERIOR SE VA CON ÉL. El desplegable sigue ofreciendo
+    /// los demás con una clave a medio dar de alta, y elegir otro solo cambiaba
+    /// `clave_nueva`: la fila del primero dejaba de pintarse y lo que se había
+    /// pegado en ella se quedaba en `api_keys`, en la memoria del proceso y sin
+    /// nada en pantalla que lo dijera, hasta cerrar la aplicación; y volver a
+    /// elegirlo sacaba el campo relleno. La «×» ya lo borraba; este camino no.
+    /// Lo encontró la revisión de la fase 3.
+    pub(crate) fn elige_proveedor_nuevo(&mut self, k: &'static str) {
+        if let Some(antes) = self.clave_nueva.replace(k) {
+            if antes != k {
+                self.api_keys.remove(antes);
+            }
+        }
+    }
+
+    /// «Esencial», a la derecha: las claves y Ollama.
+    ///
+    /// DOS PANELES. Las claves arriba porque sin ninguna solo funcionan los
+    /// modelos locales, y Ollama debajo porque es lo que se mira justo después:
+    /// la nota del panel de claves ya lo nombra.
+    pub(crate) fn cfg_columna_derecha(&mut self, ui: &mut egui::Ui, col: f32) {
+        // ── claves de API ────────────────────────────────────────────────────
+        //
+        // UN SOLO PANEL, y antes eran dos: «Proveedores» listaba los mismos
+        // nombres con un punto de color y mandaba a la app de escritorio a
+        // ponerlas —cosa que dejó de ser verdad el día que se añadió la otra
+        // sección—, y «Claves de API» los volvía a listar para escribirlas. El
+        // operador leía dos veces la misma lista y una de las dos le mentía.
+        //
+        // SOLO LAS GUARDADAS, Y UN «AÑADIR PROVEEDOR…» PARA LAS DEMÁS. Pintaba
+        // los seis proveedores lleve clave o no, cinco formas de texto por fila:
+        // treinta, más una insignia «1 de 6». Medido el 22-nov-2026 en esta
+        // máquina, con una clave guardada, eran treinta y tres formas para decir
+        // una cosa; y la insignia contaba lo que la lista ya enseña.
+        let mut guardar: Option<(String, String)> = None;
+        let mut borrar: Option<String> = None;
+        let mut probar: Option<String> = None;
+        let mut anadir: Option<&'static str> = None;
+        let mut cancelar = false;
+        // UNA VEZ POR FOTOGRAMA. `keys::hint` es una llamada al Credential
+        // Manager y se hacía doce veces: seis para contar las guardadas de la
+        // insignia y otras seis en el bucle.
+        let pistas: Vec<(&'static str, &'static str, &'static str, Option<String>)> =
+            lucy_core::keys::PROVIDERS
+                .iter()
+                .map(|(k, e, d)| (*k, *e, *d, pista_de_clave(k)))
+                .collect();
+        let guardadas: Vec<&str> = pistas.iter().filter(|p| p.3.is_some()).map(|p| p.0).collect();
+        let nueva = self.clave_nueva;
+        let (a_ensenar, hay_anadir) = claves_a_ensenar(&guardadas, nueva);
+        panel(
+            ui,
+            col,
+            icons::Icon::Shield,
+            "Claves API",
+            |_| {},
+            |ui| {
+                if a_ensenar.is_empty() {
+                    // EN UNA BANDA DE ALTO FIJO: `lista_vacia` centra en todo el
+                    // sitio que le den, y dentro de un panel en un `ScrollArea` el
+                    // sitio es lo que queda de ventana.
+                    ui.allocate_ui(egui::vec2(ui.available_width(), theme::H_LG), |ui| {
+                        lista_vacia(
+                            ui,
+                            i18n::tr(
+                                "Ninguna clave guardada: sin clave solo funcionan los modelos de Ollama.",
+                            ),
+                        );
+                    });
+                }
+                for (clave, ultima) in &a_ensenar {
+                    let Some((_, etiqueta, donde, pista)) = pistas.iter().find(|p| p.0 == *clave)
+                    else {
+                        continue;
+                    };
+                    match pista {
+                        // GUARDADA se enseña con una pista de cuatro caracteres,
+                        // nunca entera. Distingue la de producción de la de
+                        // pruebas, que es lo único que hace falta, y no sirve
+                        // para reconstruirla ni acaba en una captura.
+                        Some(pista) => {
+                            // UNA CLAVE GUARDADA SOLO DICE QUE EXISTE. Caducada,
+                            // revocada o pegada con un espacio de más se
+                            // descubre igual de bien en mitad de un incidente,
+                            // que es cuando no se quiere descubrir.
+                            let estado = self.claves_probadas.get(*clave).cloned();
+                            let probando = self.prueba_rx.iter().any(|(p, _)| p == clave);
+                            let sub = match &estado {
+                                Some(lucy_core::keys::Prueba::Vale) => {
+                                    format!("{pista} · el proveedor la acepta")
+                                }
+                                Some(lucy_core::keys::Prueba::NoVale(m)) => {
+                                    format!("{pista} · {m}")
+                                }
+                                Some(lucy_core::keys::Prueba::NoSeSabe(m)) => i18n::trf(
+                                    "{pista} · sin comprobar: {m}",
+                                    &[("pista", pista), ("m", m)],
+                                ),
+                                None => pista.clone(),
+                            };
+                            fila(ui, etiqueta, Some(&sub), *ultima, |ui| {
+                                if ui.small_button(i18n::tr("Quitar")).clicked() {
+                                    borrar = Some(clave.to_string());
+                                }
+                                ui.add_space(4.0);
+                                if ui
+                                    .add_enabled(
+                                        !probando,
+                                        egui::Button::new(i18n::tr(if probando {
+                                            "Probando…"
+                                        } else {
+                                            "Probar"
+                                        }))
+                                        .small(),
+                                    )
+                                    .on_hover_text(i18n::tr("Pide el catálogo de modelos — no gasta"))
+                                    .clicked()
+                                {
+                                    probar = Some(clave.to_string());
+                                }
+                                ui.add_space(4.0);
+                                // TRES ESTADOS Y NO DOS: «la rechaza» y «no he
+                                // podido comprobarlo» llevan a sitios distintos.
+                                match &estado {
+                                    Some(lucy_core::keys::Prueba::Vale) => {
+                                        insignia(ui, "válida", true)
+                                    }
+                                    Some(lucy_core::keys::Prueba::NoVale(_)) => {
+                                        insignia(ui, "no vale", false)
+                                    }
+                                    Some(lucy_core::keys::Prueba::NoSeSabe(_)) => {
+                                        insignia(ui, "sin saber", false)
+                                    }
+                                    None => insignia(ui, "configurada", true),
+                                }
+                            });
+                        }
+                        // LA QUE SE ESTÁ DANDO DE ALTA: la eligió «Añadir
+                        // proveedor…» y todavía no está guardada.
+                        None => {
+                            let buf = self.api_keys.entry(clave.to_string()).or_default();
+                            let mut pedir = false;
+                            fila(ui, etiqueta, Some(*donde), *ultima, |ui| {
+                                let te = ui.add(
+                                    egui::TextEdit::singleline(buf)
+                                        .password(true)
+                                        .desired_width(150.0)
+                                        .hint_text(i18n::tr("pegar clave")),
+                                );
+                                let intro = te.lost_focus()
+                                    && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                                let pulsado = ui
+                                    .add_enabled(
+                                        !buf.trim().is_empty(),
+                                        egui::Button::new(i18n::tr("Guardar")).small(),
+                                    )
+                                    .clicked();
+                                pedir = (intro || pulsado) && !buf.trim().is_empty();
+                                // UNA «×» Y NO «CANCELAR» ESCRITO: la mitad del
+                                // control son 260 px, y la casilla, «Guardar» y
+                                // un «Cancelar» con su aire no caben en ella.
+                                if ui
+                                    .small_button("×")
+                                    .on_hover_text(i18n::tr("Cancelar"))
+                                    .clicked()
+                                {
+                                    cancelar = true;
+                                }
+                            });
+                            if pedir {
+                                guardar = Some((clave.to_string(), buf.trim().to_string()));
+                            }
+                        }
+                    }
+                }
+                // EL «AÑADIR», FUERA DE LAS FILAS. Como fila se llevaría el
+                // `ultima` y la última clave guardada se quedaría con una raya
+                // debajo que no separa nada; suelto, la bandera la calcula
+                // `claves_a_ensenar` sobre la lista que de verdad se pinta.
+                if hay_anadir {
+                    ui.add_space(8.0);
+                    egui::ComboBox::from_id_salt("cfg-clave-nueva")
+                        .selected_text(i18n::tr("Añadir proveedor…"))
+                        .width(220.0)
+                        .show_ui(ui, |ui| {
+                            for (k, etiqueta, donde, pista) in &pistas {
+                                if pista.is_some() || nueva == Some(*k) {
+                                    continue;
+                                }
+                                // DÓNDE SE SACA LA CLAVE, al pasar el ratón: es
+                                // lo siguiente que hace falta después de elegir.
+                                if ui.selectable_label(false, *etiqueta).on_hover_text(*donde).clicked() {
+                                    anadir = Some(*k);
+                                }
+                            }
+                        });
+                }
+                ui.add_space(8.0);
+                ui.label(
+                    // La traducción de esta frase ya estaba escrita en los cinco
+                    // idiomas; lo que faltaba era el `tr` de aquí.
+                    egui::RichText::new(i18n::tr(
+                        "Se guardan en el Credential Manager de Windows, en el mismo sitio del \
+                         que las lee la app de escritorio. Ollama no necesita clave: es local.",
+                    ))
+                    .size(theme::FS_FOOTNOTE)
+                    .color(theme::faint()),
+                );
+            },
+        );
+        if let Some(k) = anadir {
+            self.elige_proveedor_nuevo(k);
+        }
+        if cancelar {
+            // Lo escrito se va con ella: una clave a medio pegar en memoria es
+            // una clave en memoria para nada.
+            if let Some(k) = self.clave_nueva.take() {
+                self.api_keys.remove(k);
+            }
+        }
+        if let Some((p, k)) = guardar {
+            self.api_key_msg = match de_la_base("keys::set", || lucy_core::keys::set(&p, &k)) {
+                // El campo se vacía al guardar: dejar la clave escrita en un
+                // cuadro de texto es dejarla en memoria y en pantalla para nada.
+                Ok(()) => {
+                    self.api_keys.remove(&p);
+                    // Ya está guardada: la pinta la rama de las guardadas.
+                    self.clave_nueva = None;
+                    olvidar_claves();
+                    String::new()
+                }
+                Err(e) => e,
+            };
+        }
+        if let Some(p) = borrar {
+            self.api_key_msg = de_la_base("keys::delete", || lucy_core::keys::delete(&p)).err().unwrap_or_default();
+            self.claves_probadas.remove(&p);
+            olvidar_claves();
+        }
+        if let Some(p) = probar {
+            self.prueba_clave(&p);
+        }
+        if !self.api_key_msg.is_empty() {
+            ui.label(
+                egui::RichText::new(&self.api_key_msg)
+                    .size(theme::FS_FOOTNOTE)
+                    .color(theme::red()),
+            );
+        }
 
         // ── ollama ───────────────────────────────────────────────────────────
         //
@@ -665,9 +939,15 @@ impl App {
         if redetectar {
             self.models = lucy_core::chat::list_models();
         }
+    }
 
+    /// «Avanzado», a la izquierda: el aspecto, este equipo y sus umbrales.
+    ///
+    /// TRES PANELES: Interfaz, Este equipo y, llamado, el de los umbrales. Es
+    /// lo que se toca una vez y se olvida, y por eso no está en la pestaña con
+    /// la que se abre la vista.
+    pub(crate) fn cfg_columna_avanzada_izq(&mut self, ui: &mut egui::Ui, col: f32) {
         // ── interfaz ─────────────────────────────────────────────────────────
-        ui.add_space(GAP_SECCION);
         let mut nuevo_tema: Option<theme::Mode> = None;
         let mut nuevo_motion: Option<bool> = None;
         let mut nueva_paleta: Option<usize> = None;
@@ -704,56 +984,8 @@ impl App {
                         "fijo. Pensado para pantallas con reflejos; el gris es el tema de casa"
                     }
                 };
-                // EL IDIOMA, EL PRIMERO DE LA SECCIÓN. Es lo único de esta
-                // pantalla que alguien puede necesitar sin entender el resto de
-                // la pantalla, así que enterrarlo debajo del tema y del acento
-                // sería pedirle que lea en un idioma que no tiene para llegar a
-                // ponerlo en el suyo. Los idiomas se nombran EN SU IDIOMA por lo
-                // mismo: «Deutsch» se reconoce, «Alemán» no si no sabes español.
-                // UN DESPLEGABLE Y NO UN SEGMENTADO, que es lo que había. Cinco
-                // nombres largos —«Português», «Français»— en la mitad de una
-                // fila salen a cuarenta píxeles por opción: con la ventana ancha
-                // se leen apretados y con la ventana estrecha no se leen. Un
-                // segmentado es para tres opciones cortas; con cinco largas el
-                // control correcto es otro.
-                let idioma = i18n::lang();
-                let mut nuevo_idioma = None;
-                fila(
-                    ui,
-                    "Idioma",
-                    // LA COBERTURA SE DICE EN LA PROPIA PANTALLA mientras sea
-                    // parcial. Una aplicación a medio traducir se lee como una
-                    // traducción rota; dicha de antemano, se lee como lo que es.
-                    // Esta frase se borra cuando no quede pantalla sin pasar.
-                    Some(
-                        "de la interfaz y de lo que Lucy responde · traducidas esta pantalla, \
-                         la navegación y la ayuda; las demás van en camino",
-                    ),
-                    false,
-                    |ui| {
-                        egui::ComboBox::from_id_salt("cfg-idioma")
-                            .selected_text(idioma.nombre())
-                            .width(180.0)
-                            .show_ui(ui, |ui| {
-                                for l in i18n::Lang::ALL {
-                                    // El nombre EN SU IDIOMA: quien busca el
-                                    // suyo lo busca como lo llama él, y si la
-                                    // pantalla está ahora en uno que no entiende,
-                                    // «Alemán» no le sirve para encontrar el
-                                    // alemán.
-                                    if ui
-                                        .selectable_label(l == idioma, l.nombre())
-                                        .clicked()
-                                    {
-                                        nuevo_idioma = Some(l);
-                                    }
-                                }
-                            });
-                    },
-                );
-                if let Some(l) = nuevo_idioma {
-                    i18n::set(l);
-                }
+                // EL IDIOMA YA NO ESTÁ AQUÍ: subió a la cabecera de la vista, que
+                // se ve desde las dos pestañas. Ver `configuracion` en `main.rs`.
                 // `doble_fila`: cuatro opciones desde que el Azul es un tema, y con
                 // la letra del 13-nov ya no caben al lado de su etiqueta. Ver la
                 // cuenta en `doble_fila`.
@@ -921,7 +1153,6 @@ impl App {
                 ("Sin privilegios · UAC desactivado", false)
             }
         };
-        let db = db_path().map(|p| p.display().to_string()).unwrap_or_default();
         let lg = log_path().map(|p| p.display().to_string()).unwrap_or_default();
         panel(
             ui,
@@ -930,42 +1161,33 @@ impl App {
             "Este equipo",
             |_| {},
             |ui| {
-                fila(ui, "Equipo", None, false, |ui| {
-                    ui.label(
-                        egui::RichText::new(&s.host)
-                            .size(theme::FS_FOOTNOTE)
-                            .color(theme::txt2()),
-                    );
-                });
-                fila(ui, "Sistema", None, false, |ui| {
-                    ui.label(
-                        egui::RichText::new(&s.os)
-                            .size(theme::FS_FOOTNOTE)
-                            .color(theme::txt2()),
-                    );
-                });
+                // SIN «EQUIPO» NI «SISTEMA»: el nombre lo dice el pie del
+                // lateral y el sistema la tarjeta «Sistema» del tablero, así que
+                // eran la misma cifra en tres sitios. Y SIN LA RUTA DE LA BASE,
+                // que se fue a Memoria › Mantenimiento con la copia de seguridad,
+                // que es lo que copia ese fichero.
                 fila(ui, "Privilegios", None, false, |ui| {
                     insignia(ui, elev.0, elev.1);
                 });
-                for (i, (k, v)) in [("Base de datos", db), ("Log", lg)].into_iter().enumerate() {
-                    let mut copiar = false;
-                    fila(ui, k, None, i == 1, |ui| {
-                        copiar = ghost_icon(ui, icons::Icon::Copy)
-                            .on_hover_text(i18n::tr("Copiar la ruta"))
-                            .clicked();
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(&v)
-                                    .size(theme::FS_CAPTION)
-                                    .monospace()
-                                    .color(theme::txt3()),
-                            )
-                            .truncate(),
-                        );
-                    });
-                    if copiar {
-                        ui.ctx().copy_text(v.clone());
-                    }
+                // SOLA, LA ÚLTIMA: sin raya debajo. Era el segundo de un bucle de
+                // dos y la bandera salía de `i == 1`.
+                let mut copiar = false;
+                fila(ui, "Log", None, true, |ui| {
+                    copiar = ghost_icon(ui, icons::Icon::Copy)
+                        .on_hover_text(i18n::tr("Copiar la ruta"))
+                        .clicked();
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(&lg)
+                                .size(theme::FS_CAPTION)
+                                .monospace()
+                                .color(theme::txt3()),
+                        )
+                        .truncate(),
+                    );
+                });
+                if copiar {
+                    ui.ctx().copy_text(lg.clone());
                 }
             },
         );
@@ -1052,180 +1274,14 @@ impl App {
         }
     }
 
-    /// Claves, operador, skills y la memoria: lo que se da de alta una vez.
+    /// «Avanzado», a la derecha: los avisos, el operador y los skills.
     ///
-    /// CUATRO PANELES. YA NO LLEVA LA FOTO DEL EQUIPO: «Este equipo» se fue a
-    /// la columna izquierda porque este lado es lo que se DA DE ALTA —claves,
-    /// nombre, skills— y aquello era información de solo lectura sobre la
-    /// máquina.
-    ///
-    /// EL RECUENTO QUE HABÍA ESCRITO AQUÍ SE QUEDÓ VIEJO. Decía «cinco paneles
-    /// contra tres» y hoy son CINCO a la izquierda y CUATRO en este lado, así
-    /// que la mudanza no igualó las columnas: solo acercó el reparto. El
-    /// «medio panel negro debajo de Animaciones» que la justificaba sigue sin
-    /// estar, que es lo único de la frase que se puede comprobar hoy.
-    pub(crate) fn cfg_columna_derecha(&mut self, ui: &mut egui::Ui, col: f32) {
-        // ── claves de API ────────────────────────────────────────────────────
-        //
-        // UN SOLO PANEL, y antes eran dos: «Proveedores» listaba los mismos
-        // nombres con un punto de color y mandaba a la app de escritorio a
-        // ponerlas —cosa que dejó de ser verdad el día que se añadió la otra
-        // sección—, y «Claves de API» los volvía a listar para escribirlas. El
-        // operador leía dos veces la misma lista y una de las dos le mentía.
-        let mut guardar: Option<(String, String)> = None;
-        let mut borrar: Option<String> = None;
-        let mut probar: Option<String> = None;
-        let n_claves = lucy_core::keys::PROVIDERS
-            .iter()
-            .filter(|(k, _, _)| lucy_core::keys::hint(k).is_some())
-            .count();
-        let total = lucy_core::keys::PROVIDERS.len();
-        panel(
-            ui,
-            col,
-            icons::Icon::Shield,
-            "Claves API",
-            |ui| {
-                let t = i18n::trf(
-                    "{n_claves} de {total}",
-                    &[
-                        ("n_claves", &n_claves.to_string()),
-                        ("total", &total.to_string()),
-                    ],
-                );
-                insignia(ui, &t, n_claves > 0);
-            },
-            |ui| {
-                let ultimo = total.saturating_sub(1);
-                for (i, (clave, etiqueta, donde)) in lucy_core::keys::PROVIDERS.iter().enumerate() {
-                    match lucy_core::keys::hint(clave) {
-                        // GUARDADA se enseña con una pista de cuatro caracteres,
-                        // nunca entera. Distingue la de producción de la de
-                        // pruebas, que es lo único que hace falta, y no sirve
-                        // para reconstruirla ni acaba en una captura.
-                        Some(pista) => {
-                            // UNA CLAVE GUARDADA SOLO DICE QUE EXISTE. Caducada,
-                            // revocada o pegada con un espacio de más se
-                            // descubre igual de bien en mitad de un incidente,
-                            // que es cuando no se quiere descubrir.
-                            let estado = self.claves_probadas.get(*clave).cloned();
-                            let probando = self.prueba_rx.iter().any(|(p, _)| p == clave);
-                            let sub = match &estado {
-                                Some(lucy_core::keys::Prueba::Vale) => {
-                                    format!("{pista} · el proveedor la acepta")
-                                }
-                                Some(lucy_core::keys::Prueba::NoVale(m)) => {
-                                    format!("{pista} · {m}")
-                                }
-                                Some(lucy_core::keys::Prueba::NoSeSabe(m)) => i18n::trf(
-                                    "{pista} · sin comprobar: {m}",
-                                    &[("pista", &pista), ("m", &m)],
-                                ),
-                                None => pista.clone(),
-                            };
-                            fila(ui, etiqueta, Some(&sub), i == ultimo, |ui| {
-                                if ui.small_button(i18n::tr("Quitar")).clicked() {
-                                    borrar = Some(clave.to_string());
-                                }
-                                ui.add_space(4.0);
-                                if ui
-                                    .add_enabled(
-                                        !probando,
-                                        egui::Button::new(i18n::tr(if probando {
-                                            "Probando…"
-                                        } else {
-                                            "Probar"
-                                        }))
-                                        .small(),
-                                    )
-                                    .on_hover_text(i18n::tr("Pide el catálogo de modelos — no gasta"))
-                                    .clicked()
-                                {
-                                    probar = Some(clave.to_string());
-                                }
-                                ui.add_space(4.0);
-                                // TRES ESTADOS Y NO DOS: «la rechaza» y «no he
-                                // podido comprobarlo» llevan a sitios distintos.
-                                match &estado {
-                                    Some(lucy_core::keys::Prueba::Vale) => {
-                                        insignia(ui, "válida", true)
-                                    }
-                                    Some(lucy_core::keys::Prueba::NoVale(_)) => {
-                                        insignia(ui, "no vale", false)
-                                    }
-                                    Some(lucy_core::keys::Prueba::NoSeSabe(_)) => {
-                                        insignia(ui, "sin saber", false)
-                                    }
-                                    None => insignia(ui, "configurada", true),
-                                }
-                            });
-                        }
-                        None => {
-                            let buf = self.api_keys.entry(clave.to_string()).or_default();
-                            let mut pedir = false;
-                            fila(ui, etiqueta, Some(donde), i == ultimo, |ui| {
-                                let te = ui.add(
-                                    egui::TextEdit::singleline(buf)
-                                        .password(true)
-                                        .desired_width(150.0)
-                                        .hint_text(i18n::tr("pegar clave")),
-                                );
-                                let intro = te.lost_focus()
-                                    && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                                let pulsado = ui
-                                    .add_enabled(
-                                        !buf.trim().is_empty(),
-                                        egui::Button::new(i18n::tr("Guardar")).small(),
-                                    )
-                                    .clicked();
-                                pedir = (intro || pulsado) && !buf.trim().is_empty();
-                            });
-                            if pedir {
-                                guardar = Some((clave.to_string(), buf.trim().to_string()));
-                            }
-                        }
-                    }
-                }
-                ui.add_space(8.0);
-                ui.label(
-                    // La traducción de esta frase ya estaba escrita en los cinco
-                    // idiomas; lo que faltaba era el `tr` de aquí.
-                    egui::RichText::new(i18n::tr(
-                        "Se guardan en el Credential Manager de Windows, en el mismo sitio del \
-                         que las lee la app de escritorio. Ollama no necesita clave: es local.",
-                    ))
-                    .size(theme::FS_FOOTNOTE)
-                    .color(theme::faint()),
-                );
-            },
-        );
-        if let Some((p, k)) = guardar {
-            self.api_key_msg = match lucy_core::keys::set(&p, &k) {
-                // El campo se vacía al guardar: dejar la clave escrita en un
-                // cuadro de texto es dejarla en memoria y en pantalla para nada.
-                Ok(()) => {
-                    self.api_keys.remove(&p);
-                    olvidar_claves();
-                    String::new()
-                }
-                Err(e) => e,
-            };
-        }
-        if let Some(p) = borrar {
-            self.api_key_msg = lucy_core::keys::delete(&p).err().unwrap_or_default();
-            self.claves_probadas.remove(&p);
-            olvidar_claves();
-        }
-        if let Some(p) = probar {
-            self.prueba_clave(&p);
-        }
-        if !self.api_key_msg.is_empty() {
-            ui.label(
-                egui::RichText::new(&self.api_key_msg)
-                    .size(theme::FS_FOOTNOTE)
-                    .color(theme::red()),
-            );
-        }
+    /// TRES PANELES: el de los avisos, llamado, el primero; luego Operador y
+    /// Skills. La memoria en disco, que cerraba esta columna, se fue a Memoria ›
+    /// Mantenimiento, donde ya se consolidaba y se podaba la misma base: lo que
+    /// decide qué borrar y lo que cuenta cuánto hay estaban en dos pantallas.
+    pub(crate) fn cfg_columna_avanzada_der(&mut self, ui: &mut egui::Ui, col: f32) {
+        self.cfg_avisos(ui, col);
 
         // ── operador y lo que Lucy sabe de él ────────────────────────────────
         //
@@ -1236,7 +1292,11 @@ impl App {
         // verlo ni de vaciarlo no es una memoria: es algo que se te queda
         // pegado.
         ui.add_space(GAP_SECCION);
-        let perfil = lucy_core::profile::all().unwrap_or_default();
+        // UNA VEZ POR VISITA y no por fotograma. Ver `perfil_l`.
+        if self.perfil_l.is_none() {
+            self.perfil_l = Some(de_la_base("profile::all", lucy_core::profile::all).unwrap_or_default());
+        }
+        let perfil = self.perfil_l.clone().unwrap_or_default();
         let mut olvidar: Option<String> = None;
         let n_perfil = perfil.len();
         panel(
@@ -1301,6 +1361,7 @@ impl App {
         );
         if let Some(k) = olvidar {
             let _ = lucy_core::profile::forget(&k);
+            self.perfil_l = None;
         }
 
         // ── skills ───────────────────────────────────────────────────────────
@@ -1454,239 +1515,8 @@ impl App {
                 Err(e) => e,
             };
         }
-
-        // ── la base ──────────────────────────────────────────────────────────
-        //
-        // TODA LA MEMORIA DE LUCY VIVE EN UN FICHERO, y hasta ahora esta vista
-        // enseñaba su ruta y nada más. Enseñar dónde está algo irreemplazable
-        // sin ofrecer copiarlo es dar media instrucción.
-        //
-        // EL ESCALÓN DE SECCIÓN, QUE AQUÍ ERA EL DE CELDA. Contado el
-        // 13-nov-2026: nueve `panel(` en este fichero, siete huecos entre
-        // ellos —los otros dos abren columna— y solo SEIS llevaban
-        // `GAP_SECCION`. El que faltaba era justo este, así que «Skills» y «La
-        // memoria en disco» quedaban a 14 px, la misma distancia que dos
-        // celdas de una tabla, y se leían como un panel partido en dos. Ver
-        // la cabecera de `GAP_SECCION`.
-        ui.add_space(GAP_SECCION);
-        if self.recuento.is_none() {
-            if let Some(p) = db_path() {
-                self.recuento = Some(lucy_core::upkeep::recuento(&p));
-                self.sin_vector = lucy_core::upkeep::sin_vector(upkeep::Clase::Trozo);
-                self.sin_vector_mem = lucy_core::upkeep::sin_vector(upkeep::Clase::Memoria);
-            }
-        }
-        let r = self.recuento.clone().unwrap_or_default();
-        let armada = self.purga_armada;
-        let reembebiendo = self.reembeber_rx.is_some();
-        let sin_vec = self.sin_vector;
-        let sin_vec_mem = self.sin_vector_mem;
-        let mut copiar = false;
-        let mut recargar = false;
-        let mut reembeber: Option<upkeep::Clase> = None;
-        let mut purgar: Option<lucy_core::upkeep::Purga> = None;
-        panel(
-            ui,
-            col,
-            icons::Icon::Database,
-            "La memoria en disco",
-            |ui| {
-                let mb = r.bytes as f64 / 1_048_576.0;
-                insignia(ui, &format!("{mb:.1} MB"), true);
-            },
-            |ui| {
-                // El recuento por tipo es lo que convierte «ocupa 7 MB» en
-                // «casi todo es un PDF que ingeriste en abril» — que es una
-                // frase sobre la que se puede decidir algo.
-                for (etiqueta, n, explica) in [
-                    ("Memorias", r.memorias, "hechos que Lucy recuerda"),
-                    ("· de ellas, automáticas", r.automaticas, "escritas al cerrar un turno"),
-                    ("· fijadas", r.fijadas, "entran en todos los prompts"),
-                    ("Cristales", r.cristales, "sesiones destiladas"),
-                    ("Patrones", r.patrones, "lo que se repite entre memorias"),
-                    ("Trozos de documento", r.trozos, "de los manuales ingeridos"),
-                    ("Retiradas", r.retiradas, "fundidas por la consolidación; ya no se leen"),
-                ] {
-                    fila(ui, etiqueta, Some(explica), false, |ui| {
-                        ui.label(
-                            egui::RichText::new(n.to_string())
-                                .size(theme::FS_FOOTNOTE)
-                                .monospace()
-                                .color(if n == 0 { theme::faint() } else { theme::txt2() }),
-                        );
-                    });
-                }
-                // Sin vector: solo se encuentran por palabras. Cada fila aparece
-                // únicamente cuando hay algo que arreglar — una fila fija que
-                // dice «0» todos los días es ruido que se deja de leer, y el día
-                // que ponga «6» tampoco se leerá.
-                //
-                // Y SON DOS FILAS, no una suma. Rehacer los vectores de 797
-                // trozos de PDF y de 6 memorias son dos trabajos de duración muy
-                // distinta, y quien pulsa tiene derecho a saber en cuál se está
-                // metiendo. Sumarlos daría un botón que a veces tarda un segundo
-                // y a veces varios minutos, sin nada que lo anticipe.
-                for (clase, n, etiqueta, explica) in [
-                    (
-                        upkeep::Clase::Memoria,
-                        sin_vec_mem,
-                        "Memorias sin vector",
-                        "solo se encuentran por palabras — pasó si Ollama estaba caído al guardarlas",
-                    ),
-                    (
-                        upkeep::Clase::Trozo,
-                        sin_vec,
-                        "Trozos sin vector",
-                        "solo se encuentran por palabras — pasó si Ollama estaba caído al ingerir",
-                    ),
-                ] {
-                    if n == 0 {
-                        continue;
-                    }
-                    fila(ui, etiqueta, Some(explica), false, |ui| {
-                        if ui
-                            .add_enabled(
-                                !reembebiendo,
-                                egui::Button::new(i18n::tr(if reembebiendo {
-                                    "Rehaciendo…"
-                                } else {
-                                    "Rehacer"
-                                }))
-                                .small(),
-                            )
-                            .clicked()
-                        {
-                            reembeber = Some(clase);
-                        }
-                        ui.add_space(6.0);
-                        insignia(ui, &n.to_string(), false);
-                    });
-                }
-                fila(ui, "Copia de seguridad", Some("consistente, aunque Lucy esté escribiendo"), false, |ui| {
-                    copiar = ui.small_button(i18n::tr("Guardar copia…")).clicked();
-                });
-                // LA ETIQUETA ESTABA VACÍA, y la banda se pintaba igual: `fila`
-                // mide 50 px cuando hay subtítulo (ver su `base` en `main.rs`),
-                // así que eran cincuenta píxeles de alto sin una sola palabra en
-                // la mitad izquierda. El nombre va en singular y en sustantivo
-                // como el de la fila de encima —«Copia de seguridad»—, que es la
-                // otra acción de este panel.
-                fila(ui, "Recuento", Some("vuelve a contar lo de arriba"), true, |ui| {
-                    recargar = ui.small_button(i18n::tr("↻ Recontar")).clicked();
-                });
-                // ── purgas ───────────────────────────────────────────────────
-                //
-                // EN DOS TIEMPOS Y DICIENDO QUÉ SE PIERDE. «Se borrarán 14
-                // filas» no permite decidir; lo que hace falta saber es qué deja
-                // de poder hacerse después.
-                ui.add_space(10.0);
-                ui.label(
-                    egui::RichText::new(i18n::tr("Quitar en lote"))
-                        .size(theme::FS_FOOTNOTE)
-                        .color(theme::faint()),
-                );
-                ui.add_space(4.0);
-                for (p, nombre, n) in [
-                    (lucy_core::upkeep::Purga::Retiradas, "Retiradas", r.retiradas),
-                    (lucy_core::upkeep::Purga::Automaticas, "Memorias automáticas", r.automaticas),
-                    (lucy_core::upkeep::Purga::Documentos, "Documentos ingeridos", r.documentos),
-                ] {
-                    let lista = armada == Some(p);
-                    ui.horizontal(|ui| {
-                        if ui
-                            .add_enabled(
-                                n > 0,
-                                egui::Button::new(
-                                    egui::RichText::new(if lista {
-                                        i18n::trf(
-                                            "¿Borrar {nombre}?",
-                                            &[("nombre", i18n::tr(nombre))],
-                                        )
-                                    } else {
-                                        i18n::tr(nombre).to_string()
-                                    })
-                                    .size(theme::FS_FOOTNOTE)
-                                    .color(if lista { theme::red() } else { theme::txt3() }),
-                                )
-                                .small(),
-                            )
-                            .on_hover_text(p.describe(&r))
-                            .clicked()
-                        {
-                            purgar = Some(p);
-                        }
-                        ui.label(
-                            egui::RichText::new(format!("{n}"))
-                                .size(theme::FS_CAPTION)
-                                .color(theme::faint()),
-                        );
-                    });
-                    if lista {
-                        ui.label(
-                            egui::RichText::new(p.describe(&r))
-                                .size(theme::FS_CAPTION)
-                                .color(theme::amber()),
-                        );
-                    }
-                }
-                if !self.upkeep_msg.is_empty() {
-                    ui.add_space(6.0);
-                    ui.label(
-                        egui::RichText::new(&self.upkeep_msg)
-                            .size(theme::FS_FOOTNOTE)
-                            .color(theme::txt3()),
-                    );
-                }
-            },
-        );
-        if recargar {
-            self.recuento = None;
-        }
-        if let Some(clase) = reembeber {
-            let (tx, rx) = std::sync::mpsc::channel();
-            let stop = self.mant_stop.clone();
-            std::thread::spawn(move || {
-                let _ = tx.send(lucy_core::upkeep::reembeber(clase, &stop));
-            });
-            self.reembeber_rx = Some(rx);
-            self.upkeep_msg = i18n::tr("Rehaciendo los vectores que faltaban…").into();
-        }
-        if copiar {
-            // El diálogo del sistema es modal: bloquea mientras está abierto, y
-            // lo abre un clic — no pasa solo.
-            if let Some(d) = rfd::FileDialog::new()
-                .set_title(i18n::tr("Dónde guardar la copia"))
-                .set_file_name(format!("lucy-{}.db", ahora_epoch()))
-                .add_filter(i18n::tr("Base de datos"), &["db"])
-                .save_file()
-            {
-                self.upkeep_msg = match lucy_core::upkeep::backup(&d) {
-                    Ok(b) => format!(
-                        "Copia guardada: {:.1} MB en {}",
-                        b as f64 / 1_048_576.0,
-                        d.display()
-                    ),
-                    Err(e) => e,
-                };
-            }
-        }
-        if let Some(p) = purgar {
-            if armada == Some(p) {
-                self.purga_armada = None;
-                self.upkeep_msg = match lucy_core::upkeep::purga(p) {
-                    Ok(n) => format!("{n} filas quitadas."),
-                    Err(e) => e,
-                };
-                self.recuento = None;
-                self.sin_vector = lucy_core::upkeep::sin_vector(upkeep::Clase::Trozo);
-                self.sin_vector_mem = lucy_core::upkeep::sin_vector(upkeep::Clase::Memoria);
-                self.mems = load_memories();
-            } else {
-                self.purga_armada = Some(p);
-            }
-        }
-
     }
+
     /// Un aviso en texto, listo para pegar en un ticket, un correo o un cuaderno.
     ///
     /// ── POR QUÉ EL PORTAPAPELES Y NO UN FICHERO ─────────────────────────────
@@ -1761,4 +1591,31 @@ impl App {
         s
     }
 
+}
+
+/// Qué claves pinta «Claves API», en qué orden, y si va el «Añadir proveedor…».
+///
+/// Las guardadas en el orden de `keys::PROVIDERS`, y detrás la que se está dando
+/// de alta si todavía no lo está. El `bool` de cada una es el `ultima` de su
+/// `fila`, CALCULADO SOBRE LA LISTA QUE SE PINTA y no sobre los seis
+/// proveedores: con el bucle de antes la bandera salía de `i == 5`, y filtrando
+/// sin recalcularla la última clave guardada se quedaría con una raya debajo.
+///
+/// APARTE Y PURA para poder probar la cuenta sola. El pintado se prueba
+/// también —`las_filas_de_claves_api_llevan_su_raya_donde_toca`—, con las
+/// claves que pone el arnés en lugar de las del Credential Manager.
+pub(crate) fn claves_a_ensenar(
+    guardadas: &[&str],
+    nueva: Option<&str>,
+) -> (Vec<(&'static str, bool)>, bool) {
+    let todas = || lucy_core::keys::PROVIDERS.iter().map(|(k, _, _)| *k);
+    let mut filas: Vec<&'static str> = todas().filter(|k| guardadas.contains(k)).collect();
+    if let Some(k) = todas().find(|k| Some(*k) == nueva) {
+        if !filas.contains(&k) {
+            filas.push(k);
+        }
+    }
+    let hay_anadir = todas().any(|k| !filas.contains(&k));
+    let ultima = filas.len().saturating_sub(1);
+    (filas.into_iter().enumerate().map(|(i, k)| (k, i == ultima)).collect(), hay_anadir)
 }

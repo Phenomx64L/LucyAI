@@ -176,6 +176,8 @@ impl App {
                         lucy_core::usage::Para::Chips,
                         "",
                     );
+                    // Que «Gastado de verdad» lo relea. Ver `turn_finished`.
+                    self.gasto_hist = None;
                 }
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {}
@@ -221,6 +223,8 @@ impl App {
                 lucy_core::usage::Para::Titulo,
                 &uid.to_string(),
             );
+            // Que «Gastado de verdad» lo relea. Ver `turn_finished`.
+            self.gasto_hist = None;
         }
     }
 
@@ -405,6 +409,8 @@ impl App {
                     lucy_core::usage::Para::Fork,
                     &self.tabs[i].uid.to_string(),
                 );
+                // Que «Gastado de verdad» lo relea. Ver `turn_finished`.
+                self.gasto_hist = None;
                 self.tabs[i].ws.trace_push(lucy_core::agent::TraceEntry {
                     phase: if r.ok { "obs" } else { "error" }.into(),
                     label: format!("Sub-agente {}: {}", r.id, if r.ok { "hecho" } else { "error" }),
