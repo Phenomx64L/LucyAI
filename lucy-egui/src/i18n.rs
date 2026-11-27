@@ -818,6 +818,13 @@ pub const FRASES: &[Frase] = &[
         "Duplikate suchen",
     ),
     f!(
+        "Buscar en lo que recuerda — Intro busca por significado",
+        "Search what it remembers — Enter searches by meaning",
+        "Pesquisar no que lembra — Enter pesquisa pelo significado",
+        "Chercher dans ses souvenirs — Entrée cherche par le sens",
+        "In ihren Erinnerungen suchen — Eingabe sucht nach Bedeutung",
+    ),
+    f!(
         "Buscar modelo…",
         "Search models…",
         "Procurar modelo…",
@@ -864,11 +871,11 @@ pub const FRASES: &[Frase] = &[
         "CPU, RAM und Netz. Dienste haben ihren eigenen Zeitstempel.",
     ),
     f!(
-        "Cada cristal es una sesión destilada. Se escriben solos al cerrar turnos; sus lecciones ya son memorias y sobreviven aunque borres el cristal.",
-        "Each crystal is a distilled session. They write themselves when turns close; their lessons are already memories and survive even if you delete the crystal.",
-        "Cada cristal é uma sessão destilada. Escrevem-se sozinhos ao fechar turnos; as suas lições já são memórias e sobrevivem mesmo que apagues o cristal.",
-        "Chaque cristal est une session distillée. Ils s'écrivent seuls à la fin des tours ; leurs leçons sont déjà des mémoires et survivent même si tu supprimes le cristal.",
-        "Jeder Kristall ist eine destillierte Sitzung. Sie schreiben sich selbst, wenn Runden enden; ihre Lehren sind bereits Erinnerungen und bleiben, auch wenn du den Kristall löschst.",
+        "Cada resumen es una sesión destilada. Se escriben solos al cerrar turnos; sus lecciones ya son memorias y sobreviven aunque borres el resumen.",
+        "Each summary is a distilled session. They write themselves when turns close; their lessons are already memories and survive even if you delete the summary.",
+        "Cada resumo é uma sessão destilada. Escrevem-se sozinhos ao fechar turnos; as suas lições já são memórias e sobrevivem mesmo que apagues o resumo.",
+        "Chaque résumé est une session distillée. Ils s'écrivent seuls à la fin des tours ; leurs leçons sont déjà des mémoires et survivent même si tu supprimes le résumé.",
+        "Jede Zusammenfassung ist eine destillierte Sitzung. Sie schreiben sich selbst, wenn Runden enden; ihre Lehren sind bereits Erinnerungen und bleiben, auch wenn du die Zusammenfassung löschst.",
     ),
     f!(
         "Cadena detenida por un fallo del proveedor",
@@ -1187,14 +1194,6 @@ pub const FRASES: &[Frase] = &[
         "Diesen Befehl auf diesem Rechner ausführen",
     ),
     f!("Corriendo…", "Running…", "A correr…", "En cours…", "Läuft…"),
-    f!("Cristales", "Crystals", "Cristais", "Cristaux", "Kristalle"),
-    f!(
-        "Cristales y patrones",
-        "Crystals and patterns",
-        "Cristais e padrões",
-        "Cristaux et motifs",
-        "Kristalle und Muster",
-    ),
     f!("Crítico", "Critical", "Crítico", "Critique", "Kritisch"),
     f!("Cumplimiento", "Compliance", "Conformidade", "Conformité", "Compliance"),
     f!(
@@ -1265,6 +1264,13 @@ pub const FRASES: &[Frase] = &[
         "{pct} % deines Kontextfensters waren belegt.",
     ),
     f!(
+        "De tus conversaciones",
+        "From your conversations",
+        "Das suas conversas",
+        "De vos conversations",
+        "Aus deinen Unterhaltungen",
+    ),
+    f!(
         "Declara que este equipo está como debe. A partir de aquí se puede ver qué cambia.",
         "Declares this machine is as it should be. From here you can see what changes.",
         "Declara que esta máquina está como deve estar. A partir daqui vê-se o que muda.",
@@ -1277,6 +1283,13 @@ pub const FRASES: &[Frase] = &[
         "Deixa o passo como estava",
         "Laisse l'étape telle qu'elle était",
         "Lässt den Schritt, wie er war",
+    ),
+    f!(
+        "Dejar de tener presente",
+        "Stop keeping in mind",
+        "Deixar de ter presente",
+        "Ne plus garder en tête",
+        "Nicht mehr präsent halten",
     ),
     f!("Del sistema", "System", "Do sistema", "Du système", "Systemvorgabe"),
     f!(
@@ -1451,6 +1464,7 @@ pub const FRASES: &[Frase] = &[
         "Wo Lucy Dateien anlegt, Namen ohne Pfad auflöst und die vorgeschlagenen Befehle \
          ausführt.",
     ),
+    f!("Duplicados", "Duplicates", "Duplicados", "Doublons", "Duplikate"),
     f!(
         "Dónde guardar la copia",
         "Where to save the copy",
@@ -1530,6 +1544,20 @@ pub const FRASES: &[Frase] = &[
         "Executar — também com Enter, com a caixa vazia",
         "Exécuter — aussi avec Entrée, quand la zone est vide",
         "Ausführen — auch mit Enter, wenn das Feld leer ist",
+    ),
+    f!(
+        "Ejecutó 1 comando",
+        "Ran 1 command",
+        "Executou 1 comando",
+        "A exécuté 1 commande",
+        "Hat 1 Befehl ausgeführt",
+    ),
+    f!(
+        "Ejecutó {n} comandos",
+        "Ran {n} commands",
+        "Executou {n} comandos",
+        "A exécuté {n} commandes",
+        "Hat {n} Befehle ausgeführt",
     ),
     f!(
         "El detalle y la evidencia no se guardan: vuelve a escanear para verlos.",
@@ -1755,6 +1783,13 @@ pub const FRASES: &[Frase] = &[
         "Na nuvem, com a sua chave",
         "Dans le cloud, avec votre clé",
         "In der Cloud, mit deinem Schlüssel",
+    ),
+    f!(
+        "En los últimos 7 días ha usado {u}.",
+        "In the last 7 days it has used {u}.",
+        "Nos últimos 7 dias usou {u}.",
+        "Ces 7 derniers jours, elle en a utilisé {u}.",
+        "In den letzten 7 Tagen hat sie {u} verwendet.",
     ),
     f!(
         "En una herramienta, mostrar u ocultar la conversación al lado",
@@ -2148,25 +2183,11 @@ pub const FRASES: &[Frase] = &[
         "Angeheftet · geht in jeden Prompt",
     ),
     f!(
-        "Fijada: entra en TODOS los prompts. Pulsa para soltarla.",
-        "Pinned: goes into EVERY prompt. Click to unpin.",
-        "Fixada: entra em TODOS os prompts. Clica para a soltar.",
-        "Épinglée : entre dans TOUS les prompts. Clique pour la détacher.",
-        "Angeheftet: geht in ALLE Prompts. Klick zum Lösen.",
-    ),
-    f!(
         "Fijar línea base",
         "Set baseline",
         "Fixar linha de base",
         "Définir la ligne de base",
         "Baseline festlegen",
-    ),
-    f!(
-        "Fijar: que Lucy la tenga presente siempre, venga o no al caso",
-        "Pin: Lucy keeps it in mind always, relevant or not",
-        "Fixar: que a Lucy a tenha sempre presente, venha ou não a propósito",
-        "Épingler : que Lucy l'ait toujours en tête, utile ou pas",
-        "Anheften: Lucy hat sie immer präsent, ob passend oder nicht",
     ),
     f!(
         "Filtrar por esta etiqueta",
@@ -2549,6 +2570,20 @@ pub const FRASES: &[Frase] = &[
         "Woran Lucy sich erinnert: einzelne Fakten, destillierte Sitzungen, Handbücher, die du ihr gegeben hast, und die Grundsätze, die du gesetzt hast. Fast alles schreibt sich von selbst. Komm hierher, wenn sie Altes wiederholt oder nicht findet, was du ihr schon gesagt hast. Unter Wartung stehen der belegte Platz, die Sicherung und das Aufräumen. Die Suche nach Bedeutung braucht Ollama.",
     ),
     f!(
+        "Lo que ha aprendido",
+        "What it has learned",
+        "O que aprendeu",
+        "Ce qu'elle a appris",
+        "Was sie gelernt hat",
+    ),
+    f!(
+        "Lo que recuerda",
+        "What it remembers",
+        "O que lembra",
+        "Ce dont elle se souvient",
+        "Woran sie sich erinnert",
+    ),
+    f!(
         "Lo que se da de alta una vez. En «Esencial», el modelo, la clave del proveedor y Ollama; en «Avanzado», el aspecto, los umbrales, los avisos del vigilante y tu nombre. Sin ninguna clave guardada solo funcionan los modelos locales de Ollama. Aquí está también el tope de gasto de la sesión.",
         "The things you set up once. “Essentials” has the model, the provider key and Ollama; “Advanced” has the looks, the thresholds, the watcher alerts and your name. With no key saved, only local Ollama models work. The session spend cap lives here too.",
         "O que se define uma vez. Em «Essencial», o modelo, a chave do fornecedor e o Ollama; em «Avançado», o aspeto, os limiares, os avisos do vigilante e o teu nome. Sem nenhuma chave guardada só funcionam os modelos locais do Ollama. O limite de gasto da sessão também está aqui.",
@@ -2817,6 +2852,7 @@ pub const FRASES: &[Frase] = &[
         "Afficher ou masquer le panneau latéral",
         "Seitenleiste ein- oder ausblenden",
     ),
+    f!("Más acciones", "More actions", "Mais ações", "Plus d'actions", "Weitere Aktionen"),
     f!(
         "N/S {serie}",
         "S/N {serie}",
@@ -2867,6 +2903,13 @@ pub const FRASES: &[Frase] = &[
         "Nada para copiar ainda",
         "Rien à copier pour l'instant",
         "Noch nichts zum Kopieren",
+    ),
+    f!(
+        "Nada todavía. Lo que añadas aquí lo tendrá en cuenta en todas las conversaciones.",
+        "Nothing yet. Whatever you add here will be taken into account in every conversation.",
+        "Nada ainda. O que adicionar aqui será tido em conta em todas as conversas.",
+        "Rien pour l'instant. Ce que vous ajoutez ici sera pris en compte dans toutes les conversations.",
+        "Noch nichts. Was du hier hinzufügst, berücksichtigt sie in allen Unterhaltungen.",
     ),
     f!(
         "Ninguna clave guardada: sin clave solo funcionan los modelos de Ollama.",
@@ -3262,6 +3305,14 @@ pub const FRASES: &[Frase] = &[
         "Oublier ce que l'on sait de cette machine. WinRM ne garde aucune session ouverte, il n'y a donc rien à fermer de l'autre côté.",
         "Vergisst, was über dieses Gerät bekannt ist. WinRM hält keine offene Sitzung, es gibt also nichts zu schließen.",
     ),
+    f!("Olvidar", "Forget", "Esquecer", "Oublier", "Vergessen"),
+    f!(
+        "Olvidar las {n}",
+        "Forget all {n}",
+        "Esquecer as {n}",
+        "Oublier les {n}",
+        "Alle {n} vergessen",
+    ),
     f!("Operador", "Operator", "Operador", "Opérateur", "Operator"),
     f!("Orden enviada", "Instruction sent", "Ordem enviada", "Ordre envoyé", "Befehl gesendet"),
     f!(
@@ -3404,7 +3455,6 @@ pub const FRASES: &[Frase] = &[
         "Presets de framing (AD, Hyper-V, SQL…)",
         "Framing-Presets (AD, Hyper-V, SQL…)",
     ),
-    f!("Principios", "Principles", "Princípios", "Principes", "Prinzipien"),
     f!("Privilegios", "Privileges", "Privilégios", "Privilèges", "Rechte"),
     f!("Probando…", "Testing…", "A testar…", "Test…", "Test läuft…"),
     f!("Probar", "Test", "Testar", "Tester", "Testen"),
@@ -3570,6 +3620,13 @@ pub const FRASES: &[Frase] = &[
     f!("Rechazar", "Reject", "Rejeitar", "Refuser", "Ablehnen"),
     f!("Recuento", "Count", "Contagem", "Comptage", "Zählung"),
     f!(
+        "Recuerda {n} cosas y ha leído {d} documentos.",
+        "It remembers {n} things and has read {d} documents.",
+        "Lembra {n} coisas e leu {d} documentos.",
+        "Elle se souvient de {n} choses et a lu {d} documents.",
+        "Sie erinnert sich an {n} Dinge und hat {d} Dokumente gelesen.",
+    ),
+    f!(
         "Recuerdo por significado",
         "Recall by meaning",
         "Recordação por significado",
@@ -3652,6 +3709,14 @@ pub const FRASES: &[Frase] = &[
         "Resume os erros mais recentes do registo de eventos do sistema (últimas 24 h).",
         "Résume les erreurs les plus récentes du journal d'événements système (dernières 24 h).",
         "Fasse die neuesten Fehler aus dem Systemereignisprotokoll zusammen (letzte 24 h).",
+    ),
+    f!("Resúmenes", "Summaries", "Resumos", "Résumés", "Zusammenfassungen"),
+    f!(
+        "Resúmenes y patrones",
+        "Summaries and patterns",
+        "Resumos e padrões",
+        "Résumés et motifs",
+        "Zusammenfassungen und Muster",
     ),
     f!("Retirado por Lucy", "Withdrawn by Lucy", "Retirado por Lucy", "Retiré par Lucy", "Von Lucy zurückgezogen"),
     f!("Retirado por Lucy: {motivo}", "Withdrawn by Lucy: {motivo}", "Retirado por Lucy: {motivo}", "Retiré par Lucy : {motivo}", "Von Lucy zurückgezogen: {motivo}"),
@@ -3783,6 +3848,13 @@ pub const FRASES: &[Frase] = &[
         "Se mandares outra coisa à Lucy, este passo é descartado.",
         "Si vous envoyez autre chose à Lucy, cette étape est abandonnée.",
         "Wenn du Lucy etwas anderes schickst, wird dieser Schritt verworfen.",
+    ),
+    f!(
+        "Siempre presente",
+        "Always in mind",
+        "Sempre presente",
+        "Toujours en tête",
+        "Immer präsent",
     ),
     f!(
         "Sin actividad registrada.",
@@ -3926,6 +3998,13 @@ pub const FRASES: &[Frase] = &[
         "Thème : **{tema}**.",
         "Design: **{tema}**.",
     ),
+    f!(
+        "Tener siempre presente",
+        "Always keep in mind",
+        "Ter sempre presente",
+        "Toujours garder en tête",
+        "Immer präsent halten",
+    ),
     f!("Terminal", "Terminal", "Terminal", "Terminal", "Terminal"),
     f!("Terminales", "Terminals", "Terminais", "Terminaux", "Terminals"),
     f!(
@@ -3934,13 +4013,6 @@ pub const FRASES: &[Frase] = &[
         "Ainda não viu o que está instalado em {equipo}",
         "Vous n'avez pas encore regardé ce qui est installé sur {equipo}",
         "Sie haben noch nicht nachgesehen, was auf {equipo} installiert ist",
-    ),
-    f!(
-        "Todavía no hay nada en el núcleo. Pon aquí lo que Lucy tenga que saber siempre, o súbelo desde una memoria.",
-        "The core is empty. Put here what Lucy must always know, or promote it from a memory.",
-        "O núcleo está vazio. Ponha aqui o que a Lucy tem de saber sempre, ou promova-o a partir de uma memória.",
-        "Le noyau est vide. Mettez ici ce que Lucy doit toujours savoir, ou promouvez-le depuis un souvenir.",
-        "Der Kern ist leer. Trage hier ein, was Lucy immer wissen muss, oder hole es aus einer Erinnerung.",
     ),
     f!(
         "Todavía no hay ninguno.",
@@ -3962,13 +4034,6 @@ pub const FRASES: &[Frase] = &[
         "Ainda não há nenhum. Saem sozinhos: uma conversa com pelo menos quatro turnos e três comandos ou leituras destila-se ao fechar o turno.",
         "Il n'y en a encore aucun. Ils sortent seuls : une conversation d'au moins quatre tours et trois commandes ou lectures se distille à la fin du tour.",
         "Noch keiner. Sie entstehen von selbst: Ein Gespräch mit mindestens vier Runden und drei Befehlen oder Lesevorgängen wird beim Abschluss der Runde destilliert.",
-    ),
-    f!(
-        "Todavía no hay ninguno. También se dictan con /principio.",
-        "None yet. You can also dictate them with /principio.",
-        "Ainda não há nenhum. Também se ditam com /principio.",
-        "Il n'y en a encore aucun. Ils se dictent aussi avec /principio.",
-        "Noch keiner. Sie lassen sich auch mit /principio diktieren.",
     ),
     f!("Todos", "All", "Todos", "Tous", "Alle"),
     f!("Top procesos", "Top processes", "Top processos", "Top processus", "Top-Prozesse"),
@@ -4138,6 +4203,13 @@ pub const FRASES: &[Frase] = &[
         "Ein leerer Durchgang sagt nichts; viele hintereinander schon. Meist heißt das, dass der Korpus zum Gruppieren noch nicht reicht, oder dass die Ähnlichkeitsschwellen für eine andere Korpusgröße gesetzt sind.",
     ),
     f!(
+        "Usado hace poco",
+        "Recently used",
+        "Usado recentemente",
+        "Utilisé récemment",
+        "Kürzlich verwendet",
+    ),
+    f!(
         "Usar mi carpeta personal",
         "Use my home folder",
         "Usar a minha pasta pessoal",
@@ -4178,6 +4250,8 @@ pub const FRASES: &[Frase] = &[
         "Letzte Routing-Entscheidung ansehen",
     ),
     f!("Ver las alertas", "Show alerts", "Ver os alertas", "Voir les alertes", "Warnungen anzeigen"),
+    f!("Ver las {n}", "See all {n}", "Ver as {n}", "Voir les {n}", "Alle {n} ansehen"),
+    f!("Ver menos", "See less", "Ver menos", "Voir moins", "Weniger anzeigen"),
     f!(
         "Ver quién la usa",
         "See who is using it",
@@ -4550,6 +4624,13 @@ pub const FRASES: &[Frase] = &[
     ),
     f!("en vivo · {hora}", "live · {hora}", "ao vivo · {hora}", "en direct · {hora}", "live · {hora}"),
     f!(
+        "enseña primero qué fundiría; nada se borra",
+        "shows first what it would merge; nothing is deleted",
+        "mostra primeiro o que fundiria; nada é apagado",
+        "montre d'abord ce qu'elle fusionnerait ; rien n'est supprimé",
+        "zeigt zuerst, was zusammengeführt würde; nichts wird gelöscht",
+    ),
+    f!(
         "entran en todos los prompts",
         "they go into every prompt",
         "entram em todos os prompts",
@@ -4616,13 +4697,6 @@ pub const FRASES: &[Frase] = &[
         "fixo. Pensado para ecrãs com reflexos; o cinza é o tema da casa",
         "fixe. Conçu pour les écrans avec reflets ; le gris est le thème maison",
         "fest. Für spiegelnde Bildschirme; Grau ist das Standardthema",
-    ),
-    f!(
-        "filtrar por texto — Intro para búsqueda semántica",
-        "filter by text — Enter for semantic search",
-        "filtrar por texto — Enter para pesquisa semântica",
-        "filtrer par texte — Entrée pour la recherche sémantique",
-        "nach Text filtern — Enter für semantische Suche",
     ),
     f!(
         "fuera del prompt",
@@ -4800,6 +4874,13 @@ pub const FRASES: &[Frase] = &[
     f!("no vale", "not valid", "não serve", "invalide", "ungültig"),
     f!("nombre", "name", "nome", "nom", "Name"),
     f!("nuevo", "new", "novo", "nouveau", "neu"),
+    f!(
+        "p. ej.: en producción, avisa antes de reiniciar un servicio",
+        "e.g.: in production, warn before restarting a service",
+        "p. ex.: em produção, avisa antes de reiniciar um serviço",
+        "p. ex. : en production, prévenir avant de redémarrer un service",
+        "z. B.: in der Produktion vor dem Neustart eines Dienstes warnen",
+    ),
     f!("pegar clave", "paste key", "colar chave", "coller la clé", "Schlüssel einfügen"),
     f!("poda: {p}", "pruning: {p}", "poda: {p}", "élagage : {p}", "Bereinigung: {p}"),
     f!(
@@ -4920,6 +5001,13 @@ pub const FRASES: &[Frase] = &[
         "promova-o ao núcleo: entrará em todos os turnos",
         "promouvoir vers le noyau : présent à chaque tour",
         "in den Kern heben: dann in jedem Zug dabei",
+    ),
+    f!(
+        "terminó con error",
+        "ended with an error",
+        "terminou com erro",
+        "s'est terminée par une erreur",
+        "endete mit einem Fehler",
     ),
     f!(
         "todavía no hay bastante para una tendencia",
@@ -5283,6 +5371,7 @@ pub const FRASES: &[Frase] = &[
         "{n} Abschnitte · {total} Zeichen",
     ),
     f!("{n} trozos", "{n} chunks", "{n} fragmentos", "{n} fragments", "{n} Fragmente"),
+    f!("{n} veces", "{n} times", "{n} vezes", "{n} fois", "{n}-mal"),
     f!("{n} volúmenes", "{n} volumes", "{n} volumes", "{n} volumes", "{n} Laufwerke"),
     f!(
         "{n} zócalos",
@@ -5458,6 +5547,15 @@ pub const FRASES: &[Frase] = &[
         "Wie steht es um {equipo}? Sieh dir an, was du siehst, und sag mir, ob ich etwas im Blick behalten sollte.",
     ),
     f!(
+        "¿Olvidar las {n}?",
+        "Forget all {n}?",
+        "Esquecer as {n}?",
+        "Oublier les {n} ?",
+        "Alle {n} vergessen?",
+    ),
+    f!("¿Olvidar?", "Forget?", "Esquecer?", "Oublier ?", "Vergessen?"),
+    f!("¿Quitar?", "Remove?", "Remover?", "Retirer ?", "Entfernen?"),
+    f!(
         "¿Qué servicios de inicio automático están detenidos ahora mismo? Muéstramelos.",
         "Which auto-start services are stopped right now? Show them.",
         "Que serviços de arranque automático estão parados neste momento? Mostra-mos.",
@@ -5533,7 +5631,6 @@ pub const FRASES: &[Frase] = &[
     f!("↻ Recargar", "↻ Reload", "↻ Recarregar", "↻ Recharger", "↻ Neu laden"),
     f!("↻ Recontar", "↻ Recount", "↻ Recontar", "↻ Recompter", "↻ Neu zählen"),
     f!("↻ Redetectar", "↻ Redetect", "↻ Redetetar", "↻ Redétecter", "↻ Neu erkennen"),
-    f!("↻ Reintentar", "↻ Retry", "↻ Tentar de novo", "↻ Réessayer", "↻ Erneut versuchen"),
     f!("↻ redetectar", "↻ re-detect", "↻ redetetar", "↻ redétecter", "↻ neu erkennen"),
     f!(
         "⇈ Reintentar como administrador",
@@ -5581,7 +5678,6 @@ pub const FRASES: &[Frase] = &[
     ),
     f!("▸ Ejecutar", "▸ Run", "▸ Executar", "▸ Exécuter", "▸ Ausführen"),
     f!("◆ {n} sin leer", "◆ {n} unread", "◆ {n} por ler", "◆ {n} non lues", "◆ {n} ungelesen"),
-    f!("◈ Semántica", "◈ Semantic", "◈ Semântica", "◈ Sémantique", "◈ Semantisch"),
     f!("● ESCANEADO {hora}", "● SCANNED {hora}", "● ANALISADO {hora}", "● ANALYSÉ {hora}", "● GESCANNT {hora}"),
     f!(
         "⚠ {cat}: se enseñan {vistas} de {total}. Una lista recortada en silencio se lee como una lista completa.",

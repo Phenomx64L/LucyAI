@@ -551,6 +551,13 @@ impl App {
         if self.view == View::TerminalIa && v != View::TerminalIa {
             self.lucy_plegada = false;
         }
+        // AL ENTRAR EN MEMORIA SE RELEE LA PESTAÑA QUE ESTUVIERA ABIERTA. «Lo
+        // que recuerda» ya no tiene «↻ Recargar», y sin esto las memorias que
+        // Lucy apuntó en la conversación de la que se viene no salían hasta
+        // cambiar de pestaña y volver.
+        if v == View::Memoria && self.view != View::Memoria {
+            self.entra_en_pestana_de_memoria(self.mem_tab);
+        }
         self.view = v;
         self.gasto_hist = None;
         // Lo que Lucy apuntó del operador puede haber cambiado en la
@@ -1199,6 +1206,58 @@ mod tests {
         let mut otra = egui::RawInput::default();
         app.antes_del_fotograma(&mut otra);
         assert!(otra.events.is_empty(), "el salto se repite");
+    }
+
+    /// Memoria con memorias como las del operador: lo que «Lo que recuerda»
+    /// necesita leído, dado.
+    fn app_con_memorias() -> App {
+        let mut app = app_con_dos();
+        let (m, u) = crate::vista_memoria::tests::como_las_de_la_maquina(crate::ahora_epoch());
+        app.view = View::Memoria;
+        app.mems = Ok(m);
+        app.mem_usadas = Some(Ok(u));
+        app
+    }
+
+    #[test]
+    fn lo_que_recuerda_con_memorias_cumple_los_objetivos_y_el_foco() {
+        // LAS DOS GUARDIAS DE ARRIBA PASAN POR MEMORIA VACÍA: la `App` inerte no
+        // tiene ni una memoria, así que las filas de «Lo que recuerda» —pintadas
+        // a mano, con su «⋯» que aparece con el foco— no las veía ninguna. Aquí,
+        // con las ciento cinco.
+        let _t = crate::layout::turno_del_acento();
+        let _i = i18n::turno_del_idioma();
+        let previo = i18n::lang();
+        i18n::set(i18n::Lang::Es);
+        let mut malos = Vec::new();
+        let mut app = app_con_memorias();
+        let o = objetivos(&mut app, 1280.0);
+        for (r, n) in &o {
+            let lado = r.width().min(r.height());
+            let icono = n == "Unknown " && r.width().max(r.height()) < 40.0;
+            let suelo = if icono { theme::H_MD } else { theme::H_SM };
+            if lado > 8.0 && lado + 0.5 < suelo {
+                malos.push(format!("«{n}» {:.0}×{:.0} (pide {suelo})", r.width(), r.height()));
+            }
+        }
+        // Y que de verdad se recorrieron filas, o esto pasaría en verde vacío.
+        let filas = o.iter().filter(|(_, n)| n.contains("verifrica si mi sistema")).count();
+        // CON UNA FILA DESPLEGADA, que es el camino del teclado hasta «⋯»: Intro
+        // la despliega y el tabulador sigue a su «⋯». Con la fila solo enfocada
+        // no se llega —en el fotograma del tabulador el foco ya se ha ido de la
+        // fila y «⋯» no se pinta—, y la siguiente parada es la fila de debajo.
+        let mut app = app_con_memorias();
+        app.mem_abierta = Some(format!("u:{}", 930));
+        let pasos = tabula(&mut app, 50);
+        i18n::set(previo);
+        for (n, r, visto) in &pasos {
+            if !visto && !n.contains("TextInput") && !n.contains("SpinButton") && r.width().min(r.height()) > 12.0 {
+                malos.push(format!("«{n}» {:.0}×{:.0}: sin anillo", r.width(), r.height()));
+            }
+        }
+        assert!(filas > 0, "no se pintó ninguna fila de memoria: {o:?}");
+        assert!(pasos.iter().any(|(n, _, _)| n.contains("Más acciones")), "el tabulador no llega a «⋯»");
+        assert!(malos.is_empty(), "Memoria con memorias:\n  {}", malos.join("\n  "));
     }
 
     /// INSTRUMENTO. Qué se queda sin anillo al tabular, por vista.
