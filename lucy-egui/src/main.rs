@@ -25644,7 +25644,7 @@ mod las_ocho_vistas {
     /// `pinta`, con la `App` preparada antes del primer fotograma: un paso en el
     /// plan, una conversación. Lo que no se puede provocar desde fuera sin un
     /// modelo de verdad delante.
-    fn pinta_con(
+    pub(crate) fn pinta_con(
         v: View,
         ancho: f32,
         alto: f32,
@@ -25659,7 +25659,7 @@ mod las_ocho_vistas {
     /// Para lo que egui recuerda entre fotogramas —el scroll de un
     /// `ScrollArea`, sobre todo— y que una `App` recién hecha no puede tener:
     /// cambiar de pestaña después de haber bajado en la otra.
-    fn pinta_y_luego(
+    pub(crate) fn pinta_y_luego(
         v: View,
         ancho: f32,
         alto: f32,
@@ -25820,7 +25820,7 @@ mod las_ocho_vistas {
     /// inferior de Configuración no existen para `pinta`: ni se cuentan ni se
     /// pueden buscar. Cuatro mil sobran —la columna más larga acaba mucho
     /// antes— y que sobre es lo que se quiere.
-    const ALTO_ENTERO: f32 = 4000.0;
+    pub(crate) const ALTO_ENTERO: f32 = 4000.0;
 
     /// INSTRUMENTO. Cuánto le pone cada vista delante al operador al abrirla.
     ///

@@ -1928,3 +1928,273 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::las_ocho_vistas::pinta_con;
+
+    /// El centro de la ventana del operador: 1707×1019 lógicos, menos la barra
+    /// de 36, el lateral de 248 y Lucy acoplada a 384.
+    const ANCHO: f32 = 1075.0;
+    const ALTO: f32 = 983.0;
+
+    type Textos = Vec<(String, egui::Rect, egui::Rect)>;
+
+    /// Unas memorias que imitan las de la máquina del operador el 22-nov, con
+    /// las proporciones que midió el estudio de la fase 3 sobre una copia de su
+    /// base: 105 vivas; 72 de turno («auto»), de las que unas 31 empiezan por
+    /// «Se ejecutó:»; 16 «Sesión:» y 17 «Lección:»; 88 títulos distintos, con
+    /// 14 grupos repetidos que suman 31; y 14 usadas en los últimos 7 días.
+    ///
+    /// FABRICADAS Y NO COPIADAS: ninguna prueba puede leer la base del operador,
+    /// y lo que se mide es la forma de la pantalla, no estas frases.
+    ///
+    /// Devuelve las memorias de la más nueva a la más vieja —el orden de
+    /// `navegar_memorias`— y lo que diría `memories::usadas_desde` de la última
+    /// semana: (id, último uso, veces).
+    pub(crate) fn como_las_de_la_maquina(ahora: i64) -> (Vec<AgentMemory>, Vec<(i64, i64, i64)>) {
+        // Los 14 títulos que se repiten: 11 dos veces y 3 tres veces.
+        let repetidos = [
+            "verifrica si mi sistema tiene actualizaciones pendientes",
+            "revisa los servicios que no arrancaron",
+            "cuanto espacio libre queda en C:",
+            "mira el visor de eventos de sistema",
+            "por que va lento el equipo",
+            "comprueba el estado de la imagen de windows",
+            "lista los programas que arrancan con windows",
+            "que puertos estan a la escucha",
+            "revisa la cola de impresion",
+            "dime la version de windows",
+            "Get-Service | Where-Object Status -eq Stopped",
+            "comprueba si el antivirus esta al dia",
+            "revisa el uso de memoria",
+            "que tareas programadas fallaron",
+        ];
+        let verbos = ["revisa", "mira", "dime", "comprueba", "lista", "explica", "busca"];
+        let cosas = [
+            "los certificados del equipo",
+            "los usuarios locales",
+            "la configuración de red",
+            "los discos y su salud",
+            "las directivas aplicadas",
+            "los controladores con problemas",
+        ];
+        let mut sueltos: Vec<String> = Vec::new();
+        for c in cosas {
+            for v in verbos {
+                sueltos.push(format!("{v} {c}"));
+            }
+        }
+        sueltos.truncate(41);
+        let comandos = [
+            "Get-Service | Where-Object {$_.StartType -eq 'Automatic' -and $_.Status -ne 'Running'}",
+            "dism /online /cleanup-image /scanhealth",
+            "Get-PSDrive -PSProvider FileSystem | Select-Object Name,Used,Free",
+            "Get-HotFix | Sort-Object InstalledOn -Descending | Select-Object -First 5",
+            "Get-WinEvent -LogName System -MaxEvents 20 | Where-Object Level -le 2",
+        ];
+        let respuestas = [
+            "**Servicios detenidos**: hay 3 automáticos parados. El más importante es `Spooler`.\n\n- Spooler\n- wuauserv",
+            "## Resultado\nEl almacén de componentes está **sano** y no hace falta repararlo.",
+            "Tienes `16 GB` de RAM y el uso ronda el 62 %. No hace falta ampliar.",
+            "La unidad C: tiene **41 GB** libres de 476.amp;nbsp;Sobra sitio para las actualizaciones.",
+            "No hay nada pendiente. La última actualización se instaló hace tres días.",
+        ];
+        // Las de turno, con las repetidas juntas: la misma pregunta hecha dos
+        // veces seguidas, que es como salen en la base.
+        let mut de_turno: Vec<(String, String)> = Vec::new();
+        let mut j = 0usize;
+        let cuerpo = |j: usize| -> String {
+            let r = respuestas[j % respuestas.len()];
+            if j % 9 < 4 {
+                let mut c = String::from("Se ejecutó:\n");
+                c.push_str(&format!("- {}\n", comandos[j % comandos.len()]));
+                if j % 2 == 0 {
+                    c.push_str(&format!("- {}  (con error)\n", comandos[(j + 1) % comandos.len()]));
+                }
+                c.push('\n');
+                c.push_str(r);
+                c
+            } else {
+                r.to_string()
+            }
+        };
+        let mut sueltos_it = sueltos.into_iter();
+        for (n, t) in repetidos.iter().enumerate() {
+            let veces = if n < 11 { 2 } else { 3 };
+            for _ in 0..veces {
+                de_turno.push((t.to_string(), cuerpo(j)));
+                j += 1;
+            }
+            // Entre grupo y grupo, unas sueltas: 41 repartidas en 14 huecos.
+            for _ in 0..3 {
+                if let Some(s) = sueltos_it.next() {
+                    de_turno.push((s, cuerpo(j)));
+                    j += 1;
+                }
+            }
+        }
+        for s in sueltos_it {
+            de_turno.push((s, cuerpo(j)));
+            j += 1;
+        }
+        assert_eq!(de_turno.len(), 72);
+        let mut destiladas: Vec<(String, String, &str)> = Vec::new();
+        for k in 0..17 {
+            destiladas.push((
+                format!("Lección: {}", [
+                    "Vaciar la carpeta PRINTERS exige parar el spooler antes",
+                    "Un disco por encima del noventa por ciento tira el servicio",
+                    "Renovar el certificado de WinRM antes de que caduque",
+                    "El relay SMTP rechaza los mensajes sin registro SPF",
+                ][k % 4].to_string() + &format!(" ({k})")),
+                "Lo que se aprendió en la sesión, dicho en una frase.".to_string(),
+                r#"["crystal","leccion"]"#,
+            ));
+        }
+        for k in 0..16 {
+            destiladas.push((
+                format!("Sesión: Se revisaron los servicios y el disco del equipo ({k})"),
+                "Se miraron los servicios caídos, se reinició el spooler y se liberó sitio en C:.".to_string(),
+                r#"["crystal","sesion"]"#,
+            ));
+        }
+        // Se intercalan: una destilada de cada tres a partir de la quinta, para
+        // que las cuatro primeras sean dos pares repetidos, como en la máquina.
+        let mut v: Vec<AgentMemory> = Vec::new();
+        let (mut a, mut d) = (de_turno.into_iter(), destiladas.into_iter());
+        for i in 0..105usize {
+            let toca_destilada = i >= 4 && (i - 4) % 3 == 2;
+            let (title, content, tags) = match (toca_destilada, d.len() > 0, a.len() > 0) {
+                (true, true, _) | (_, true, false) => {
+                    let (t, c, g) = d.next().unwrap();
+                    (t, c, g.to_string())
+                }
+                _ => {
+                    let (t, c) = a.next().unwrap();
+                    (t, c, r#"["auto"]"#.to_string())
+                }
+            };
+            v.push(AgentMemory {
+                id: 930 - i as i64,
+                session_id: String::new(),
+                title,
+                content,
+                tags,
+                files: "[]".into(),
+                importance: if i % 17 == 0 { 3 } else if i % 7 == 3 { 1 } else { 2 },
+                created_at: ahora - (i as i64) * 5 * 3600 - 1800,
+            });
+        }
+        let usadas: Vec<(i64, i64, i64)> = [0usize, 2, 5, 7, 9, 12, 15, 20, 25, 31, 40, 52, 64, 80]
+            .iter()
+            .enumerate()
+            .map(|(k, &i)| (v[i].id, ahora - (k as i64) * 9 * 3600 - 600, 15 - k as i64))
+            .collect();
+        (v, usadas)
+    }
+
+    /// Lo que cae dentro de la ventana Y de su recorte.
+    ///
+    /// LAS DOS COSAS, porque `tag_chip` pinta con su propio recorte —el de la
+    /// cápsula— y egui no descarta ese texto aunque quede debajo del pliegue: el
+    /// estudio contó 196 formas donde a la vista había 62.
+    fn a_la_vista(t: &Textos) -> Vec<&str> {
+        let pantalla = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(ANCHO, ALTO));
+        t.iter()
+            .filter(|(_, r, clip)| {
+                let dentro = clip.intersect(*r);
+                dentro.width() > 0.0 && dentro.height() > 0.0 && pantalla.intersects(*r)
+            })
+            .map(|(s, _, _)| s.as_str())
+            .collect()
+    }
+
+    /// Lo que solo entiende quien conoce la base: los nombres de sus tablas, los
+    /// ids, las etiquetas, los puntos de importancia, y el contenido tal como se
+    /// guarda —markdown sin pintar y comandos volcados—.
+    fn es_de_la_base(s: &str) -> bool {
+        let t = s.trim();
+        let id = t.strip_prefix('#').is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+        id || [
+            "Núcleo", "Cristales", "Patrones", "Principios", "○", "●", "●●", "●●●", "⬆ núcleo", "auto",
+            "crystal", "sesion", "leccion",
+        ]
+        .contains(&t)
+            || t.starts_with("Se ejecutó")
+            || t.contains("**")
+            || t.contains('`')
+            || t.contains("amp;")
+            || t.starts_with("## ")
+            || t.contains("Where-Object")
+            || t.contains("Get-")
+            || t.contains("dism ")
+    }
+
+    /// Los títulos que puede llevar una memoria en pantalla: el suyo, y sin el
+    /// prefijo de las destiladas.
+    fn titulos(v: &[AgentMemory]) -> std::collections::HashSet<String> {
+        let mut s = std::collections::HashSet::new();
+        for m in v {
+            s.insert(m.title.clone());
+            for p in ["Lección: ", "Sesión: "] {
+                if let Some(t) = m.title.strip_prefix(p) {
+                    s.insert(t.to_string());
+                }
+            }
+        }
+        s
+    }
+
+    /// Pinta Memoria con esas memorias, sin animaciones.
+    ///
+    /// SIN MOVIMIENTO Y CON SU CERROJO. Con las animaciones encendidas, el
+    /// arnés pinta una sola tarjeta: `entrada_lista` parte del tiempo del primer
+    /// fotograma y las dos pasadas tienen el mismo, así que todas salen con
+    /// opacidad cero (medido en el estudio: 1 tarjeta con animación, 105 sin
+    /// ella). Y el interruptor es un global del proceso.
+    fn pinta_la_memoria(alto: f32, prepara: impl FnOnce(&mut App)) -> Textos {
+        let _g = crate::layout::turno_del_movimiento();
+        set_motion(false);
+        let t = pinta_con(View::Memoria, ANCHO, alto, prepara);
+        set_motion(true);
+        t
+    }
+
+    /// INSTRUMENTO. La métrica del estudio de la fase 3: qué ve el operador al
+    /// abrir Memoria, a 1075×983 y con memorias como las suyas.
+    #[test]
+    #[ignore]
+    fn cuanto_se_lee_al_abrir_la_memoria() {
+        let ahora = ahora_epoch();
+        let (mems, _usadas) = como_las_de_la_maquina(ahora);
+        let tit = titulos(&mems);
+        let m2 = mems.clone();
+        let t = pinta_la_memoria(ALTO, move |a| {
+            a.mems = Ok(m2);
+        });
+        let vis = a_la_vista(&t);
+        let de_titulo: Vec<&&str> = vis.iter().filter(|s| tit.contains(**s)).collect();
+        let mut distintos: Vec<&&str> = de_titulo.clone();
+        distintos.sort();
+        distintos.dedup();
+        let base: Vec<&&str> = vis.iter().filter(|s| es_de_la_base(s)).collect();
+        let vacias = vis.iter().filter(|s| s.trim().is_empty()).count();
+        let pestanas = [
+            "Memorias", "Núcleo", "Cristales", "Patrones", "Documentos", "Principios", "Mantenimiento",
+            "Lo que recuerda", "Resúmenes",
+        ];
+        let n_pestanas = vis.iter().filter(|s| pestanas.contains(*s)).count();
+        let ejecuto = mems.iter().filter(|m| m.content.starts_with("Se ejecutó")).count();
+        println!();
+        println!("  datos: {} memorias, {} con «Se ejecutó»", mems.len(), ejecuto);
+        println!("  formas de texto a la vista      {:>4}", vis.len());
+        println!("  títulos de memoria a la vista   {:>4} ({} distintos)", de_titulo.len(), distintos.len());
+        println!("  vocabulario de la base          {:>4}", base.len());
+        println!("  formas vacías                   {:>4}", vacias);
+        println!("  pestañas                        {:>4}", n_pestanas);
+        println!("  de la base: {base:?}");
+        println!();
+    }
+}
