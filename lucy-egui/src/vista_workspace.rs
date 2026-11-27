@@ -330,7 +330,12 @@ impl App {
                     // Un UAC que salta sin saber si hace falta enseña a
                     // aceptarlo sin leerlo, y ese hábito es peor que el comando
                     // que se quería correr.
-                    if s.status == StepStatus::Error && denegado.contains(&s.detail) {
+                    //
+                    // Y SOLO A UN PASO QUE CORRIÓ: `denegado` casa por el TEXTO
+                    // del comando, y un rechazado —el original que «Editar»
+                    // sustituye— lleva el mismo texto que el que falló antes.
+                    // Ver `corrio_y_fallo`.
+                    if crate::corrio_y_fallo(s) && denegado.contains(&s.detail) {
                         ui.add_space(4.0);
                         match elev {
                             // El único caso en que el botón puede cumplir.
