@@ -90,6 +90,105 @@ notificaciones de Windows en el primer minuto; quien no tiene con qué modelo em
 lo ve en la conversación vacía, con las salidas a un clic; lo que se pulsa mide 28 px
 si es un icono y 24 si lleva texto; y al tabular se ve dónde está el foco.
 
+Y **Configuración deja de ser el laberinto**: dos pestañas, y la primera con 54 textos
+donde la pantalla entera tenía 199. **Editar** llega a la tarjeta de aprobación, y lo
+editado se vuelve a juzgar como si lo hubiera escrito Lucy. Dentro de la interfaz,
+**una sola identidad**: la marca ✦. Y un fallo que era de las pruebas: **escribían en
+la auditoría real** del equipo donde corrían.
+
+### Fix — las pruebas escribían en la auditoría real del equipo
+
+Del 21 al 26 de noviembre, las pruebas del shell dejaron 148 filas falsas en el
+historial de auditoría de la máquina donde corrían: «descartado», con la nota
+«Rechazado por el operador» o «Editado por el operador». Eran 148 de 268. Esas filas
+cuentan en el resumen de aprobados y descartados y en el aviso «este comando ya falló
+aquí».
+
+- **Por qué nadie lo vio:** la base del núcleo se abre una vez por proceso. Una
+  prueba que construye la aplicación entera la abría sobre la base real, y a partir de
+  ahí cada rechazo de las demás pruebas se auditaba allí. Solo pasaba si esa prueba
+  corría antes que las otras, así que nada fallaba.
+- **El arreglo:** en las pruebas, la base va a una carpeta temporal por proceso. Una
+  prueba lo comprueba abriendo la base por el mismo camino que la aplicación.
+  Verificado: una pasada completa del shell (492 pruebas) y la del núcleo (845) dejan
+  la base del equipo como estaba, mismo fichero, misma hora, mismas filas.
+- **Las filas:** se borraron con el visto bueno del dueño del equipo y después de dos
+  copias de seguridad byte a byte. Solo las que las pruebas escribieron, que coinciden
+  con sus comandos y sus notas; las cuatro reales de esos días siguen. El historial
+  pasó de 268 filas a 120, el resto de tablas no cambió y la comprobación de
+  integridad dio bien.
+
+### Feat — Editar en la tarjeta de aprobación
+
+El plan pedía «Ejecutar / Editar / Rechazar» y había dos de los tres. Sin el del
+medio, un comando casi bueno —la ruta mal, otro servicio, un `-WhatIf` que falta—
+tenía dos salidas: ejecutarlo como estaba, o rechazarlo y pagar otro turno para
+cambiar una palabra.
+
+**Un comando editado es un comando nuevo, y lo escribió el operador.** Cambiarle el
+texto al paso, que era lo fácil, habría convertido Editar en la forma de colar
+cualquier cosa con el visto bueno de otro comando. Así que:
+
+- **Se vuelve a juzgar.** Entra por la misma puerta que «Volver a proponer»: el
+  guardarraíl y la lista de destructivos lo juzgan igual que si lo hubiera escrito
+  Lucy. Una prueba lo compara en tres comandos marcados y uno bloqueado, y sale
+  idéntico.
+- **No cambia de equipo** ni se salta nada: conserva el destino del original.
+- **Siempre pide el clic.** Ni el automático ni Intro lo aprueban.
+- **Queda dicho:** el original pasa a rechazado, con «Editado por el operador», y lo
+  editado se audita como del operador.
+- **No se cuela nada.** Un texto con etiquetas dentro —`</EXECUTE><CANCEL>`— no
+  propone nada, porque habría retirado todo lo pendiente.
+
+La revisión de seguridad encontró un fallo real, ya arreglado: el original rechazado
+seguía ofreciendo «Reintentar como administrador» si un comando con el mismo texto
+había fallado por permisos. Ahora solo se puede elevar un paso que llegó a ejecutarse,
+y Lucy no lanza ningún paso que no esté esperando.
+
+### Feat — la cara, fase 3: Configuración en dos pestañas
+
+Configuración era seis de cada diez textos de la aplicación. Ahora tiene dos pestañas
+y abre en la última que se usó:
+
+- **Esencial:** el modelo y el comportamiento, las claves y Ollama. Cabe sin scroll:
+  54 textos a 1136 de ancho, donde la pantalla entera tenía 199, y por debajo de 90
+  tenga el equipo las claves que tenga.
+- **Avanzado:** la interfaz, los umbrales, este equipo, los avisos del vigilante, el
+  operador y los skills.
+
+Y dentro:
+
+- **Los avisos del vigilante** tienen panel propio. Pulsarlos en el lateral abre
+  Avanzado con la bandeja a la vista.
+- **Las claves:** solo se ven las guardadas, más «Añadir proveedor…». Antes había seis
+  casillas vacías y una insignia «1 de 6».
+- **El modelo se elige ahí**, con el mismo selector que la caja, no con una copia.
+- **El idioma** se elige en la cabecera, desde las dos pestañas.
+- **La memoria en disco**, con la copia de seguridad, se muda a Memoria ›
+  Mantenimiento, donde se busca.
+- **«Este equipo»** deja de repetir el nombre y el sistema, que ya dicen el lateral y
+  el tablero.
+
+La revisión encontró siete fallos, todos arreglados con su prueba:
+
+- una clave a medio pegar se quedaba en memoria, invisible, al cambiar de proveedor;
+- el selector de idioma pisaba la pestaña «Avanzado» en una ventana estrecha;
+- varias pruebas leían la base y el Credential Manager del equipo;
+- y cuatro guardias que no guardaban lo que decían.
+
+### Fix — tres cosas que se vieron al juntar las ramas
+
+- **La bienvenida se saltaba el modo privacidad.** «Usar» en la tarjeta de la primera
+  vez elegía un modelo de nube aunque la privacidad estuviera puesta, y el siguiente
+  mensaje salía del equipo. Lo cazó una guardia de Configuración que cuenta quién
+  escribe el modelo activo. Ahora hay un solo camino, con el filtro de `/model`.
+- **El pie decía «Saludable» con un servicio caído.** La salud solo se miraba al pintar
+  el tablero; en cualquier otra pantalla, el pie repetía lo último que el tablero había
+  visto. Ahora se mira siempre.
+- **Una sola identidad dentro de la interfaz:** la marca ✦, en el lateral, en el hilo,
+  en la conversación vacía y en el carril. El retrato —el mismo dibujo que el icono—
+  se queda en la ventana, la barra de tareas y el instalador.
+
 ### Feat — la cara, fase 4: la primera vez y el silencio
 
 El plan de la auditoría UI/UX pedía cuatro cosas para esta fase. Están las cuatro,
