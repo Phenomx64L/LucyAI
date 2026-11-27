@@ -1242,6 +1242,10 @@ mod tests {
         }
         // Y que de verdad se recorrieron filas, o esto pasaría en verde vacío.
         let filas = o.iter().filter(|(_, n)| n.contains("verifrica si mi sistema")).count();
+        // «⋯» SOLO CON LA FILA A MANO: sin el ratón encima, sin foco y sin
+        // desplegar, ninguna fila lo pinta. Si saliera siempre serían cien
+        // botones iguales a la derecha de la lista.
+        assert!(!o.iter().any(|(_, n)| n.contains("Más acciones")), "«⋯» sale en filas que nadie toca");
         // CON UNA FILA DESPLEGADA, que es el camino del teclado hasta «⋯»: Intro
         // la despliega y el tabulador sigue a su «⋯». Con la fila solo enfocada
         // no se llega —en el fotograma del tabulador el foco ya se ha ido de la

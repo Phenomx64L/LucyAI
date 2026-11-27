@@ -25653,6 +25653,10 @@ mod las_ocho_vistas {
         /// Un clic en el centro del primer texto pintado que sea exactamente
         /// éste. Cae si no se pinta: un clic en el vacío pasaría en verde.
         Clic(&'a str),
+        /// Un clic a tantos píxeles a la derecha del texto, a su altura: para
+        /// lo que no tiene texto propio, como «⋯» junto a la hora de una fila
+        /// de Memoria. Cae igual si el texto no se pinta.
+        ClicTras(&'a str, f32),
         /// Texto tecleado en lo que tenga el foco.
         Escribe(&'a str),
     }
@@ -25761,14 +25765,17 @@ mod las_ocho_vistas {
                 // APRETAR Y SOLTAR EN DOS FOTOGRAMAS, que es lo que egui llama un
                 // clic; y dos más detrás, porque lo que el clic abre —un
                 // desplegable es un `Area` aparte— se pinta un fotograma tarde.
-                Gesto::Clic(aguja) => {
-                    let pos = ultimo
+                Gesto::Clic(aguja) | Gesto::ClicTras(aguja, _) => {
+                    let r = ultimo
                         .0
                         .iter()
                         .find(|(s, _, _)| s == aguja)
                         .unwrap_or_else(|| panic!("no se pinta «{aguja}», no hay donde hacer clic"))
-                        .1
-                        .center();
+                        .1;
+                    let pos = match *gesto {
+                        Gesto::ClicTras(_, dx) => egui::pos2(r.right() + dx, r.center().y),
+                        _ => r.center(),
+                    };
                     let boton = |pressed| egui::Event::PointerButton {
                         pos,
                         button: egui::PointerButton::Primary,

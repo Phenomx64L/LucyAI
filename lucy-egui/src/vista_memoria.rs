@@ -2663,6 +2663,8 @@ pub(crate) mod tests {
         println!("  pestañas                        {:>4}", n_pestanas);
         println!("  de la base: {base:?}");
         println!("  a la vista: {vis:?}");
+        // Con `MEM_Y=1`, dónde cae cada forma: es lo que dijo que las cabeceras
+        // de sección de `section` se comían casi dos filas de la primera pantalla.
         if std::env::var("MEM_Y").is_ok() {
             for (s, r, _) in &t {
                 if r.top() < ALTO {
@@ -2900,16 +2902,21 @@ pub(crate) mod tests {
             fallo: false,
         });
         let (titulo, contenido) = (turno.title.clone(), turno.content.clone());
-        let prepara = move |a: &mut App| {
-            sin_base(a, vec![memoria(1, &titulo, &contenido, r#"["auto"]"#, 60)], Vec::new());
+        let prepara = move |detalle: bool| {
+            let (titulo, contenido) = (titulo.clone(), contenido.clone());
+            move |a: &mut App| {
+                sin_base(a, vec![memoria(1, &titulo, &contenido, r#"["auto"]"#, 60)], Vec::new());
+                a.detalle = detalle;
+            }
         };
-        let pinta = |gestos: &[Gesto]| {
+        let pinta_con = |detalle: bool, gestos: &[Gesto]| {
             let _g = crate::layout::turno_del_movimiento();
             set_motion(false);
-            let (t, _) = pinta_con_rayas(View::Memoria, ANCHO, ALTO, prepara.clone(), None, gestos);
+            let (t, _) = pinta_con_rayas(View::Memoria, ANCHO, ALTO, prepara(detalle), None, gestos);
             set_motion(true);
             t
         };
+        let pinta = |gestos: &[Gesto]| pinta_con(false, gestos);
         let cerrada = pinta(&[]);
         assert!(
             cerrada.iter().any(|(s, _, _)| s == "Ejecutó 2 comandos · Todo bien: el spooler está en marcha."),
@@ -2926,6 +2933,104 @@ pub(crate) mod tests {
         // La procedencia de una de turno es la normal: no se dice, y no deja
         // un renglón vacío en su sitio.
         assert!(!vis.iter().any(|s| s.trim().is_empty()), "{vis:?}");
+        // Ni desplegada sale el vocabulario de la base: el número, la etiqueta
+        // y «⬆ núcleo» son del detalle.
+        for de_la_base in ["#1", "auto", "⬆ núcleo", "●●"] {
+            assert!(!vis.contains(&de_la_base), "desplegada enseña «{de_la_base}» sin el detalle");
+        }
+        let con_detalle = pinta_con(true, &[Gesto::Clic("revisa el spooler")]);
+        let vis = a_la_vista(&con_detalle);
+        for de_la_base in ["#1", "auto", "⬆ núcleo"] {
+            assert!(vis.contains(&de_la_base), "con el detalle, desplegada no enseña «{de_la_base}»: {vis:?}");
+        }
+    }
+
+    #[test]
+    fn olvidar_pide_confirmacion_en_el_mismo_sitio() {
+        // EN DOS TIEMPOS, como todos los borrados de Memoria. El primer clic en
+        // «Olvidar» arma y el segundo borra; con la base vedada, un borrado al
+        // primer clic caería en `de_la_base` con el nombre de `memories::delete`.
+        // «⋯» no tiene texto: se le hace clic junto a la hora de la fila, que es
+        // donde se pinta (ocho de hueco y la mitad de sus 28).
+        let _g = crate::layout::turno_del_movimiento();
+        set_motion(false);
+        let (t, _) = pinta_con_rayas(
+            View::Memoria,
+            ANCHO,
+            ALTO,
+            |a| {
+                sin_base(a, vec![memoria(1, "revisa el spooler", "Está parado.", r#"["auto"]"#, 7200)], Vec::new());
+                a.mem_abierta = Some("c:1".into());
+            },
+            None,
+            &[Gesto::ClicTras("hace 2 h", 8.0 + ICONO_H / 2.0), Gesto::Clic("Olvidar")],
+        );
+        set_motion(true);
+        let vis = a_la_vista(&t);
+        assert!(vis.contains(&"Tener siempre presente"), "«⋯» no abre sus acciones: {vis:?}");
+        assert!(vis.contains(&"¿Olvidar?"), "el primer clic no arma el olvido: {vis:?}");
+        assert!(vis.contains(&"revisa el spooler"), "la memoria se fue al primer clic");
+    }
+
+    #[test]
+    fn patrones_marca_los_que_van_en_el_prompt_con_lo_leido_al_entrar() {
+        // La pestaña preguntaba a la base por `insights::seleccion` en cada
+        // fotograma. Ahora lo lee al entrar, y lo que pinta sale de ahí.
+        let t = pinta_la_memoria(ALTO, |a| {
+            crate::maquina_de_prueba::sin_maquina(&[]);
+            a.detalle = true;
+            a.mem_tab = MemTab::Patrones;
+            let i = |id: i64, texto: &str| lucy_core::insights::Insight {
+                id,
+                contenido: texto.into(),
+                huella: String::new(),
+                confianza: 0.8,
+                refuerzos: 2,
+                conceptos: Vec::new(),
+                fuentes: 4,
+                creado: 0,
+                actualizado: 0,
+            };
+            a.insights_l = Some(Ok(vec![i(1, "Los fallos de WinRM suelen ser el certificado"), i(2, "El disco lleno tira el spooler")]));
+            a.en_prompt_l = Some(vec![(1, "Los fallos de WinRM suelen ser el certificado".into())]);
+        });
+        assert_eq!(t.iter().filter(|(s, _, _)| s == "· en uso").count(), 1, "no marca el que va en el prompt");
+    }
+
+    #[test]
+    fn la_app_inerte_no_tiene_nada_por_leer_en_memoria() {
+        // Las guardias de la fase 4 pintan Memoria con la `App` inerte, y «Lo que
+        // recuerda» lee al pintarse principios, núcleo, documentos y lo usado.
+        // Con la base vedada y nada dado, pintarla no puede ir a la base.
+        let t = pinta_la_memoria(ALTO, |_| crate::maquina_de_prueba::sin_maquina(&[]));
+        assert!(t.iter().any(|(s, _, _)| s == "Siempre presente"));
+    }
+
+    #[test]
+    fn buscar_ensena_solo_lo_que_casa_y_aparta_lo_demas() {
+        let prepara = |q: &'static str| {
+            move |a: &mut App| {
+                let m = vec![
+                    memoria(3, "revisa el spooler", "Está parado.", r#"["auto"]"#, 60),
+                    memoria(2, "mira el disco", "Hay 41 GB libres.", r#"["auto"]"#, 120),
+                    memoria(1, "Lección: Parar el spooler antes de vaciar PRINTERS", "x", r#"["crystal","leccion"]"#, 180),
+                ];
+                sin_base(a, m, Vec::new());
+                a.mem_search = q.into();
+            }
+        };
+        let vis = |q| a_la_vista(&pinta_la_memoria(ALTO, prepara(q))).into_iter().map(String::from).collect::<Vec<_>>();
+        let v = vis("spooler");
+        assert!(v.iter().any(|s| s == "revisa el spooler") && v.iter().any(|s| s == "Parar el spooler antes de vaciar PRINTERS"));
+        assert!(!v.iter().any(|s| s == "mira el disco"), "enseña lo que no casa: {v:?}");
+        // Con la búsqueda, lo de siempre se aparta: lo que se busca son memorias.
+        assert!(!v.iter().any(|s| s == "Siempre presente"), "{v:?}");
+        // Por el número también, con y sin almohadilla, aunque no se vea.
+        for q in ["#2", "2"] {
+            let v = vis(q);
+            assert!(v.iter().any(|s| s == "mira el disco") && !v.iter().any(|s| s == "revisa el spooler"), "«{q}»: {v:?}");
+        }
+        assert!(vis("nada de esto").iter().any(|s| s == "Sin coincidencias."));
     }
 
     #[test]
@@ -2933,9 +3038,13 @@ pub(crate) mod tests {
         // Lo que vigilaba la prueba de `adelanto`: una tarjeta de memoria llegó a
         // medir 350 px porque el adelanto traía los saltos de un PDF. Ahora la
         // fila tiene alto fijo y su renglón de debajo es uno.
-        let larga = "Se ejecutó:\n- Get-ChildItem C:\\ -Recurse\n\n## Uno\n\nPárrafo largo que sigue y sigue \
-                     sin acabar nunca para ocupar varias líneas si alguien lo dejara.\n\nOtro párrafo.\n\n- a\n- b\n- c"
-            .repeat(3);
+        // LA PRIMERA FRASE NO CABE EN UN RENGLÓN a 1075: sin el tope de renglones
+        // envolvería, y es lo que mide la última comprobación.
+        let larga = format!(
+            "Se ejecutó:\n- Get-ChildItem C:\\ -Recurse\n\n## Uno\n\n{} acaba aquí.\n\nOtro párrafo.\n\n- a\n- b\n- c",
+            "Párrafo largo que sigue y sigue sin acabar nunca ".repeat(8)
+        )
+        .repeat(3);
         let t = pinta_la_memoria(ALTO, move |a| {
             let m = vec![
                 memoria(3, "la corta de arriba", "Bien.", r#"["auto"]"#, 60),
