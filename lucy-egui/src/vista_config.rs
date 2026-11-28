@@ -902,7 +902,7 @@ impl App {
                 );
                 fila(
                     ui,
-                    "Cristales y patrones",
+                    "Resúmenes y patrones",
                     Some(match &destilador {
                         Some(_) => "destila las sesiones y busca lo que se repite",
                         None => "sin modelo de texto no se destila ninguna sesión",

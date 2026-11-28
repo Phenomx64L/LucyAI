@@ -313,7 +313,12 @@ impl App {
                         c.overlap_score * 100.0
                     ));
                 }
-                s.push_str("\nPara aplicarlo: Memoria → Fundir.");
+                // «Fundir» SE MUDÓ A MANTENIMIENTO en la fase 3, junto a la
+                // consolidación, y esto seguía mandando a «Memoria → Fundir»:
+                // se entra en «Lo que recuerda», que no tiene ese botón. Ver
+                // `consolidate_manda_a_donde_esta_fundir`.
+                s.push('\n');
+                s.push_str(i18n::tr("Para aplicarlo: Memoria › Mantenimiento → Fundir."));
                 s
             }
         };

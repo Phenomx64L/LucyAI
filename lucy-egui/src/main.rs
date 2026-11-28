@@ -310,21 +310,74 @@ enum View {
 
 /// Las pestañas de la vista de Memoria.
 ///
-/// SEIS Y NO LAS OCHO DE LA V2, y las dos que faltan es porque sus pestañas eran
-/// disfraces: «lessons» era un filtro sobre memorias etiquetadas (aquí es una
-/// etiqueta más en la lista), y «sentinels»/«patterns»/«verify» no tienen nada
-/// detrás en el núcleo — los patrones de verdad viven en la pestaña de
-/// Patrones (insights) y las contradicciones las resuelve la consolidación. El
-/// grafo se decidió no migrar hace tiempo.
+/// ── ERAN SIETE DEL MISMO RANGO ──────────────────────────────────────────────
+///
+/// Memorias, Núcleo, Cristales, Patrones, Documentos, Principios y
+/// Mantenimiento: los nombres de las tablas de la base, uno por pestaña. Medido
+/// el 26-nov-2026 con `cuanto_se_lee_al_abrir_la_memoria`, a 1075×983 y con
+/// memorias como las del operador: 58 formas de texto a la vista, 5 memorias
+/// legibles y 33 formas que solo entiende quien conoce la base. Tres de las
+/// siete abrían vacías en su máquina.
+///
+/// Lo que el operador pregunta es «qué recuerda Lucy», y eso es UNA pestaña:
+/// `Recuerda` junta las memorias, el núcleo, los principios y las fijadas.
+/// Núcleo y Principios dejan de ser pestañas y pasan a ser la sección «Siempre
+/// presente».
+///
+/// RESÚMENES Y PATRONES, SOLO CON EL DETALLE (Ctrl+O), el mismo interruptor que
+/// enseña Trace y Prompt en el panel: es la vista técnica de la base, y lo que
+/// dicen ya sale en «Lo que recuerda» (las lecciones de un resumen son
+/// memorias; los patrones en uso, «Siempre presente»).
+///
+/// MANTENIMIENTO SE QUEDA A LA VISTA aunque el estudio de la fase 3 lo mandaba
+/// al detalle: desde que «La memoria en disco» se mudó ahí, es donde está la
+/// copia de seguridad, y esconder detrás de un atajo lo único irreemplazable
+/// de la base la haría imposible de encontrar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MemTab {
-    Memorias,
-    Nucleo,
-    Cristales,
-    Insights,
+    Recuerda,
     Documentos,
-    Principios,
+    Resumenes,
+    Patrones,
     Mantenimiento,
+}
+
+impl MemTab {
+    /// Las pestañas que se pintan, en su orden. Ver `MemTab`.
+    fn a_la_vista(detalle: bool) -> Vec<MemTab> {
+        let mut v = vec![MemTab::Recuerda, MemTab::Documentos];
+        if detalle {
+            v.extend([MemTab::Resumenes, MemTab::Patrones]);
+        }
+        v.push(MemTab::Mantenimiento);
+        v
+    }
+
+    /// Su nombre, en español: es la clave de la tabla de traducción.
+    fn nombre(self) -> &'static str {
+        match self {
+            MemTab::Recuerda => "Lo que recuerda",
+            MemTab::Documentos => "Documentos",
+            MemTab::Resumenes => "Resúmenes",
+            MemTab::Patrones => "Patrones",
+            MemTab::Mantenimiento => "Mantenimiento",
+        }
+    }
+}
+
+/// De qué es la fila de un borrado armado.
+///
+/// ANTES ERA LA PESTAÑA, `(MemTab, i64)`, y valía porque cada pestaña tenía una
+/// sola clase de fila. Desde que «Lo que recuerda» mezcla memorias y principios
+/// en la misma pantalla, armar la memoria 12 armaría también el principio 12.
+///
+/// LAS MEMORIAS NO VAN AQUÍ: su borrado armado es `mem_olvido`, por fila y con
+/// las memorias que borraría. Un id no basta para ellas —ver ese campo—.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FilaMem {
+    Resumen,
+    Patron,
+    Principio,
 }
 
 /// Las dos pestañas de Configuración.
@@ -4940,33 +4993,6 @@ fn pide_modelos() -> std::sync::mpsc::Receiver<Vec<String>> {
     rx
 }
 
-/// Un adelanto del contenido, en un número fijo de renglones como mucho.
-///
-/// ── UNA TARJETA DE MEMORIA MEDÍA 350 PX ─────────────────────────────────────
-///
-/// Medido sobre la captura del 8-nov-2026: con 105 memorias cabían DOS en una
-/// ventana de 2.052 px, o sea cincuenta y tres pantallas para recorrer la lista.
-/// El adelanto era `content.chars().take(220)`, y 220 caracteres de un PDF
-/// ingerido traen dentro sus saltos de línea: ocho renglones, con el pie de
-/// copyright del fabricante y cortado a media frase sin puntos suspensivos.
-///
-/// Es el mismo fallo que la tira de auditoría del tablero, y se arregla igual:
-/// los blancos se juntan con `una_linea` —lo que sigue siendo cierto del texto
-/// es su contenido, no su maquetación— y el recorte lo hace egui al maquetar,
-/// que es quien sabe lo que cabe. El tope de renglones hace que la tarjeta mida
-/// lo mismo con cualquier contenido, que es lo que permite recorrer una lista.
-fn adelanto(ui: &mut egui::Ui, texto: &str, filas: usize) {
-    let mut job = egui::text::LayoutJob::simple(
-        una_linea(texto),
-        egui::FontId::proportional(theme::FS_BODY),
-        theme::txt2(),
-        ui.available_width(),
-    );
-    // `overflow_character` ya es `Some('…')` de serie: el recorte se ve.
-    job.wrap.max_rows = filas.max(1);
-    ui.add(egui::Label::new(job));
-}
-
 /// El texto del chip que cuelga de una respuesta con comandos propuestos.
 ///
 /// ── MANDABA A UN PANEL VACÍO ────────────────────────────────────────────────
@@ -5863,6 +5889,25 @@ fn de_la_base<T>(que: &str, f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// Una ESCRITURA en la base desde una pantalla: `de_la_base`, con lo que
+/// escribe y sobre qué en `que` —«memories::delete 929»—.
+///
+/// EN LAS PRUEBAS QUE LO PIDEN, APUNTADA EN VEZ DE HECHA
+/// (`maquina_de_prueba::apunta_escrituras`). Con la veda sola, una prueba solo
+/// podía saber que se escribió ALGO, porque caía al primer intento; las de
+/// «Olvidar» comprobaban que el primer clic armaba y nada más, y tres
+/// mutaciones —que el segundo clic volviera a armar, que «Tener siempre
+/// presente» no pidiera nada y que «Dejar de tener presente» no soltara—
+/// pasaban las 22 pruebas de Memoria en verde (revisión de la fase 3). Apuntada,
+/// la prueba ve qué se habría escrito, sobre cuáles y en qué orden.
+fn a_la_base(que: &str, f: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    #[cfg(test)]
+    if maquina_de_prueba::apunta(que) {
+        return Ok(());
+    }
+    de_la_base(que, f)
+}
+
 /// Lo que el arnés de las vistas le pone delante a una prueba EN LUGAR DE la
 /// máquina: las claves que "tiene guardadas" y si la base está vedada.
 ///
@@ -5876,6 +5921,8 @@ pub(crate) mod maquina_de_prueba {
     thread_local! {
         static CLAVES: RefCell<Option<Vec<&'static str>>> = const { RefCell::new(None) };
         static VEDADA: Cell<bool> = const { Cell::new(false) };
+        static APUNTA: Cell<bool> = const { Cell::new(false) };
+        static APUNTADAS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     }
 
     /// Mientras viva, lo que se ponga aquí manda. Al soltarse, nada.
@@ -5884,6 +5931,7 @@ pub(crate) mod maquina_de_prueba {
     impl Turno {
         pub(crate) fn toma() -> Self {
             suelta();
+            APUNTADAS.with(|v| v.borrow_mut().clear());
             Turno(())
         }
     }
@@ -5894,9 +5942,31 @@ pub(crate) mod maquina_de_prueba {
         }
     }
 
+    /// LO APUNTADO SE QUEDA al soltar: la prueba lo lee cuando el arnés ya ha
+    /// terminado. Lo borra el siguiente `toma`.
     fn suelta() {
         CLAVES.with(|c| *c.borrow_mut() = None);
         VEDADA.with(|v| v.set(false));
+        APUNTA.with(|a| a.set(false));
+    }
+
+    /// Lo que la pantalla escriba con `a_la_base` se apunta y no se hace. La
+    /// LECTURA sigue vedada: lo que se relea después de escribir cae con su
+    /// nombre, y eso dice también que la pantalla relee.
+    pub(crate) fn apunta_escrituras() {
+        APUNTA.with(|a| a.set(true));
+    }
+
+    pub(crate) fn apunta(que: &str) -> bool {
+        let si = APUNTA.with(|a| a.get());
+        if si {
+            APUNTADAS.with(|v| v.borrow_mut().push(que.to_string()));
+        }
+        si
+    }
+
+    pub(crate) fn apuntadas() -> Vec<String> {
+        APUNTADAS.with(|v| v.borrow().clone())
     }
 
     /// Esta máquina tiene guardadas exactamente `claves`, y la base no se toca.
@@ -7306,8 +7376,6 @@ struct App {
     nucleo_l: Option<Result<Vec<lucy_core::memory::CoreMemoryEntry>, String>>,
     /// Lo que se está escribiendo para añadir un hecho: sección, clave y valor.
     nuc_nuevo: (String, String, String),
-    /// El valor que se está editando, por id. Se guarda al salir del campo.
-    nuc_edit: std::collections::HashMap<String, String>,
     /// El borrado armado del núcleo. Aparte de `mem_confirm` porque los ids de
     /// esta tabla son texto y los de las memorias números.
     nuc_confirm: Option<String>,
@@ -7320,9 +7388,35 @@ struct App {
     /// sesenta veces por segundo y esto solo cambia cuando corre una pasada.
     #[allow(clippy::type_complexity)]
     mant_info: Option<Vec<(&'static str, Option<(i64, String)>, (usize, i64))>>,
-    /// Un borrado ARMADO: (pestaña, id). El primer clic arma, el segundo borra.
-    /// Cualquier otro clic de borrado re-arma sobre otra fila.
-    mem_confirm: Option<(MemTab, i64)>,
+    /// Un borrado ARMADO: (clase de fila, id). El primer clic arma, el segundo
+    /// borra. Cualquier otro clic de borrado re-arma sobre otra fila.
+    mem_confirm: Option<(FilaMem, i64)>,
+    /// El «Olvidar» armado de «Lo que recuerda»: la clave de la fila y las
+    /// memorias EXACTAS que el segundo clic borraría.
+    ///
+    /// ERA `(FilaMem::Memoria, id de la primera del grupo)`, y una misma memoria
+    /// encabeza filas distintas: la búsqueda agrupa solo lo que casa y la
+    /// sección agrupa todo. Armar «Olvidar» en una fila de [930] dejaba armada
+    /// la de [930, 929] —«¿Olvidar las 2?»— y un clic ahí borraba dos habiendo
+    /// confirmado una. Con la clave y la lista, una fila solo sale armada si
+    /// borraría lo mismo que se armó.
+    mem_olvido: Option<(String, Vec<i64>)>,
+    /// Las memorias que Lucy ha usado en la última semana: (id, último uso,
+    /// veces). `None` = hay que leerlas. Las da `memories::usadas_desde`, que
+    /// SOLO LEE: mirar la pantalla no cuenta como uso.
+    #[allow(clippy::type_complexity)]
+    mem_usadas: Option<Result<Vec<(i64, i64, i64)>, String>>,
+    /// Los patrones que viajan en el prompt, de `insights::seleccion`. `None` =
+    /// hay que leerlos. Lo leía la pestaña de Patrones EN CADA FOTOGRAMA.
+    en_prompt_l: Option<Vec<(i64, String)>>,
+    /// La fila de «Lo que recuerda» que está desplegada, por su clave.
+    mem_abierta: Option<String>,
+    /// Si «Lo que ha aprendido» enseña todas o solo las primeras.
+    mem_ver_aprendido: bool,
+    /// Que la lista de memorias se vuelva a leer al pintar. Lo pone entrar en
+    /// la pestaña o en la vista; se lee al pintar, y no al pulsar, para que
+    /// pase por `de_la_base`.
+    mems_leer: bool,
     /// El mismo armado para Documentos, aparte porque su id es TEXTO — lo
     /// decidió la tabla de la app Tauri, que es de las dos aplicaciones.
     doc_confirm: Option<String>,
@@ -8451,9 +8545,8 @@ impl App {
             view: View::TerminalIa,
             // El nucleo se lee al entrar en su pestaña, no al arrancar: son unas
             // pocas filas, pero nadie las mira hasta que abre esa pantalla.
-            nucleo_l: None,
+            nucleo_l: if vivo { None } else { Some(Ok(Vec::new())) },
             nuc_nuevo: (String::new(), String::new(), String::new()),
-            nuc_edit: std::collections::HashMap::new(),
             nuc_confirm: None,
             // Vacio al arrancar: un cobro pendiente no sobrevive al proceso, y
             // no deberia — el hilo que lo iba a mandar se fue con el.
@@ -8546,15 +8639,25 @@ impl App {
             nx_test_rx: None,
             mems: if vivo { load_memories() } else { Ok(Vec::new()) },
             mem_search: String::new(),
-            mem_tab: MemTab::Memorias,
+            mem_tab: MemTab::Recuerda,
             pestana_ajustes: PestanaAjustes::Esencial,
             cristales: None,
             insights_l: None,
             insights_desc: 0,
-            docs_l: None,
-            principios_l: None,
+            // INERTE, NADA POR LEER: «Lo que recuerda» lee al pintarse los
+            // principios, el núcleo, los documentos y lo usado, y una `App` de
+            // prueba que pinta Memoria —las guardias de la fase 4 recorren las
+            // ocho vistas— no puede ir a la base. Vacío, que es lo que tiene.
+            docs_l: if vivo { None } else { Some(Ok(Vec::new())) },
+            principios_l: if vivo { None } else { Some(Ok(Vec::new())) },
             mant_info: None,
             mem_confirm: None,
+            mem_usadas: if vivo { None } else { Some(Ok(Vec::new())) },
+            en_prompt_l: if vivo { None } else { Some(Vec::new()) },
+            mem_olvido: None,
+            mem_abierta: None,
+            mem_ver_aprendido: false,
+            mems_leer: false,
             doc_confirm: None,
             doc_rx: None,
             doc_estado: None,
@@ -18427,10 +18530,12 @@ impl App {
         // acaba de destilarse en segundo plano, volver a su pestaña
         // tiene que enseñarlo sin buscar el botón de recargar.
         match t {
-            MemTab::Cristales => self.cristales = None,
-            MemTab::Insights => self.insights_l = None,
+            MemTab::Resumenes => self.cristales = None,
+            MemTab::Patrones => {
+                self.insights_l = None;
+                self.en_prompt_l = None;
+            }
             MemTab::Documentos => self.docs_l = None,
-            MemTab::Principios => self.principios_l = None,
             MemTab::Mantenimiento => {
                 self.mant_info = None;
                 // Y EL RECUENTO, desde que «La memoria en disco»
@@ -18439,35 +18544,43 @@ impl App {
                 // anterior.
                 self.recuento = None;
             }
-            MemTab::Memorias => self.mems = load_memories(),
-            MemTab::Nucleo => self.nucleo_l = None,
+            // TODO LO QUE JUNTA, y por eso ya no hace falta «↻ Recargar»:
+            // las memorias, lo que entra siempre, lo usado y los documentos
+            // de la línea de arriba. Se marca y se lee al pintar.
+            MemTab::Recuerda => {
+                self.mems_leer = true;
+                self.principios_l = None;
+                self.nucleo_l = None;
+                self.en_prompt_l = None;
+                self.mem_usadas = None;
+                self.docs_l = None;
+            }
         }
         // Y el borrado armado se desarma: era de otra lista.
         self.mem_confirm = None;
+        self.mem_olvido = None;
         self.doc_confirm = None;
     }
 
     fn memoria(&mut self, ui: &mut egui::Ui) {
+        // UNA PESTAÑA DEL DETALLE NO SE QUEDA ABIERTA SIN ÉL: con Ctrl+O
+        // apagado en Resúmenes, la fila de pestañas dejaría de pintar la que se
+        // está viendo y no habría forma de saber dónde se está.
+        if !MemTab::a_la_vista(self.detalle).contains(&self.mem_tab) {
+            self.entra_en_pestana_de_memoria(MemTab::Recuerda);
+        }
         // ── Las pestañas ─────────────────────────────────────────────────────
         ui.horizontal(|ui| {
             titulo_modulo(ui, View::Memoria);
             ui.add_space(8.0);
-            for (t, nombre) in [
-                (MemTab::Memorias, "Memorias"),
-                (MemTab::Nucleo, "Núcleo"),
-                (MemTab::Cristales, "Cristales"),
-                (MemTab::Insights, "Patrones"),
-                (MemTab::Documentos, "Documentos"),
-                (MemTab::Principios, "Principios"),
-                (MemTab::Mantenimiento, "Mantenimiento"),
-            ] {
+            for t in MemTab::a_la_vista(self.detalle) {
                 // `selectable_label` NO ESTABA EN LA LISTA DE MARCAS del test de
-                // sitios, así que estas seis pestañas salían en español con el
+                // sitios, así que estas pestañas salían en español con el
                 // guardia en verde. Es el mismo fallo que `seg(` en el visor y
                 // que `cmp_tarjeta` en compliance: cada ayudante nuevo hay que
                 // añadirlo a mano a esa lista, y ésa es la debilidad de fondo
                 // que el test lleva escrita en su propia nota.
-                if ui.selectable_label(self.mem_tab == t, i18n::tr(nombre)).clicked() {
+                if ui.selectable_label(self.mem_tab == t, i18n::tr(t.nombre())).clicked() {
                     self.entra_en_pestana_de_memoria(t);
                 }
             }
@@ -18475,12 +18588,10 @@ impl App {
         ui.separator();
         self.mem_carga(self.mem_tab);
         match self.mem_tab {
-            MemTab::Memorias => self.mem_tab_memorias(ui),
-            MemTab::Nucleo => self.mem_tab_nucleo(ui),
-            MemTab::Cristales => self.mem_tab_cristales(ui),
-            MemTab::Insights => self.mem_tab_insights(ui),
+            MemTab::Recuerda => self.mem_tab_recuerda(ui),
+            MemTab::Resumenes => self.mem_tab_cristales(ui),
+            MemTab::Patrones => self.mem_tab_insights(ui),
             MemTab::Documentos => self.mem_tab_documentos(ui),
-            MemTab::Principios => self.mem_tab_principios(ui),
             MemTab::Mantenimiento => self.mem_tab_mantenimiento(ui),
         }
     }
@@ -18496,6 +18607,9 @@ impl App {
     fn recarga_insights(&mut self) {
         self.insights_l = Some(lucy_core::insights::list(100));
         self.insights_desc = lucy_core::insights::descartados();
+        // Y CUÁLES VAN EN EL PROMPT, que cambian con la lista: descartar uno
+        // en uso lo saca de las dos cosas a la vez.
+        self.en_prompt_l = Some(lucy_core::insights::seleccion());
     }
 
 
@@ -19565,85 +19679,6 @@ mod layout {
                 });
             });
         })
-    }
-
-    #[test]
-    fn el_adelanto_mide_lo_mismo_con_una_linea_que_con_un_pdf_entero() {
-        // La memoria que lo enseñó: la cabecera de un PDF ingerido, con sus
-        // saltos de línea dentro de los 220 caracteres que se recortaban.
-        let pdf = "«ga7_10_1_user_guide.pdf» está ingerido.\n\nGoAnywhere MFT User\nGuide\n\n\
-                   Version 7.10.1\n\nCopyright Terms and Conditions\n\n\
-                   Copyright © Fortra, LLC and its group of companies.\n\nTodos los derechos.";
-        let corta = "El servidor de impresión es SRV-04.";
-        // Se lee del GALLEY, no del texto: `Galley::text()` devuelve el original
-        // aunque se pinte recortado —lo comprobé buscando ahí los puntos
-        // suspensivos y encontrando el PDF entero—, y la marca de que algo se
-        // quedó fuera es `elided`.
-        let medir = |t: &str| {
-            let _g = turno_del_acento();
-            let ctx = egui::Context::default();
-            theme::apply(&ctx);
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 400.0))),
-                ..Default::default()
-            };
-            let (mut alto, mut recortado, mut saltos) = (0.0_f32, false, false);
-            for _ in 0..2 {
-                let salida = ctx.run(input.clone(), |ctx| {
-                    egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| {
-                        adelanto(ui, t, 2);
-                    });
-                });
-                alto = 0.0;
-                fn recorre(s: &egui::Shape, alto: &mut f32, rec: &mut bool, salt: &mut bool) {
-                    match s {
-                        egui::Shape::Text(t) => {
-                            *alto = alto.max(t.galley.rect.height());
-                            *rec |= t.galley.elided;
-                            *salt |= t.galley.rows.len() > 1
-                                && t.galley.text().contains('\n');
-                        }
-                        egui::Shape::Vec(v) => v.iter().for_each(|s| recorre(s, alto, rec, salt)),
-                        _ => {}
-                    }
-                }
-                recortado = false;
-                saltos = false;
-                for cs in &salida.shapes {
-                    recorre(&cs.shape, &mut alto, &mut recortado, &mut saltos);
-                }
-            }
-            (alto, recortado, saltos)
-        };
-        let linea = theme::linea(theme::FS_BODY);
-        let (a, _, saltos) = medir(pdf);
-        let (b, _, _) = medir(corta);
-        assert!(a <= 2.0 * linea + 2.0, "el adelanto del PDF ocupa {a} px, más de dos renglones");
-        assert!(a - b <= linea + 1.0, "una memoria larga mide {a} y una corta {b}");
-        // Los saltos no sobreviven: lo que se adelanta es el contenido, no su
-        // maquetación. Con ellos dentro, los 220 caracteres de antes eran ocho
-        // renglones.
-        assert!(!saltos, "el adelanto trae los saltos del PDF dentro");
-        // Y con el trozo entero —el de arriba es solo su cabecera— se recorta, y
-        // egui lo dice con sus puntos suspensivos.
-        let (c, recortado, _) = medir(&pdf.repeat(4));
-        assert!(c <= 2.0 * linea + 2.0, "ni con el PDF entero se queda en dos: {c}");
-        assert!(recortado, "se queda en dos renglones sin marcar que falta texto");
-    }
-
-    #[test]
-    fn memoria_adelanta_con_tope_y_no_con_un_recorte_de_caracteres() {
-        // La prueba de arriba mira el AYUDANTE. Ésta, que la lista lo use: con
-        // `take(220)` en el sitio de la llamada, aquélla seguía en verde y la
-        // tarjeta volvía a medir ocho renglones. Guardia de fuente, con lo que
-        // eso vale — ve la llamada, no lo que se pinta.
-        let fuente = include_str!("vista_memoria.rs");
-        assert!(fuente.contains("adelanto(ui, &m.content, 2);"), "la lista no usa `adelanto`");
-        let recorte = format!("{}(220)", "chars().take");
-        assert!(
-            !fuente.contains(&recorte),
-            "la lista sigue recortando por caracteres, que es lo que medía 350 px"
-        );
     }
 
     #[test]
@@ -25644,7 +25679,7 @@ mod las_ocho_vistas {
     /// `pinta`, con la `App` preparada antes del primer fotograma: un paso en el
     /// plan, una conversación. Lo que no se puede provocar desde fuera sin un
     /// modelo de verdad delante.
-    fn pinta_con(
+    pub(crate) fn pinta_con(
         v: View,
         ancho: f32,
         alto: f32,
@@ -25659,7 +25694,7 @@ mod las_ocho_vistas {
     /// Para lo que egui recuerda entre fotogramas —el scroll de un
     /// `ScrollArea`, sobre todo— y que una `App` recién hecha no puede tener:
     /// cambiar de pestaña después de haber bajado en la otra.
-    fn pinta_y_luego(
+    pub(crate) fn pinta_y_luego(
         v: View,
         ancho: f32,
         alto: f32,
@@ -25672,10 +25707,19 @@ mod las_ocho_vistas {
     /// Lo que el arnés le hace a la vista después de pintarla: lo que haría el
     /// operador con el ratón y el teclado.
     #[derive(Clone, Copy)]
-    enum Gesto<'a> {
+    pub(crate) enum Gesto<'a> {
         /// Un clic en el centro del primer texto pintado que sea exactamente
         /// éste. Cae si no se pinta: un clic en el vacío pasaría en verde.
         Clic(&'a str),
+        /// Un clic a tantos píxeles a la derecha del texto, a su altura: para
+        /// lo que no tiene texto propio, como «⋯» junto a la hora de una fila
+        /// de Memoria. Cae igual si el texto no se pinta.
+        ClicTras(&'a str, f32),
+        /// Un clic en el n-ésimo texto pintado que sea éste, contando desde
+        /// cero: para cuando el mismo botón sale varias veces —«Olvidar esta»
+        /// en cada memoria de un grupo desplegado— y la prueba tiene que acertar
+        /// a una que no es la primera.
+        ClicN(&'a str, usize),
         /// Texto tecleado en lo que tenga el foco.
         Escribe(&'a str),
     }
@@ -25692,7 +25736,7 @@ mod las_ocho_vistas {
     /// desplegable abierto, el foco de un campo—. Hasta esto, «Añadir
     /// proveedor…» y el selector de modelos no se podían abrir en una prueba,
     /// y lo que pasaba dentro se comprobaba leyendo el código.
-    fn pinta_con_rayas(
+    pub(crate) fn pinta_con_rayas(
         v: View,
         ancho: f32,
         alto: f32,
@@ -25784,14 +25828,19 @@ mod las_ocho_vistas {
                 // APRETAR Y SOLTAR EN DOS FOTOGRAMAS, que es lo que egui llama un
                 // clic; y dos más detrás, porque lo que el clic abre —un
                 // desplegable es un `Area` aparte— se pinta un fotograma tarde.
-                Gesto::Clic(aguja) => {
-                    let pos = ultimo
+                Gesto::Clic(aguja) | Gesto::ClicTras(aguja, _) | Gesto::ClicN(aguja, _) => {
+                    let n = if let Gesto::ClicN(_, n) = *gesto { n } else { 0 };
+                    let r = ultimo
                         .0
                         .iter()
-                        .find(|(s, _, _)| s == aguja)
-                        .unwrap_or_else(|| panic!("no se pinta «{aguja}», no hay donde hacer clic"))
-                        .1
-                        .center();
+                        .filter(|(s, _, _)| s == aguja)
+                        .nth(n)
+                        .unwrap_or_else(|| panic!("no se pinta «{aguja}» {} veces, no hay donde hacer clic", n + 1))
+                        .1;
+                    let pos = match *gesto {
+                        Gesto::ClicTras(_, dx) => egui::pos2(r.right() + dx, r.center().y),
+                        _ => r.center(),
+                    };
                     let boton = |pressed| egui::Event::PointerButton {
                         pos,
                         button: egui::PointerButton::Primary,
@@ -25820,7 +25869,7 @@ mod las_ocho_vistas {
     /// inferior de Configuración no existen para `pinta`: ni se cuentan ni se
     /// pueden buscar. Cuatro mil sobran —la columna más larga acaba mucho
     /// antes— y que sobre es lo que se quiere.
-    const ALTO_ENTERO: f32 = 4000.0;
+    pub(crate) const ALTO_ENTERO: f32 = 4000.0;
 
     /// INSTRUMENTO. Cuánto le pone cada vista delante al operador al abrirla.
     ///
