@@ -370,9 +370,11 @@ impl MemTab {
 /// ANTES ERA LA PESTAÑA, `(MemTab, i64)`, y valía porque cada pestaña tenía una
 /// sola clase de fila. Desde que «Lo que recuerda» mezcla memorias y principios
 /// en la misma pantalla, armar la memoria 12 armaría también el principio 12.
+///
+/// LAS MEMORIAS NO VAN AQUÍ: su borrado armado es `mem_olvido`, por fila y con
+/// las memorias que borraría. Un id no basta para ellas —ver ese campo—.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FilaMem {
-    Memoria,
     Resumen,
     Patron,
     Principio,
@@ -5887,6 +5889,25 @@ fn de_la_base<T>(que: &str, f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// Una ESCRITURA en la base desde una pantalla: `de_la_base`, con lo que
+/// escribe y sobre qué en `que` —«memories::delete 929»—.
+///
+/// EN LAS PRUEBAS QUE LO PIDEN, APUNTADA EN VEZ DE HECHA
+/// (`maquina_de_prueba::apunta_escrituras`). Con la veda sola, una prueba solo
+/// podía saber que se escribió ALGO, porque caía al primer intento; las de
+/// «Olvidar» comprobaban que el primer clic armaba y nada más, y tres
+/// mutaciones —que el segundo clic volviera a armar, que «Tener siempre
+/// presente» no pidiera nada y que «Dejar de tener presente» no soltara—
+/// pasaban las 22 pruebas de Memoria en verde (revisión de la fase 3). Apuntada,
+/// la prueba ve qué se habría escrito, sobre cuáles y en qué orden.
+fn a_la_base(que: &str, f: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    #[cfg(test)]
+    if maquina_de_prueba::apunta(que) {
+        return Ok(());
+    }
+    de_la_base(que, f)
+}
+
 /// Lo que el arnés de las vistas le pone delante a una prueba EN LUGAR DE la
 /// máquina: las claves que "tiene guardadas" y si la base está vedada.
 ///
@@ -5900,6 +5921,8 @@ pub(crate) mod maquina_de_prueba {
     thread_local! {
         static CLAVES: RefCell<Option<Vec<&'static str>>> = const { RefCell::new(None) };
         static VEDADA: Cell<bool> = const { Cell::new(false) };
+        static APUNTA: Cell<bool> = const { Cell::new(false) };
+        static APUNTADAS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     }
 
     /// Mientras viva, lo que se ponga aquí manda. Al soltarse, nada.
@@ -5908,6 +5931,7 @@ pub(crate) mod maquina_de_prueba {
     impl Turno {
         pub(crate) fn toma() -> Self {
             suelta();
+            APUNTADAS.with(|v| v.borrow_mut().clear());
             Turno(())
         }
     }
@@ -5918,9 +5942,31 @@ pub(crate) mod maquina_de_prueba {
         }
     }
 
+    /// LO APUNTADO SE QUEDA al soltar: la prueba lo lee cuando el arnés ya ha
+    /// terminado. Lo borra el siguiente `toma`.
     fn suelta() {
         CLAVES.with(|c| *c.borrow_mut() = None);
         VEDADA.with(|v| v.set(false));
+        APUNTA.with(|a| a.set(false));
+    }
+
+    /// Lo que la pantalla escriba con `a_la_base` se apunta y no se hace. La
+    /// LECTURA sigue vedada: lo que se relea después de escribir cae con su
+    /// nombre, y eso dice también que la pantalla relee.
+    pub(crate) fn apunta_escrituras() {
+        APUNTA.with(|a| a.set(true));
+    }
+
+    pub(crate) fn apunta(que: &str) -> bool {
+        let si = APUNTA.with(|a| a.get());
+        if si {
+            APUNTADAS.with(|v| v.borrow_mut().push(que.to_string()));
+        }
+        si
+    }
+
+    pub(crate) fn apuntadas() -> Vec<String> {
+        APUNTADAS.with(|v| v.borrow().clone())
     }
 
     /// Esta máquina tiene guardadas exactamente `claves`, y la base no se toca.
@@ -7345,6 +7391,16 @@ struct App {
     /// Un borrado ARMADO: (clase de fila, id). El primer clic arma, el segundo
     /// borra. Cualquier otro clic de borrado re-arma sobre otra fila.
     mem_confirm: Option<(FilaMem, i64)>,
+    /// El «Olvidar» armado de «Lo que recuerda»: la clave de la fila y las
+    /// memorias EXACTAS que el segundo clic borraría.
+    ///
+    /// ERA `(FilaMem::Memoria, id de la primera del grupo)`, y una misma memoria
+    /// encabeza filas distintas: la búsqueda agrupa solo lo que casa y la
+    /// sección agrupa todo. Armar «Olvidar» en una fila de [930] dejaba armada
+    /// la de [930, 929] —«¿Olvidar las 2?»— y un clic ahí borraba dos habiendo
+    /// confirmado una. Con la clave y la lista, una fila solo sale armada si
+    /// borraría lo mismo que se armó.
+    mem_olvido: Option<(String, Vec<i64>)>,
     /// Las memorias que Lucy ha usado en la última semana: (id, último uso,
     /// veces). `None` = hay que leerlas. Las da `memories::usadas_desde`, que
     /// SOLO LEE: mirar la pantalla no cuenta como uso.
@@ -8598,6 +8654,7 @@ impl App {
             mem_confirm: None,
             mem_usadas: if vivo { None } else { Some(Ok(Vec::new())) },
             en_prompt_l: if vivo { None } else { Some(Vec::new()) },
+            mem_olvido: None,
             mem_abierta: None,
             mem_ver_aprendido: false,
             mems_leer: false,
@@ -18501,6 +18558,7 @@ impl App {
         }
         // Y el borrado armado se desarma: era de otra lista.
         self.mem_confirm = None;
+        self.mem_olvido = None;
         self.doc_confirm = None;
     }
 
@@ -25657,6 +25715,11 @@ mod las_ocho_vistas {
         /// lo que no tiene texto propio, como «⋯» junto a la hora de una fila
         /// de Memoria. Cae igual si el texto no se pinta.
         ClicTras(&'a str, f32),
+        /// Un clic en el n-ésimo texto pintado que sea éste, contando desde
+        /// cero: para cuando el mismo botón sale varias veces —«Olvidar esta»
+        /// en cada memoria de un grupo desplegado— y la prueba tiene que acertar
+        /// a una que no es la primera.
+        ClicN(&'a str, usize),
         /// Texto tecleado en lo que tenga el foco.
         Escribe(&'a str),
     }
@@ -25765,12 +25828,14 @@ mod las_ocho_vistas {
                 // APRETAR Y SOLTAR EN DOS FOTOGRAMAS, que es lo que egui llama un
                 // clic; y dos más detrás, porque lo que el clic abre —un
                 // desplegable es un `Area` aparte— se pinta un fotograma tarde.
-                Gesto::Clic(aguja) | Gesto::ClicTras(aguja, _) => {
+                Gesto::Clic(aguja) | Gesto::ClicTras(aguja, _) | Gesto::ClicN(aguja, _) => {
+                    let n = if let Gesto::ClicN(_, n) = *gesto { n } else { 0 };
                     let r = ultimo
                         .0
                         .iter()
-                        .find(|(s, _, _)| s == aguja)
-                        .unwrap_or_else(|| panic!("no se pinta «{aguja}», no hay donde hacer clic"))
+                        .filter(|(s, _, _)| s == aguja)
+                        .nth(n)
+                        .unwrap_or_else(|| panic!("no se pinta «{aguja}» {} veces, no hay donde hacer clic", n + 1))
                         .1;
                     let pos = match *gesto {
                         Gesto::ClicTras(_, dx) => egui::pos2(r.right() + dx, r.center().y),

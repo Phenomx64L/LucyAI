@@ -2292,6 +2292,13 @@ pub const FRASES: &[Frase] = &[
         "Aktiv sind {activos}, in den Prompt passen {caben}: der Rest wird nicht angewendet. Schalte ab, was nicht mehr gilt.",
     ),
     f!(
+        "Hay {activos} activos y en el prompt entran {caben}: los que sobren no se aplican. Quita los que ya no manden, o apágalos con Ctrl+O.",
+        "There are {activos} active and {caben} fit in the prompt: the extras don't apply. Remove the ones that no longer call the shots, or turn them off with Ctrl+O.",
+        "Há {activos} ativos e no prompt cabem {caben}: os que sobrarem não se aplicam. Remove os que já não mandam, ou desliga-os com Ctrl+O.",
+        "Il y a {activos} actifs et {caben} entrent dans le prompt : les autres ne s'appliquent pas. Retire ceux qui ne commandent plus, ou désactive-les avec Ctrl+O.",
+        "Aktiv sind {activos}, in den Prompt passen {caben}: der Rest wird nicht angewendet. Entferne, was nicht mehr gilt, oder schalte es mit Strg+O ab.",
+    ),
+    f!(
         "He ejecutado el comando que propusiste y esta es su salida literal. {cola}\n\n$ {cmd}\n\n{body}",
         "I ran the command you proposed and this is its literal output. {cola}\n\n$ {cmd}\n\n{body}",
         "Executei o comando que propuseste e esta é a saída literal. {cola}\n\n$ {cmd}\n\n{body}",
@@ -3306,6 +3313,7 @@ pub const FRASES: &[Frase] = &[
         "Vergisst, was über dieses Gerät bekannt ist. WinRM hält keine offene Sitzung, es gibt also nichts zu schließen.",
     ),
     f!("Olvidar", "Forget", "Esquecer", "Oublier", "Vergessen"),
+    f!("Olvidar esta", "Forget this one", "Esquecer esta", "Oublier celle-ci", "Diese vergessen"),
     f!(
         "Olvidar las {n}",
         "Forget all {n}",
@@ -3329,6 +3337,13 @@ pub const FRASES: &[Frase] = &[
         "Para antes do seguinte: {motivo}",
         "S'arrête avant le suivant : {motivo}",
         "Stoppt vor dem nächsten: {motivo}",
+    ),
+    f!(
+        "Para aplicarlo: Memoria › Mantenimiento → Fundir.",
+        "To apply it: Memory › Maintenance → Merge.",
+        "Para aplicar: Memória › Manutenção → Fundir.",
+        "Pour l'appliquer : Mémoire › Maintenance → Fusionner.",
+        "Zum Anwenden: Gedächtnis › Wartung → Zusammenführen.",
     ),
     f!("Parar", "Stop", "Parar", "Arrêter", "Anhalten"),
     f!(
@@ -3857,6 +3872,13 @@ pub const FRASES: &[Frase] = &[
         "Immer präsent",
     ),
     f!(
+        "Sigue siendo verdad",
+        "Still true",
+        "Continua a ser verdade",
+        "Toujours vrai",
+        "Stimmt noch",
+    ),
+    f!(
         "Sin actividad registrada.",
         "No activity recorded.",
         "Sem atividade registada.",
@@ -4004,6 +4026,13 @@ pub const FRASES: &[Frase] = &[
         "Ter sempre presente",
         "Toujours garder en tête",
         "Immer präsent halten",
+    ),
+    f!(
+        "Tener siempre presente la más reciente",
+        "Always keep the most recent in mind",
+        "Ter sempre presente a mais recente",
+        "Toujours garder en tête la plus récente",
+        "Die neueste immer präsent halten",
     ),
     f!("Terminal", "Terminal", "Terminal", "Terminal", "Terminal"),
     f!("Terminales", "Terminals", "Terminais", "Terminaux", "Terminals"),
@@ -5032,6 +5061,14 @@ pub const FRASES: &[Frase] = &[
     ),
     f!("traduciendo…", "translating…", "a traduzir…", "traduction…", "übersetze…"),
     f!("un momento", "one moment", "um momento", "un instant", "einen Moment"),
+    f!("usada 1 vez", "used once", "usada 1 vez", "utilisée 1 fois", "1-mal verwendet"),
+    f!(
+        "usada {n} veces",
+        "used {n} times",
+        "usada {n} vezes",
+        "utilisée {n} fois",
+        "{n}-mal verwendet",
+    ),
     f!("usuario", "username", "utilizador", "utilisateur", "Benutzer"),
     f!(
         "vacío = ssh-agent o ~/.ssh/id_ed25519",
@@ -5545,6 +5582,13 @@ pub const FRASES: &[Frase] = &[
         "Como está {equipo}? Reveja o que vê e diga-me se há algo que deva vigiar.",
         "Comment va {equipo} ? Passe en revue ce que tu vois et dis-moi s'il y a quelque chose à surveiller.",
         "Wie steht es um {equipo}? Sieh dir an, was du siehst, und sag mir, ob ich etwas im Blick behalten sollte.",
+    ),
+    f!(
+        "¿Olvidar esta?",
+        "Forget this one?",
+        "Esquecer esta?",
+        "Oublier celle-ci ?",
+        "Diese vergessen?",
     ),
     f!(
         "¿Olvidar las {n}?",

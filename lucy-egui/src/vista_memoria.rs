@@ -129,6 +129,11 @@ pub(crate) fn texto_llano(md: &str) -> String {
 /// EL GUION BAJO SUELTO SE QUEDA: en esta aplicación `_` es casi siempre parte
 /// de un nombre —`StartType`, `wuauserv`, `$_.Status`—, y quitarlo cambiaría el
 /// dato. El doble sí es una marca.
+///
+/// Y EL ASTERISCO Y LA COMILLA INVERTIDA, SOLO CUANDO CIERRAN. Esto quitaba
+/// todos, así que «Borré C:\Temp\*.tmp» se leía «Borré C:\Temp\.tmp» —otro
+/// dato— y dos títulos que solo se distinguían por el comodín caían en el
+/// mismo grupo de `agrupa` (revisión de la fase 3). Ver `sin_enfasis`.
 fn sin_marcas(t: &str) -> String {
     let t = t
         .replace("amp;nbsp;", " ")
@@ -158,12 +163,67 @@ fn sin_marcas(t: &str) -> String {
                 }
             }
         }
-        if c != '*' && c != '`' {
-            fuera.push(c);
-        }
+        fuera.push(c);
         i += 1;
     }
-    fuera
+    sin_enfasis(&fuera)
+}
+
+/// El énfasis y el código en línea de una línea: `**x**`, `*x*`, `` `x` ``.
+///
+/// UNA MARCA ES UNA TIRADA QUE CIERRA: la misma cantidad del mismo carácter más
+/// adelante en la línea. La de asteriscos, además, abre pegada a una letra y
+/// cierra pegada a otra, como pide CommonMark: «5 * 3» no es una cursiva. Lo
+/// que no cierra se deja tal cual, porque es un dato —un comodín, un
+/// producto—. Dentro del código en línea no se busca nada más: `a*b*c` es
+/// código, no una cursiva.
+fn sin_enfasis(t: &str) -> String {
+    let cs: Vec<char> = t.chars().collect();
+    let tirada = |k: usize| {
+        let c = cs[k];
+        (k..cs.len()).take_while(|&j| cs[j] == c).count()
+    };
+    let mut quita = vec![false; cs.len()];
+    let mut i = 0;
+    while i < cs.len() {
+        let c = cs[i];
+        // Una tirada que ya cerró otra no abre una nueva: en «**a**b**» las dos
+        // últimas son un dato.
+        if (c != '*' && c != '`') || quita[i] {
+            i += 1;
+            continue;
+        }
+        let n = tirada(i);
+        let abre = c == '`' || cs.get(i + n).is_some_and(|d| !d.is_whitespace());
+        // La primera tirada igual más adelante; una más larga o más corta no
+        // cierra a ésta. Se avanza por tiradas para no partir una por la mitad.
+        let mut cierra = None;
+        let mut j = i + n;
+        while abre && j < cs.len() {
+            if cs[j] != c {
+                j += 1;
+                continue;
+            }
+            let m = tirada(j);
+            let pegada = c == '`' || !cs[j - 1].is_whitespace();
+            if m == n && pegada && j > i + n {
+                cierra = Some(j);
+                break;
+            }
+            j += m;
+        }
+        match cierra {
+            Some(j) => {
+                quita[i..i + n].iter_mut().for_each(|q| *q = true);
+                quita[j..j + n].iter_mut().for_each(|q| *q = true);
+                // El código en línea se salta entero; el énfasis puede llevar
+                // otra marca dentro, «**a *b* c**», y se sigue mirando.
+                i = if c == '`' { j + n } else { i + n };
+            }
+            None => i += n,
+        }
+    }
+    cs.iter().zip(quita).filter(|(_, q)| !q).map(|(c, _)| *c).collect()
 }
 
 /// La primera frase de un texto llano, o el texto entero si no se ve dónde
@@ -310,10 +370,11 @@ enum PideFila {
     /// «Tener siempre presente»: `memories::set_pinned`, que escribe a la vez
     /// `pinned` y la importancia. No hay otra marca que inventar.
     Fijar(i64),
-    /// El primer tiempo de «Olvidar».
-    Armar,
-    /// El segundo: se borran todas las del grupo.
-    Olvidar,
+    /// El primer tiempo de «Olvidar»: la clave de lo que se arma —una fila, o
+    /// una memoria dentro de su fila desplegada— y las memorias que borraría.
+    Armar(String, Vec<i64>),
+    /// El segundo: se borran éstas, que son las que se armaron.
+    Olvidar(Vec<i64>),
     /// Una etiqueta pulsada, con el detalle: filtrar por ella.
     Filtrar(String),
     /// «⬆ núcleo», con el detalle.
@@ -357,8 +418,8 @@ fn rotulo_de_seccion(ui: &mut egui::Ui, titulo: &str, cuenta: Option<usize>) {
 }
 
 /// Una fila de «Lo que recuerda»: el título, lo de debajo si son dos renglones,
-/// las veces si es un grupo y la hora a la derecha. Toda la fila se pulsa para
-/// desplegarla; «⋯» aparece al pasar por encima, con el foco o desplegada.
+/// `veces` y la hora a la derecha. Toda la fila se pulsa para desplegarla; «⋯»
+/// aparece al pasar por encima, con el foco o desplegada.
 ///
 /// PINTADA A MANO Y NO CON UN `Frame` DE ETIQUETAS: una etiqueta de egui se
 /// puede seleccionar, así que siente el clic y se lo quita a la fila. Y lo que
@@ -371,6 +432,7 @@ fn fila_recuerdo(
     grupo: &[&AgentMemory],
     titulo: &str,
     cuando: i64,
+    veces: Option<String>,
     dos_renglones: bool,
     abierta: bool,
     armada: bool,
@@ -411,8 +473,8 @@ fn fila_recuerdo(
         x -= w + 12.0;
     };
     a_la_derecha(rel_time(cuando), theme::faint());
-    if grupo.len() > 1 {
-        a_la_derecha(i18n::trf("{n} veces", &[("n", &grupo.len().to_string())]), theme::txt3());
+    if let Some(v) = veces {
+        a_la_derecha(v, theme::txt3());
     }
     if detalle {
         a_la_derecha(format!("#{}", grupo[0].id), theme::faint());
@@ -454,7 +516,12 @@ fn fila_recuerdo(
             let opcion = |ui: &mut egui::Ui, texto: egui::RichText| {
                 ui.add(egui::Button::new(texto).frame(false).min_size(egui::vec2(220.0, theme::H_SM))).clicked()
             };
-            if opcion(ui, egui::RichText::new(i18n::tr("Tener siempre presente")).color(theme::txt2())) {
+            // DE UN GRUPO SE FIJA LA MÁS RECIENTE, y se dice: «Tener siempre
+            // presente» a secas sobre «2 veces» no dice cuál de las dos. Para
+            // fijar otra, la fila desplegada tiene las acciones de cada una.
+            let fijar =
+                i18n::tr(if grupo.len() > 1 { "Tener siempre presente la más reciente" } else { "Tener siempre presente" });
+            if opcion(ui, egui::RichText::new(fijar).color(theme::txt2())) {
                 pide = Some(PideFila::Fijar(grupo[0].id));
                 ui.memory_mut(|m| m.close_popup());
             }
@@ -468,7 +535,8 @@ fn fila_recuerdo(
                 (true, _) => i18n::trf("¿Olvidar las {n}?", &[("n", &n)]),
             };
             if opcion(ui, egui::RichText::new(texto).color(if armada { theme::red() } else { theme::txt2() })) {
-                pide = Some(if armada { PideFila::Olvidar } else { PideFila::Armar });
+                let ids: Vec<i64> = grupo.iter().map(|m| m.id).collect();
+                pide = Some(if armada { PideFila::Olvidar(ids) } else { PideFila::Armar(clave.to_string(), ids) });
             }
         });
     }
@@ -481,9 +549,17 @@ fn fila_recuerdo(
 /// LA PROCEDENCIA, SOLO CUANDO NO ES LA NORMAL. La de turno devolvía un rótulo
 /// vacío que se pintaba igual: un renglón en blanco por tarjeta, cinco en la
 /// primera pantalla del operador. Es un fallo y no un dato, y se quita.
+///
+/// EN UN GRUPO, CADA MEMORIA LLEVA SUS ACCIONES. «⋯» actúa sobre la fila
+/// entera —olvida todas, fija la más reciente—, y con solo eso no había forma
+/// de borrar la #929 dejando la #930: la tarjeta de antes tenía su papelera y
+/// su chincheta en cada una (revisión de la fase 3). Su borrado armado va por
+/// `clave/id`, aparte del de la fila.
 fn fila_desplegada(
     ui: &mut egui::Ui,
+    clave: &str,
     grupo: &[&AgentMemory],
+    armado: Option<&(String, Vec<i64>)>,
     detalle: bool,
     md: &mut egui_commonmark::CommonMarkCache,
 ) -> Option<PideFila> {
@@ -523,6 +599,31 @@ fn fila_desplegada(
                 if !p.is_empty() {
                     ui.label(egui::RichText::new(p).size(theme::FS_CAPTION).color(theme::faint()));
                 }
+                if grupo.len() > 1 {
+                    let suya = format!("{clave}/{}", m.id);
+                    let armada = armado.is_some_and(|(k, ids)| *k == suya && ids == &[m.id]);
+                    ui.horizontal(|ui| {
+                        let boton = |ui: &mut egui::Ui, texto: &str, color: egui::Color32| {
+                            ui.add(
+                                egui::Button::new(egui::RichText::new(texto).size(theme::FS_FOOTNOTE).color(color))
+                                    .small()
+                                    .min_size(egui::vec2(0.0, theme::H_SM)),
+                            )
+                            .clicked()
+                        };
+                        if boton(ui, i18n::tr("Tener siempre presente"), theme::txt2()) {
+                            pide = Some(PideFila::Fijar(m.id));
+                        }
+                        let (texto, color) = if armada {
+                            (i18n::tr("¿Olvidar esta?"), theme::red())
+                        } else {
+                            (i18n::tr("Olvidar esta"), theme::txt2())
+                        };
+                        if boton(ui, texto, color) {
+                            pide = Some(if armada { PideFila::Olvidar(vec![m.id]) } else { PideFila::Armar(suya, vec![m.id]) });
+                        }
+                    });
+                }
                 // EL VOCABULARIO DE LA BASE VUELVE CON EL DETALLE: el número, la
                 // importancia, las etiquetas y subirla al núcleo. Es lo que
                 // necesita quien depura el recuerdo, no quien lo consulta.
@@ -556,21 +657,26 @@ fn fila_desplegada(
     pide
 }
 
-/// Una fila de «Siempre presente»: el texto, una nota opcional y un botón a la
-/// derecha. Devuelve si se pulsó.
+/// Una fila de «Siempre presente»: el texto, una nota opcional y los botones a
+/// la derecha, el primero el de más a la derecha. Devuelve cuál se pulsó.
 ///
 /// DE DERECHA A IZQUIERDA y el texto dentro de su propio reparto de izquierda a
 /// derecha: así el botón mide lo que mide en cualquier idioma, el texto se
 /// queda con el resto y se recorta, y no se pega al botón cuando es corto.
-fn fila_presente(ui: &mut egui::Ui, texto: egui::RichText, nota: &str, boton: egui::RichText) -> bool {
-    let mut pulsado = false;
+fn fila_presente(ui: &mut egui::Ui, texto: egui::RichText, nota: &str, botones: Vec<egui::RichText>) -> Option<usize> {
+    let mut pulsado = None;
     ui.allocate_ui_with_layout(
         egui::vec2(ui.available_width(), theme::H_SM),
         egui::Layout::right_to_left(egui::Align::Center),
         |ui| {
-            pulsado = ui
-                .add(egui::Button::new(boton.size(theme::FS_FOOTNOTE)).small().min_size(egui::vec2(0.0, theme::H_SM)))
-                .clicked();
+            for (k, boton) in botones.into_iter().enumerate() {
+                if ui
+                    .add(egui::Button::new(boton.size(theme::FS_FOOTNOTE)).small().min_size(egui::vec2(0.0, theme::H_SM)))
+                    .clicked()
+                {
+                    pulsado = Some(k);
+                }
+            }
             if !nota.is_empty() {
                 ui.label(egui::RichText::new(nota).size(theme::FS_CAPTION).color(theme::amber()));
             }
@@ -718,10 +824,10 @@ impl App {
         ui.add_space(4.0);
 
         let abierta = self.mem_abierta.clone();
-        let armado = self.mem_confirm;
+        let armado = self.mem_olvido.clone();
         let detalle = self.detalle;
         let ver_todo = self.mem_ver_aprendido;
-        let mut acciones: Vec<(String, Vec<i64>, PideFila)> = Vec::new();
+        let mut acciones: Vec<(String, PideFila)> = Vec::new();
         let mut cambiar_ver = false;
         egui::ScrollArea::vertical()
             .id_salt("mem-recuerda")
@@ -748,26 +854,38 @@ impl App {
                     Ok(v) => v,
                 };
                 let mut n_fila = 0usize;
-                let mut pinta = |ui: &mut egui::Ui, clave: String, grupo: &[&AgentMemory], cuando: i64, dos: bool| {
+                let mut pinta = |ui: &mut egui::Ui,
+                                 clave: String,
+                                 grupo: &[&AgentMemory],
+                                 cuando: i64,
+                                 veces: Option<String>,
+                                 dos: bool| {
                     // Escalonadas: la lista se posa en vez de aparecer de golpe.
                     // Solo las seis primeras llevan retraso — ver `entrada_lista`.
                     let t = entrada_lista(ui.ctx(), egui::Id::new(("mem-fila", &clave)), n_fila);
                     n_fila += 1;
                     let ab = abierta.as_deref() == Some(clave.as_str());
-                    let ar = armado == Some((FilaMem::Memoria, grupo[0].id));
+                    // ARMADA SI BORRARÍA LO MISMO QUE SE ARMÓ: la clave de la fila
+                    // y sus memorias, todas. Ver `mem_olvido`.
+                    let ar = armado.as_ref().is_some_and(|(k, ids)| {
+                        *k == clave && ids.len() == grupo.len() && grupo.iter().zip(ids).all(|(m, id)| m.id == *id)
+                    });
                     let titulo = titulo_visible(grupo[0]);
                     ui.scope(|ui| {
                         ui.multiply_opacity(t);
-                        let ids: Vec<i64> = grupo.iter().map(|m| m.id).collect();
-                        if let Some(p) = fila_recuerdo(ui, &clave, grupo, &titulo, cuando, dos, ab, ar, detalle) {
-                            acciones.push((clave.clone(), ids.clone(), p));
+                        if let Some(p) = fila_recuerdo(ui, &clave, grupo, &titulo, cuando, veces, dos, ab, ar, detalle) {
+                            acciones.push((clave.clone(), p));
                         }
                         if ab {
-                            if let Some(p) = fila_desplegada(ui, grupo, detalle, md) {
-                                acciones.push((clave.clone(), ids, p));
+                            if let Some(p) = fila_desplegada(ui, &clave, grupo, armado.as_ref(), detalle, md) {
+                                acciones.push((clave.clone(), p));
                             }
                         }
                     });
+                };
+                // Cuántas son, si son más de una: la misma pregunta hecha N veces.
+                let cuantas = |g: &[&AgentMemory]| {
+                    (g.len() > 1).then(|| i18n::trf("{n} veces", &[("n", &g.len().to_string())]))
                 };
 
                 // ── CON BÚSQUEDA: lo que casa, sin secciones ────────────────
@@ -780,7 +898,7 @@ impl App {
                     }
                     for g in &casan {
                         let dos = clase(g[0]) == Clase::Conversacion;
-                        pinta(ui, format!("b:{}", g[0].id), g, g[0].created_at, dos);
+                        pinta(ui, format!("b:{}", g[0].id), g, g[0].created_at, cuantas(g), dos);
                     }
                     return;
                 }
@@ -798,6 +916,11 @@ impl App {
                     return;
                 }
 
+                // Las fijadas ya salen en «Siempre presente».
+                let sueltas = || mems.iter().filter(|m| m.importance < lucy_core::memories::FIJADA);
+                let aprendido = agrupa(sueltas().filter(|m| clase(m) == Clase::Aprendido));
+                let conversaciones = agrupa(sueltas().filter(|m| clase(m) == Clase::Conversacion));
+
                 // ── USADO HACE POCO ─────────────────────────────────────────
                 //
                 // La respuesta más directa a «qué recuerda Lucy»: lo que ha
@@ -805,36 +928,76 @@ impl App {
                 // uso. Sin `usadas_desde` —o sin ninguna en la semana— la sección
                 // no se pinta: un rótulo sobre nada no dice nada.
                 //
-                // AGRUPADAS TAMBIÉN: el recuerdo trae a menudo las dos memorias
-                // de la misma pregunta, y salían dos filas iguales seguidas. La
-                // hora es la del uso más reciente del grupo, que es la primera
-                // porque `usadas_desde` las da de la más nueva a la más vieja.
+                // SON LOS GRUPOS DE SU SECCIÓN, Y SALEN AQUÍ EN LUGAR DE ALLÍ. Se
+                // agrupaban aparte, solo con las usadas, y la misma pregunta
+                // salía dos veces en la primera pantalla —arriba con [930] y
+                // abajo con [930, 929]—: 16 filas y 11 títulos distintos, cuando
+                // el estudio pedía 14 memorias legibles (revisión de la fase 3).
+                // Una memoria sale una sola vez, como las fijadas, que no se
+                // repiten debajo de «Siempre presente». Y el grupo es el
+                // entero: desplegada, la fila enseña todas.
+                //
+                // LA HORA ES LA DEL ÚLTIMO USO DEL GRUPO y las veces son las de
+                // `usadas_desde` sumadas: «2 veces» junto a «hace 18 h» se leía
+                // como «usada dos veces», y era «dos memorias con este título».
+                // `usadas_desde` las da de la más reciente a la más vieja, así
+                // que la primera de cada grupo pone la hora.
+                let mut arriba: Vec<(Clase, usize, i64, i64)> = Vec::new();
                 if let Some(Ok(u)) = &self.mem_usadas {
-                    let cuando: std::collections::HashMap<i64, i64> = u.iter().map(|(id, c, _)| (*id, *c)).collect();
-                    let usadas = agrupa(u.iter().filter_map(|(id, _, _)| mems.iter().find(|m| m.id == *id)));
-                    if !usadas.is_empty() {
-                        rotulo_de_seccion(ui, i18n::tr("Usado hace poco"), None);
-                        for g in usadas.iter().take(5) {
-                            pinta(ui, format!("u:{}", g[0].id), g, cuando[&g[0].id], false);
+                    for (id, cuando, veces) in u {
+                        let donde = [(Clase::Aprendido, &aprendido), (Clase::Conversacion, &conversaciones)]
+                            .into_iter()
+                            .find_map(|(c, gs)| gs.iter().position(|g| g.iter().any(|m| m.id == *id)).map(|i| (c, i)));
+                        let Some((c, i)) = donde else { continue };
+                        match arriba.iter().position(|(c2, i2, _, _)| *c2 == c && *i2 == i) {
+                            Some(k) => arriba[k].3 += veces,
+                            None if arriba.len() < 5 => arriba.push((c, i, *cuando, *veces)),
+                            None => {}
                         }
                     }
                 }
-
-                // Las fijadas ya salen en «Siempre presente».
-                let sueltas = || mems.iter().filter(|m| m.importance < lucy_core::memories::FIJADA);
-                let aprendido = agrupa(sueltas().filter(|m| clase(m) == Clase::Aprendido));
-                let conversaciones = agrupa(sueltas().filter(|m| clase(m) == Clase::Conversacion));
+                let de = |c: Clase| -> &Vec<Vec<&AgentMemory>> {
+                    if c == Clase::Aprendido {
+                        &aprendido
+                    } else {
+                        &conversaciones
+                    }
+                };
+                if !arriba.is_empty() {
+                    rotulo_de_seccion(ui, i18n::tr("Usado hace poco"), None);
+                    for &(c, i, cuando, veces) in &arriba {
+                        let g = &de(c)[i];
+                        let usada = if veces == 1 {
+                            i18n::tr("usada 1 vez").to_string()
+                        } else {
+                            i18n::trf("usada {n} veces", &[("n", &veces.to_string())])
+                        };
+                        pinta(ui, format!("u:{}", g[0].id), g, cuando, Some(usada), false);
+                    }
+                }
+                let abajo = |c: Clase| -> Vec<&Vec<&AgentMemory>> {
+                    de(c)
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| !arriba.iter().any(|(c2, i2, _, _)| *c2 == c && i2 == i))
+                        .map(|(_, g)| g)
+                        .collect()
+                };
+                let aprendido = abajo(Clase::Aprendido);
+                let conversaciones = abajo(Clase::Conversacion);
 
                 // ── LO QUE HA APRENDIDO ─────────────────────────────────────
                 //
                 // Un renglón por lección y cinco a la vista: son frases cortas
                 // que se leen de una pasada, y diecisiete seguidas empujarían
-                // las conversaciones fuera de la primera pantalla.
+                // las conversaciones fuera de la primera pantalla. La cuenta es
+                // la de lo que hay debajo del rótulo, sin las que subieron a
+                // «Usado hace poco».
                 if !aprendido.is_empty() {
                     rotulo_de_seccion(ui, i18n::tr("Lo que ha aprendido"), Some(aprendido.len()));
-                    let cuantas = if ver_todo { aprendido.len() } else { aprendido.len().min(5) };
-                    for g in &aprendido[..cuantas] {
-                        pinta(ui, format!("a:{}", g[0].id), g, g[0].created_at, false);
+                    let cuantas_hay = if ver_todo { aprendido.len() } else { aprendido.len().min(5) };
+                    for g in &aprendido[..cuantas_hay] {
+                        pinta(ui, format!("a:{}", g[0].id), g, g[0].created_at, cuantas(g), false);
                     }
                     if aprendido.len() > 5 {
                         let texto = if ver_todo {
@@ -855,7 +1018,7 @@ impl App {
                 if !conversaciones.is_empty() {
                     rotulo_de_seccion(ui, i18n::tr("De tus conversaciones"), Some(conversaciones.len()));
                     for g in &conversaciones {
-                        pinta(ui, format!("c:{}", g[0].id), g, g[0].created_at, true);
+                        pinta(ui, format!("c:{}", g[0].id), g, g[0].created_at, cuantas(g), true);
                     }
                 }
             });
@@ -864,23 +1027,23 @@ impl App {
         if cambiar_ver {
             self.mem_ver_aprendido = !self.mem_ver_aprendido;
         }
-        for (clave, ids, p) in acciones {
+        for (clave, p) in acciones {
             match p {
                 PideFila::Abrir => {
                     self.mem_abierta = if self.mem_abierta.as_deref() == Some(clave.as_str()) { None } else { Some(clave) };
                 }
                 PideFila::Fijar(id) => {
-                    match de_la_base("memories::set_pinned", || lucy_core::memories::set_pinned(id, true)) {
+                    match a_la_base(&format!("memories::set_pinned {id} true"), || lucy_core::memories::set_pinned(id, true)) {
                         Ok(()) => self.mems_leer = true,
                         Err(e) => self.mems = Err(e),
                     }
                 }
-                PideFila::Armar => self.mem_confirm = Some((FilaMem::Memoria, ids[0])),
-                PideFila::Olvidar => {
-                    self.mem_confirm = None;
+                PideFila::Armar(k, ids) => self.mem_olvido = Some((k, ids)),
+                PideFila::Olvidar(ids) => {
+                    self.mem_olvido = None;
                     self.mem_abierta = None;
                     for id in ids {
-                        if let Err(e) = de_la_base("memories::delete", || lucy_core::memories::delete(id)) {
+                        if let Err(e) = a_la_base(&format!("memories::delete {id}"), || lucy_core::memories::delete(id)) {
                             self.mems = Err(e);
                             break;
                         }
@@ -900,7 +1063,9 @@ impl App {
                         // pasando ahora, y si sigue siendo verdad dentro de dos
                         // meses el operador ya lo habrá movido o fijado.
                         let clave = titulo_visible(&m);
-                        match de_la_base("memory::pon", || lucy_core::memory::pon("context", &clave, &m.content, true)) {
+                        match a_la_base(&format!("memory::pon context:{clave} true"), || {
+                            lucy_core::memory::pon("context", &clave, &m.content, true)
+                        }) {
                             Ok(()) => self.nucleo_l = None,
                             Err(e) => self.nucleo_l = Some(Err(e)),
                         }
@@ -1003,6 +1168,7 @@ impl App {
         let mut armar_hecho: Option<String> = None;
         let mut quitar_hecho: Option<String> = None;
         let mut fijar_hecho: Option<(String, bool)> = None;
+        let mut vigente: Option<String> = None;
         let mut soltar: Option<i64> = None;
         let boton = |armada: bool| {
             if armada {
@@ -1033,7 +1199,8 @@ impl App {
                         }
                         let texto = egui::RichText::new(&p.regla).color(theme::txt2());
                         let armada = armado == Some((FilaMem::Principio, p.id));
-                        if fila_presente(ui, if p.activo { texto } else { texto.weak().strikethrough() }, "", boton(armada)) {
+                        let texto = if p.activo { texto } else { texto.weak().strikethrough() };
+                        if fila_presente(ui, texto, "", vec![boton(armada)]).is_some() {
                             if armada {
                                 quitar_principio = Some(p.id);
                             } else {
@@ -1080,12 +1247,23 @@ impl App {
                             format!("{}: {}", f.key, f.value)
                         };
                         let armada = nuc_armado.as_deref() == Some(f.id.as_str());
-                        if fila_presente(ui, egui::RichText::new(texto).color(theme::txt2()), nota, boton(armada)) {
-                            if armada {
-                                quitar_hecho = Some(f.id.clone());
-                            } else {
-                                armar_hecho = Some(f.id.clone());
-                            }
+                        // EL REMEDIO, AL LADO DE LA NOTA QUE LO PIDE. «Fuera del
+                        // prompt» salía en la vista normal y lo único a mano era
+                        // «Quitar»: la chincheta que lo arregla es del detalle
+                        // (revisión de la fase 3). «Sigue siendo verdad» le
+                        // vuelve a contar el plazo desde hoy SIN FIJARLO —fijar
+                        // es «no caduca nunca», y eso es otra decisión, la del
+                        // detalle—. Un hecho fijado no envejece, así que la nota
+                        // solo sale en los sueltos.
+                        let mut botones = vec![boton(armada)];
+                        if !nota.is_empty() {
+                            botones.push(egui::RichText::new(i18n::tr("Sigue siendo verdad")).color(theme::txt2()));
+                        }
+                        match fila_presente(ui, egui::RichText::new(texto).color(theme::txt2()), nota, botones) {
+                            Some(0) if armada => quitar_hecho = Some(f.id.clone()),
+                            Some(0) => armar_hecho = Some(f.id.clone()),
+                            Some(_) => vigente = Some(f.id.clone()),
+                            None => {}
                         }
                     });
                 }
@@ -1101,8 +1279,10 @@ impl App {
                     ui,
                     egui::RichText::new(titulo_visible(m)).color(theme::txt2()),
                     "",
-                    egui::RichText::new(i18n::tr("Dejar de tener presente")).color(theme::txt3()),
-                ) {
+                    vec![egui::RichText::new(i18n::tr("Dejar de tener presente")).color(theme::txt3())],
+                )
+                .is_some()
+                {
                     soltar = Some(m.id);
                 }
             }
@@ -1134,16 +1314,32 @@ impl App {
         }
         // EL TOPE SE DICE: por encima de él, los principios que sobren no entran
         // en el prompt, y nada más lo avisaría.
+        //
+        // Y DICE LO QUE SE PUEDE HACER DESDE DONDE SE LEE. La casilla de
+        // apagar es del detalle —un apagado no entra, así que no es «siempre
+        // presente», y sin el detalle no se vería para volver a encenderlo—, y
+        // el aviso decía «Apaga los que ya no manden» también sin él, donde no
+        // hay ninguna casilla (revisión de la fase 3).
         if activos >= lucy_core::principles::MAX_ACTIVOS {
+            let v = [
+                ("activos", activos.to_string()),
+                ("caben", lucy_core::principles::MAX_ACTIVOS.to_string()),
+            ];
+            let v: Vec<(&str, &str)> = v.iter().map(|(k, x)| (*k, x.as_str())).collect();
             ui.label(
-                egui::RichText::new(i18n::trf(
-                    "Hay {activos} activos y en el prompt entran {caben}: los que \
-                     sobren no se aplican. Apaga los que ya no manden.",
-                    &[
-                        ("activos", &activos.to_string()),
-                        ("caben", &lucy_core::principles::MAX_ACTIVOS.to_string()),
-                    ],
-                ))
+                egui::RichText::new(if detalle {
+                    i18n::trf(
+                        "Hay {activos} activos y en el prompt entran {caben}: los que \
+                         sobren no se aplican. Apaga los que ya no manden.",
+                        &v,
+                    )
+                } else {
+                    i18n::trf(
+                        "Hay {activos} activos y en el prompt entran {caben}: los que \
+                         sobren no se aplican. Quita los que ya no manden, o apágalos con Ctrl+O.",
+                        &v,
+                    )
+                })
                 .small()
                 .color(theme::amber()),
             );
@@ -1201,7 +1397,23 @@ impl App {
             });
             if poner {
                 let (s, k, v) = self.nuc_nuevo.clone();
-                match de_la_base("memory::pon", || lucy_core::memory::pon(&s, &k, &v, true)) {
+                // CORREGIR UN HECHO NO LO FIJA. Escribir la misma sección y clave
+                // lo sustituye —es la forma de corregirlo desde que no se edita
+                // en línea—, y esto pasaba siempre `true`: corregir el proxy lo
+                // dejaba sin caducar sin que nadie lo pidiera. La edición en
+                // línea que se quitó conservaba `f.pinned`, y eso se conserva.
+                // Uno NUEVO sí nace fijado, como nacía antes: lo escribe el
+                // operador a propósito. La comparación recorta como `pon`.
+                let fijado = match &self.nucleo_l {
+                    Some(Ok(v)) => v
+                        .iter()
+                        .find(|f| f.section == s.trim() && f.key == k.trim())
+                        .is_none_or(|f| f.pinned),
+                    _ => true,
+                };
+                match a_la_base(&format!("memory::pon {}:{} {fijado}", s.trim(), k.trim()), || {
+                    lucy_core::memory::pon(&s, &k, &v, fijado)
+                }) {
                     Ok(()) => {
                         self.nuc_nuevo = (String::new(), String::new(), String::new());
                         self.nucleo_l = None;
@@ -1219,14 +1431,14 @@ impl App {
         }
         if let Some(id) = quitar_principio {
             self.mem_confirm = None;
-            if let Err(e) = de_la_base("principles::delete", || lucy_core::principles::delete(id)) {
+            if let Err(e) = a_la_base(&format!("principles::delete {id}"), || lucy_core::principles::delete(id)) {
                 self.principios_l = Some(Err(e));
             } else {
                 self.principios_l = None;
             }
         }
         if let Some((id, on)) = encender {
-            let _ = de_la_base("principles::set_enabled", || lucy_core::principles::set_enabled(id, on));
+            let _ = a_la_base(&format!("principles::set_enabled {id} {on}"), || lucy_core::principles::set_enabled(id, on));
             self.principios_l = None;
         }
         if let Some(id) = armar_hecho {
@@ -1234,19 +1446,23 @@ impl App {
         }
         if let Some(id) = quitar_hecho {
             self.nuc_confirm = None;
-            match de_la_base("memory::quita", || lucy_core::memory::quita(&id)) {
+            match a_la_base(&format!("memory::quita {id}"), || lucy_core::memory::quita(&id)) {
                 Ok(()) => self.nucleo_l = None,
                 Err(e) => self.nucleo_l = Some(Err(e)),
             }
         }
-        if let Some((id, on)) = fijar_hecho {
-            match de_la_base("memory::fija", || lucy_core::memory::fija(&id, on)) {
+        // `fija` reescribe la marca Y LA FECHA (`updated_at`, lucy-core
+        // memory.rs): con `false` sobre un hecho suelto, el plazo vuelve a
+        // empezar hoy y la marca no cambia.
+        let vigente = vigente.map(|id| (id, false));
+        if let Some((id, on)) = fijar_hecho.or(vigente) {
+            match a_la_base(&format!("memory::fija {id} {on}"), || lucy_core::memory::fija(&id, on)) {
                 Ok(()) => self.nucleo_l = None,
                 Err(e) => self.nucleo_l = Some(Err(e)),
             }
         }
         if let Some(id) = soltar {
-            match de_la_base("memories::set_pinned", || lucy_core::memories::set_pinned(id, false)) {
+            match a_la_base(&format!("memories::set_pinned {id} false"), || lucy_core::memories::set_pinned(id, false)) {
                 Ok(()) => self.mems_leer = true,
                 Err(e) => self.mems = Err(e),
             }
@@ -2626,15 +2842,18 @@ pub(crate) mod tests {
     /// INSTRUMENTO. La métrica del estudio de la fase 3: qué ve el operador al
     /// abrir Memoria, a 1075×983 y con memorias como las suyas.
     ///
-    /// Medido el 26-nov-2026, antes y después de la fase 3:
+    /// Medido el 26-nov-2026, antes de la fase 3, después, y el 27-nov tras su
+    /// revisión:
     ///
-    ///   formas de texto a la vista      58 → 57
-    ///   títulos de memoria a la vista    5 (4 distintos) → 16 (11 distintos)
-    ///   vocabulario de la base          33 → 0
-    ///   pestañas                         7 → 3
+    ///   formas de texto a la vista      58 → 57 → 60
+    ///   títulos de memoria a la vista    5 (4 distintos) → 16 (11) → 16 (16)
+    ///   vocabulario de la base          33 → 0 → 0
+    ///   pestañas                         7 → 3 → 3
     ///
-    /// Los títulos que se repiten en la de después son los de «Usado hace
-    /// poco», que también salen en su sección: es a propósito.
+    /// Los cinco títulos repetidos de la segunda medida eran los de «Usado hace
+    /// poco», que salían también en su sección; ahora salen solo arriba. Las
+    /// formas de más son las veces de uso que cada una de esas cinco filas
+    /// lleva ahora a la derecha, «usada 15 veces».
     #[test]
     #[ignore]
     fn cuanto_se_lee_al_abrir_la_memoria() {
@@ -2696,14 +2915,15 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn memoria_ensena_al_menos_doce_en_la_primera_pantalla() {
+    fn memoria_ensena_catorce_distintas_en_la_primera_pantalla() {
         // Antes cabían cinco tarjetas, y eran cuatro títulos: las cuatro primeras
-        // eran dos pares repetidos. El estudio pedía catorce filas o más.
+        // eran dos pares repetidos. El estudio pedía catorce memorias legibles.
         //
-        // LAS FILAS Y LOS DISTINTOS, las dos cosas. Las filas son la medida del
-        // estudio (sus «5» contaban tarjetas); los distintos son un trinquete
-        // sobre lo medido el 26-nov (11), porque «Usado hace poco» repite a
-        // propósito títulos que salen más abajo y las filas solas lo esconderían.
+        // DISTINTAS, Y NINGUNA DOS VECES. Esta prueba pedía 14 filas y 11
+        // títulos distintos, que era lo medido y no el objetivo: «Usado hace
+        // poco» repetía cinco títulos que salían más abajo, y las 16 filas solo
+        // llegaban contando las repetidas (revisión de la fase 3). Ahora una
+        // memoria sale en un solo sitio, así que filas y distintos son lo mismo.
         let (mems, _) = como_las_de_la_maquina(ahora_epoch());
         let tit = titulos(&mems);
         let t = pinta_la_memoria(ALTO, como_la_maquina(false));
@@ -2711,8 +2931,29 @@ pub(crate) mod tests {
         let mut distintos = filas.clone();
         distintos.sort_unstable();
         distintos.dedup();
-        assert!(filas.len() >= 14, "en la primera pantalla se leen {} memorias: {filas:?}", filas.len());
-        assert!(distintos.len() >= 11, "en la primera pantalla hay {} títulos distintos: {distintos:?}", distintos.len());
+        assert!(distintos.len() >= 14, "en la primera pantalla hay {} títulos distintos: {distintos:?}", distintos.len());
+        assert_eq!(filas.len(), distintos.len(), "un título sale dos veces en la primera pantalla: {filas:?}");
+        // Y EN LA LISTA ENTERA TAMPOCO: lo que sube a «Usado hace poco» no se
+        // queda también en su sección, debajo del pliegue.
+        let t = {
+            let _g = crate::layout::turno_del_movimiento();
+            set_motion(false);
+            let (t, _) = pinta_con_rayas(
+                View::Memoria,
+                ANCHO,
+                crate::las_ocho_vistas::ALTO_ENTERO * 3.0,
+                como_la_maquina(false),
+                None,
+                &[Gesto::Clic("Ver las 15")],
+            );
+            set_motion(true);
+            t
+        };
+        let todas: Vec<&str> = t.iter().map(|(s, _, _)| s.as_str()).filter(|s| tit.contains(*s)).collect();
+        let mut unicas = todas.clone();
+        unicas.sort_unstable();
+        unicas.dedup();
+        assert_eq!(todas.len(), unicas.len(), "con la lista entera, un título sale dos veces");
     }
 
     #[test]
@@ -2854,16 +3095,15 @@ pub(crate) mod tests {
     #[test]
     fn lo_que_ha_aprendido_ensena_cinco_y_se_despliega() {
         let (mems, _) = como_las_de_la_maquina(ahora_epoch());
-        let lecciones = mems.iter().filter(|m| m.title.starts_with("Lección: ")).count();
-        assert_eq!(lecciones, 17);
-        let enlace = format!("Ver las {lecciones}");
-        // Las lecciones entre su rótulo y el de las conversaciones: «Usado hace
-        // poco» también trae alguna.
-        let cuenta = |t: &Textos| {
+        assert_eq!(mems.iter().filter(|m| m.title.starts_with("Lección: ")).count(), 17);
+        // Las lecciones entre dos rótulos: las de su sección, y las que
+        // subieron a «Usado hace poco», que salen allí y no aquí.
+        let entre = |t: &Textos, de: &str, a: &str| {
             let y = |aguja: &str| t.iter().find(|(s, _, _)| s == aguja).map(|(_, r, _)| r.top()).unwrap();
-            let (desde, hasta) = (y("Lo que ha aprendido"), y("De tus conversaciones"));
+            let (desde, hasta) = (y(de), y(a));
             t.iter().filter(|(s, r, _)| r.top() > desde && r.top() < hasta && s.ends_with(')')).count()
         };
+        let cuenta = |t: &Textos| entre(t, "Lo que ha aprendido", "De tus conversaciones");
         let (t, _) = {
             let _g = crate::layout::turno_del_movimiento();
             set_motion(false);
@@ -2871,6 +3111,11 @@ pub(crate) mod tests {
             set_motion(true);
             r
         };
+        let arriba = entre(&t, "Usado hace poco", "Lo que ha aprendido");
+        assert!(arriba > 0, "ninguna lección en «Usado hace poco»: la prueba no mira lo que se aparta");
+        let lecciones = 17 - arriba;
+        let enlace = format!("Ver las {lecciones}");
+        assert!(t.iter().any(|(s, _, _)| *s == format!("{lecciones}")), "la cuenta del rótulo no descuenta las de arriba");
         assert_eq!(cuenta(&t), 5, "«Lo que ha aprendido» no enseña cinco");
         assert!(t.iter().any(|(s, _, _)| *s == enlace), "falta «{enlace}»");
         let (t, _) = {
@@ -2970,6 +3215,333 @@ pub(crate) mod tests {
         assert!(vis.contains(&"Tener siempre presente"), "«⋯» no abre sus acciones: {vis:?}");
         assert!(vis.contains(&"¿Olvidar?"), "el primer clic no arma el olvido: {vis:?}");
         assert!(vis.contains(&"revisa el spooler"), "la memoria se fue al primer clic");
+    }
+
+    /// Pinta Memoria y hace los gestos con las escrituras APUNTADAS en vez de
+    /// hechas: devuelve lo apuntado, en orden, y con qué cayó el arnés después.
+    ///
+    /// LA CAÍDA ES PARTE DE LA RESPUESTA. La lectura sigue vedada, así que lo
+    /// que la pantalla relea después de escribir choca con la veda y dice su
+    /// nombre: «memories::navegar» es que, tras escribir, vuelve a leer la
+    /// lista, que es como enseña lo que de verdad quedó en la base. Sin
+    /// movimiento y con su cerrojo, como `pinta_la_memoria`.
+    fn escribe(prepara: impl FnOnce(&mut App), gestos: &[Gesto]) -> (Vec<String>, String) {
+        let _g = crate::layout::turno_del_movimiento();
+        set_motion(false);
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            pinta_con_rayas(
+                View::Memoria,
+                ANCHO,
+                ALTO,
+                |a| {
+                    prepara(a);
+                    crate::maquina_de_prueba::apunta_escrituras();
+                },
+                None,
+                gestos,
+            )
+        }));
+        set_motion(true);
+        let caida = match r {
+            Ok(_) => String::new(),
+            Err(e) => e
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()))
+                .unwrap_or_default(),
+        };
+        (crate::maquina_de_prueba::apuntadas(), caida)
+    }
+
+    /// Dos memorias con la misma pregunta —un grupo, la #3 la más reciente— y
+    /// una suelta, con la fila del grupo desplegada.
+    fn un_grupo_desplegado(a: &mut App) {
+        let m = vec![
+            memoria(3, "revisa el spooler", "Está parado.", r#"["auto"]"#, 7200),
+            memoria(2, "revisa el spooler", "Lo he arrancado.", r#"["auto"]"#, 4 * 3600),
+            memoria(1, "mira el disco", "Hay 41 GB libres.", r#"["auto"]"#, 6 * 3600),
+        ];
+        sin_base(a, m, Vec::new());
+        a.mem_abierta = Some("c:3".into());
+    }
+
+    /// El clic en «⋯» de la fila que tiene `hora` a su derecha: ocho de hueco y
+    /// la mitad de sus 28.
+    fn mas_acciones(hora: &str) -> Gesto<'_> {
+        Gesto::ClicTras(hora, 8.0 + ICONO_H / 2.0)
+    }
+
+    #[test]
+    fn olvidar_en_dos_tiempos_borra_y_vuelve_a_leer() {
+        // El segundo tiempo, que ninguna prueba pulsaba: con que volviera a
+        // armar en vez de borrar, las 22 pruebas de Memoria seguían en verde.
+        let (escrito, caida) = escribe(
+            |a| {
+                sin_base(a, vec![memoria(1, "revisa el spooler", "Está parado.", r#"["auto"]"#, 7200)], Vec::new());
+                a.mem_abierta = Some("c:1".into());
+            },
+            &[mas_acciones("hace 2 h"), Gesto::Clic("Olvidar"), Gesto::Clic("¿Olvidar?")],
+        );
+        assert_eq!(escrito, ["memories::delete 1"]);
+        assert!(caida.ends_with("memories::navegar"), "tras olvidar no vuelve a leer la lista: {caida}");
+        // Y EL PRIMER CLIC SOLO, NADA: armar no escribe.
+        let (escrito, caida) = escribe(
+            |a| {
+                sin_base(a, vec![memoria(1, "revisa el spooler", "Está parado.", r#"["auto"]"#, 7200)], Vec::new());
+                a.mem_abierta = Some("c:1".into());
+            },
+            &[mas_acciones("hace 2 h"), Gesto::Clic("Olvidar")],
+        );
+        assert!(escrito.is_empty() && caida.is_empty(), "el primer clic escribe: {escrito:?} {caida}");
+    }
+
+    #[test]
+    fn olvidar_las_n_borra_todas_las_del_grupo() {
+        let (escrito, caida) = escribe(
+            un_grupo_desplegado,
+            &[mas_acciones("hace 2 h"), Gesto::Clic("Olvidar las 2"), Gesto::Clic("¿Olvidar las 2?")],
+        );
+        assert_eq!(escrito, ["memories::delete 3", "memories::delete 2"]);
+        assert!(caida.ends_with("memories::navegar"), "{caida}");
+    }
+
+    #[test]
+    fn en_un_grupo_desplegado_se_olvida_una_sola() {
+        // Antes cada tarjeta tenía su papelera. Agrupadas, «⋯» olvida todas, y
+        // sin esto no había forma de borrar la #2 dejando la #3.
+        let (escrito, caida) = escribe(
+            un_grupo_desplegado,
+            &[Gesto::ClicN("Olvidar esta", 1), Gesto::Clic("¿Olvidar esta?")],
+        );
+        assert_eq!(escrito, ["memories::delete 2"]);
+        assert!(caida.ends_with("memories::navegar"), "{caida}");
+        // Armada la #2, la #3 no lo está: su botón sigue en el primer tiempo.
+        let t = pinta_la_memoria(ALTO, |a| {
+            un_grupo_desplegado(a);
+            a.mem_olvido = Some(("c:3/2".into(), vec![2]));
+        });
+        let vis = a_la_vista(&t);
+        assert_eq!(vis.iter().filter(|s| **s == "¿Olvidar esta?").count(), 1, "{vis:?}");
+        assert_eq!(vis.iter().filter(|s| **s == "Olvidar esta").count(), 1, "{vis:?}");
+        // Y una memoria sola no lleva botones propios: los suyos son los de «⋯».
+        let t = pinta_la_memoria(ALTO, |a| {
+            un_grupo_desplegado(a);
+            a.mem_abierta = Some("c:1".into());
+        });
+        assert!(!a_la_vista(&t).contains(&"Olvidar esta"), "una memoria sola repite las acciones de «⋯»");
+    }
+
+    #[test]
+    fn tener_siempre_presente_fija_la_mas_reciente_o_la_elegida() {
+        // La de la fila es la más reciente del grupo, y lo dice.
+        let (escrito, caida) =
+            escribe(un_grupo_desplegado, &[mas_acciones("hace 2 h"), Gesto::Clic("Tener siempre presente la más reciente")]);
+        assert_eq!(escrito, ["memories::set_pinned 3 true"]);
+        assert!(caida.ends_with("memories::navegar"), "tras fijar no vuelve a leer la lista: {caida}");
+        // La de cada memoria, desplegado el grupo, fija ésa.
+        let (escrito, _) = escribe(un_grupo_desplegado, &[Gesto::ClicN("Tener siempre presente", 1)]);
+        assert_eq!(escrito, ["memories::set_pinned 2 true"]);
+        // Y la de una fila sola, a secas.
+        let (escrito, _) = escribe(
+            |a| {
+                un_grupo_desplegado(a);
+                a.mem_abierta = Some("c:1".into());
+            },
+            &[mas_acciones("hace 6 h"), Gesto::Clic("Tener siempre presente")],
+        );
+        assert_eq!(escrito, ["memories::set_pinned 1 true"]);
+    }
+
+    #[test]
+    fn dejar_de_tener_presente_la_suelta() {
+        let (escrito, caida) = escribe(
+            |a| {
+                let mut fijada = memoria(7, "El servidor de impresión es SRV-04", "SRV-04.", r#"["auto"]"#, 60);
+                fijada.importance = lucy_core::memories::FIJADA;
+                sin_base(a, vec![fijada], Vec::new());
+            },
+            &[Gesto::Clic("Dejar de tener presente")],
+        );
+        assert_eq!(escrito, ["memories::set_pinned 7 false"]);
+        assert!(caida.ends_with("memories::navegar"), "{caida}");
+    }
+
+    #[test]
+    fn el_olvido_armado_es_de_su_fila_y_de_sus_memorias() {
+        // Armar «Olvidar» en una fila de [3] dejaba armada otra de [3, 2] que
+        // empezara por la misma: la búsqueda agrupa solo lo que casa, y al
+        // borrarla la fila de la sección salía con «¿Olvidar las 2?».
+        let menu = |armado: (&str, Vec<i64>)| {
+            let (t, _) = {
+                let _g = crate::layout::turno_del_movimiento();
+                set_motion(false);
+                let r = pinta_con_rayas(
+                    View::Memoria,
+                    ANCHO,
+                    ALTO,
+                    move |a| {
+                        un_grupo_desplegado(a);
+                        a.mem_olvido = Some((armado.0.into(), armado.1));
+                    },
+                    None,
+                    &[mas_acciones("hace 2 h")],
+                );
+                set_motion(true);
+                r
+            };
+            t.iter().any(|(s, _, _)| s == "¿Olvidar las 2?")
+        };
+        assert!(!menu(("b:3", vec![3])), "lo armado en la búsqueda arma la fila de la sección");
+        assert!(!menu(("c:3", vec![3])), "armada con una memoria, borraría dos");
+        assert!(menu(("c:3", vec![3, 2])), "la fila armada no sale armada");
+    }
+
+    #[test]
+    fn usado_hace_poco_dice_las_veces_que_se_uso() {
+        // «2 veces» junto a «hace 18 h» se leía «usada dos veces», y era «dos
+        // memorias con este título». Las veces de uso, que da `usadas_desde`,
+        // se tiraban.
+        let ahora = ahora_epoch();
+        let t = pinta_la_memoria(ALTO, move |a| {
+            let m = vec![
+                memoria(3, "revisa el spooler", "Está parado.", r#"["auto"]"#, 7200),
+                memoria(2, "revisa el spooler", "Lo he arrancado.", r#"["auto"]"#, 4 * 3600),
+                memoria(1, "mira el disco", "Hay 41 GB libres.", r#"["auto"]"#, 6 * 3600),
+            ];
+            sin_base(a, m, vec![(2, ahora - 600, 4), (3, ahora - 1200, 1), (1, ahora - 1800, 1)]);
+        });
+        let vis = a_la_vista(&t);
+        assert!(vis.contains(&"usada 5 veces"), "{vis:?}");
+        assert!(vis.contains(&"usada 1 vez"), "{vis:?}");
+        assert!(!vis.contains(&"2 veces"), "«Usado hace poco» cuenta memorias y no usos: {vis:?}");
+        // La hora es la del último uso del grupo, el de la #2.
+        assert!(vis.contains(&"hace 10 min"), "{vis:?}");
+        assert_eq!(vis.iter().filter(|s| **s == "revisa el spooler").count(), 1, "{vis:?}");
+    }
+
+    #[test]
+    fn el_aviso_de_tope_dice_lo_que_se_puede_hacer_desde_donde_se_lee() {
+        let prepara = |detalle: bool| {
+            move |a: &mut App| {
+                sin_base(a, Vec::new(), Vec::new());
+                a.principios_l = Some(Ok((0..lucy_core::principles::MAX_ACTIVOS as i64)
+                    .map(|id| lucy_core::principles::Principio {
+                        id,
+                        nombre: String::new(),
+                        regla: format!("Principio número {id}"),
+                        ambito: None,
+                        prioridad: id,
+                        activo: true,
+                    })
+                    .collect()));
+                a.detalle = detalle;
+            }
+        };
+        let aviso = |detalle: bool| {
+            pinta_con(View::Memoria, ANCHO, crate::las_ocho_vistas::ALTO_ENTERO, prepara(detalle))
+                .into_iter()
+                .map(|(s, _, _)| s)
+                .find(|s| s.starts_with("Hay 12 activos"))
+                .unwrap_or_else(|| panic!("no sale el aviso de tope (detalle: {detalle})"))
+        };
+        // Sin el detalle no hay casilla de apagar: el aviso no puede pedir eso.
+        assert!(aviso(false).ends_with("Quita los que ya no manden, o apágalos con Ctrl+O."));
+        assert!(aviso(true).ends_with("Apaga los que ya no manden."));
+    }
+
+    /// Dos hechos del núcleo: uno al día y otro fuera del prompt, ninguno fijado.
+    fn dos_hechos(a: &mut App) {
+        sin_base(a, Vec::new(), Vec::new());
+        let h = |id: &str, clave: &str, valor: &str, score: f32, fijado: bool| lucy_core::memory::CoreMemoryEntry {
+            id: id.into(),
+            section: "environment".into(),
+            key: clave.into(),
+            value: valor.into(),
+            pinned: fijado,
+            created_at: 0,
+            updated_at: 0,
+            decay_score: Some(score),
+        };
+        a.nucleo_l = Some(Ok(vec![
+            h("n1", "dominio", "corp.local", 1.0, true),
+            h("n2", "proxy", "10.0.0.1", 0.0, false),
+        ]));
+    }
+
+    #[test]
+    fn un_hecho_fuera_del_prompt_se_renueva_sin_fijarlo() {
+        // «Fuera del prompt» salía sin remedio: la chincheta es del detalle.
+        let t = pinta_la_memoria(ALTO, dos_hechos);
+        let vis = a_la_vista(&t);
+        assert_eq!(vis.iter().filter(|s| **s == "Sigue siendo verdad").count(), 1, "solo el que envejece: {vis:?}");
+        let (escrito, caida) = escribe(dos_hechos, &[Gesto::Clic("Sigue siendo verdad")]);
+        assert_eq!(escrito, ["memory::fija n2 false"], "renovar lo fija, o renueva otro");
+        assert!(caida.ends_with("memory::nucleo"), "tras renovarlo no vuelve a leer el núcleo: {caida}");
+    }
+
+    #[test]
+    fn corregir_un_hecho_conserva_si_estaba_fijado() {
+        // El formulario del detalle sustituye el hecho de la misma sección y
+        // clave, y lo dejaba fijado siempre. Uno nuevo sí nace fijado.
+        for (clave, fijado) in [("proxy", false), ("dominio", true), ("puerta", true)] {
+            let (escrito, caida) = escribe(
+                |a| {
+                    dos_hechos(a);
+                    a.detalle = true;
+                },
+                &[
+                    Gesto::Clic("sección"),
+                    Gesto::Escribe("environment"),
+                    Gesto::Clic("clave"),
+                    Gesto::Escribe(clave),
+                    Gesto::Clic("valor"),
+                    Gesto::Escribe("10.0.0.2"),
+                    Gesto::ClicN("＋ Añadir", 1),
+                ],
+            );
+            assert_eq!(escrito, [format!("memory::pon environment:{clave} {fijado}")], "«{clave}»");
+            assert!(caida.ends_with("memory::nucleo"), "{caida}");
+        }
+    }
+
+    #[test]
+    fn consolidate_manda_a_donde_esta_fundir() {
+        // `/consolidate` decía «Memoria → Fundir» y «Fundir» se mudó a
+        // Mantenimiento: al entrar en Memoria se abre «Lo que recuerda», que no
+        // lo tiene. Se mira lo que dice Y que ahí está.
+        let informe = lucy_core::consolidate::Report {
+            dry_run: true,
+            scanned: 40,
+            clusters_found: 1,
+            memories_merged: 1,
+            clusters: vec![lucy_core::consolidate::Cluster {
+                canonical_id: 3,
+                canonical_title: "revisa el spooler".into(),
+                merged_ids: vec![2],
+                overlap_score: 0.9,
+            }],
+        };
+        let dicho = {
+            let _i = i18n::turno_del_idioma();
+            let previo = i18n::lang();
+            i18n::set(i18n::Lang::Es);
+            let mut a = App::new_con(None, false);
+            let (tx, rx) = std::sync::mpsc::channel();
+            tx.send(Ok(informe.clone())).unwrap();
+            a.dedup_rx = Some(rx);
+            a.pump_dedup();
+            i18n::set(previo);
+            a.tabs[a.tab].log.last().map(|m| m.text.clone()).unwrap_or_default()
+        };
+        assert!(dicho.ends_with("Para aplicarlo: Memoria › Mantenimiento → Fundir."), "{dicho}");
+        assert!(MemTab::a_la_vista(false).contains(&MemTab::Mantenimiento), "Mantenimiento no se ve sin el detalle");
+        let t = pinta_con(View::Memoria, 1136.0, crate::las_ocho_vistas::ALTO_ENTERO, move |a| {
+            a.mem_tab = MemTab::Mantenimiento;
+            a.recuento = Some(lucy_core::upkeep::Recuento::default());
+            a.mant_info = Some(Vec::new());
+            a.dedup = Some(Ok(informe));
+        });
+        assert!(t.iter().any(|(s, _, _)| s == "Fundir"), "Mantenimiento no tiene «Fundir»");
     }
 
     #[test]
@@ -3150,7 +3722,7 @@ pub(crate) mod tests {
                 prioridad: 1,
                 activo: true,
             }]));
-            a.mem_confirm = Some((FilaMem::Memoria, 1));
+            a.mem_olvido = Some(("c:1".into(), vec![1]));
         });
         let vis = a_la_vista(&t);
         assert!(vis.contains(&"Quitar") && !vis.contains(&"¿Quitar?"), "el principio sale armado: {vis:?}");
@@ -3172,6 +3744,14 @@ pub(crate) mod tests {
             ("$_.Status y wuau_serv", "$_.Status y wuau_serv"),
             ("#930 es la memoria", "#930 es la memoria"),
             ("C:\\Windows\\Temp", "C:\\Windows\\Temp"),
+            // Un asterisco o una comilla invertida que no cierran son un dato.
+            ("Borré C:\\Temp\\*.tmp", "Borré C:\\Temp\\*.tmp"),
+            ("5 * 3 = 15", "5 * 3 = 15"),
+            ("la comilla ` suelta", "la comilla ` suelta"),
+            ("**a**b y luego**", "ab y luego**"),
+            // Y las que cierran, con lo que lleven dentro.
+            ("***las dos***, *cursiva* y **fuerte con *otra* dentro**", "las dos, cursiva y fuerte con otra dentro"),
+            ("`Get-ChildItem *.log` lista", "Get-ChildItem *.log lista"),
         ] {
             assert_eq!(texto_llano(md), llano, "de «{md}»");
         }
