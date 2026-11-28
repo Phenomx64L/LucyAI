@@ -96,6 +96,60 @@ editado se vuelve a juzgar como si lo hubiera escrito Lucy. Dentro de la interfa
 **una sola identidad**: la marca ✦. Y un fallo que era de las pruebas: **escribían en
 la auditoría real** del equipo donde corrían.
 
+Y **Memoria enseña lo que Lucy recuerda**, no la base de datos: dieciséis memorias
+distintas en la primera pantalla donde se leían cuatro, en texto llano, y sin un solo
+«#930», punto de importancia ni «Se ejecutó: - Get-Service | …» volcado tal cual.
+
+### Feat — la cara, fase 3: Memoria enseña lo que Lucy recuerda
+
+Hallazgo D3 de la auditoría: la pantalla Memoria enseñaba la base de datos. Siete
+pestañas del mismo rango, tarjetas con el markdown sin pintar, tuberías de PowerShell
+enteras, identificadores, puntos de importancia y la etiqueta «auto». Y dos entradas
+seguidas con el mismo título.
+
+Medido al abrir, a 1075×983, con 105 memorias con las proporciones de un equipo de
+verdad:
+
+| | Antes | Ahora |
+|---|---|---|
+| Memorias que se leen | 5, cuatro distintas | 16, todas distintas |
+| Vocabulario de la base | 33 | 0 |
+| Pestañas | 7 | 3 |
+
+**Tres pestañas.** «Lo que recuerda», «Documentos» y «Mantenimiento». Mantenimiento se
+ve siempre, aunque el estudio la mandaba al modo técnico: desde la fase 3 guarda la
+copia de seguridad de la memoria, y una copia de seguridad que solo encuentra quien
+sabe un atajo no sirve. Resúmenes y Patrones, solo con Ctrl+O.
+
+**«Lo que recuerda»**, de arriba abajo:
+
+- **Siempre presente:** el núcleo, los principios, las memorias fijadas y los patrones
+  en uso, juntos. Es lo que Lucy da por sabido en cada turno. «＋ Añadir» escribe un
+  principio.
+- **Usado hace poco:** lo que Lucy ha recordado en los últimos días, con cuántas
+  veces. Mirar la pantalla no cuenta como uso; si contara, «usado hace poco» se
+  alimentaría solo.
+- **Lo que ha aprendido** y **De tus conversaciones:** las lecciones, y debajo los
+  turnos.
+- **En texto llano:** un turno dice «Ejecutó 1 comando» y la respuesta, sin asteriscos
+  ni comillas de markdown. Los asteriscos que son datos, como `C:\Temp\*.tmp` o
+  `5 * 3`, se quedan.
+- **Una memoria sale una vez.** Las de título repetido van agrupadas, «Olvidar las N»
+  borra el grupo y cada una se puede olvidar por separado al desplegarlo.
+- **El modo técnico (Ctrl+O)** devuelve el número, la importancia y las etiquetas.
+
+Y **«Sigue siendo verdad»** en un hecho del núcleo que envejece: lo renueva sin
+fijarlo, que antes solo se podía hacer reescribiéndolo en el formulario técnico.
+
+La revisión encontró nueve fallos, todos arreglados con su prueba. Entre ellos:
+
+- una fila armada para olvidar armaba otra;
+- «Usado hace poco» repetía memorias que ya estaban más abajo;
+- se quitaban asteriscos que eran parte de una ruta;
+- `/consolidate` mandaba a una pestaña que ya no existe;
+- y ninguna prueba pulsaba de verdad «Olvidar» ni «Tener siempre presente». Ahora las
+  pruebas pulsan y la escritura se apunta en vez de hacerse, sin tocar la base.
+
 ### Fix — las pruebas escribían en la auditoría real del equipo
 
 Del 21 al 26 de noviembre, las pruebas del shell dejaron 148 filas falsas en el
