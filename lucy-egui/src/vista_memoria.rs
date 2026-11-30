@@ -1193,7 +1193,19 @@ impl App {
                     ui.horizontal(|ui| {
                         if detalle {
                             let mut on = p.activo;
-                            if ui.checkbox(&mut on, "").changed() {
+                            // UNA CASILLA SIN TEXTO ES UN ICONO, y su suelo es
+                            // H_MD: la de egui mide `interact_size.y`, 24. La
+                            // guardia no la veía: miraba el rol y no lo pintado,
+                            // y nunca pintaba principios con el detalle (revisión
+                            // final, hallazgos 12 y 20). En un `scope`, o los
+                            // botones con texto de la fila crecerían con ella.
+                            let cambia = ui
+                                .scope(|ui| {
+                                    ui.spacing_mut().interact_size.y = theme::H_MD;
+                                    ui.checkbox(&mut on, "").changed()
+                                })
+                                .inner;
+                            if cambia {
                                 encender = Some((p.id, on));
                             }
                         }

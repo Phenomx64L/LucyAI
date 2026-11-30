@@ -4316,8 +4316,16 @@ fn tag_chip(ui: &mut egui::Ui, texto: &str) -> bool {
     let medido =
         ui.fonts(|f| f.layout_no_wrap(texto.to_string(), font.clone(), theme::txt3()).size().x);
     let w = medido.min((ui.available_width() - 14.0).max(32.0));
-    let (rect, resp) =
-        ui.allocate_exact_size(egui::vec2(w + 14.0, theme::H_XS), egui::Sense::click());
+    // EL CLIC MIDE H_SM Y LA CÁPSULA SIGUE EN H_XS, centrada dentro. La cápsula
+    // de 20 era también la zona del clic, por debajo del suelo de 24 de
+    // cualquier control con texto, y la guardia de objetivos no lo veía porque
+    // solo sale con una memoria desplegada y el detalle puesto (revisión final,
+    // hallazgo 20). Con nombre para el lector de pantalla: era un «Unknown »
+    // sin rótulo.
+    let (zona, resp) =
+        ui.allocate_exact_size(egui::vec2(w + 14.0, theme::H_SM), egui::Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), texto));
+    let rect = zona.shrink2(egui::vec2(0.0, (theme::H_SM - theme::H_XS) / 2.0));
     let hov = resp.hovered();
     ui.painter().rect(
         rect,
@@ -7285,6 +7293,11 @@ struct App {
     /// Cuántos saltos seguidos lleva, para no dar vueltas sin fin si en la
     /// ventana no quedara ningún control.
     saltos_de_foco: u8,
+    /// Si este fotograma lleva el tabulador de más: entonces el foco todavía no
+    /// se ha movido y no se mira. Ver `salta_lo_que_no_es_un_control`.
+    salto_en_curso: bool,
+    /// Si el último tabulador pulsado iba hacia atrás (Mayús+Tab).
+    tab_atras: bool,
     /// Si Ollama ya ha contestado alguna vez —con modelos o sin ellos—. Hasta
     /// entonces, que `models` esté vacío no dice nada. Ver `que_le_falta`.
     ollama_contesto: bool,
@@ -8599,6 +8612,8 @@ impl App {
             foco_teclado: false,
             saltar_foco: None,
             saltos_de_foco: 0,
+            salto_en_curso: false,
+            tab_atras: false,
             ollama_contesto: false,
             hay_clave: if vivo { with_key } else { |_| true },
             bienvenida_prov: None,
@@ -10283,19 +10298,30 @@ impl App {
                 // tendría que adivinar que el interruptor está en algún sitio.
                 // Es el mismo trato que el workspace se da a sí mismo con el
                 // botón de su cabecera.
+                // EL BOTÓN MIDE H_MD, el suelo de un icono sin rótulo: era de 22,
+                // y la guardia de objetivos no lo veía porque nunca pintaba a
+                // Lucy plegada (revisión final, hallazgo 20). La tira sigue en
+                // 34; lo que se come el botón sale del margen, de 6 a 3.
                 egui::SidePanel::right("lucy-plegada")
                     .exact_width(34.0)
                     .resizable(false)
                     .frame(
                         egui::Frame::none()
                             .fill(theme::relleno_cromo())
-                            .inner_margin(egui::Margin::symmetric(6.0, 10.0)),
+                            .inner_margin(egui::Margin::symmetric(3.0, 10.0)),
                     )
                     .show(ctx, |ui| {
                         let (r, resp) = ui.allocate_exact_size(
-                            egui::vec2(22.0, 22.0),
+                            egui::vec2(theme::H_MD, theme::H_MD),
                             egui::Sense::click(),
                         );
+                        resp.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::WidgetType::Button,
+                                ui.is_enabled(),
+                                i18n::tr("Volver a abrir el carril del agente"),
+                            )
+                        });
                         let c = if resp.hovered() { theme::acc() } else { theme::faint() };
                         icons::draw(ui.painter(), icons::Icon::Sparkles, r.center(), 15.0, c);
                         if resp
@@ -10506,11 +10532,54 @@ impl App {
     ///
     /// Así que se hace lo que haría la persona: pulsar el tabulador otra vez. El
     /// tabulador de más se mete en la entrada del fotograma siguiente
-    /// —`antes_del_fotograma`, que eframe llama con `raw_input_hook`— con los
-    /// mismos modificadores, para que Mayús+Tab siga yendo hacia atrás.
+    /// —`antes_del_fotograma`, que eframe llama con `raw_input_hook`— en el
+    /// mismo sentido que el último que pulsó la persona, para que Mayús+Tab
+    /// siga yendo hacia atrás.
+    ///
+    /// ── EL TABULADOR DE MÁS SE MANDABA DOS VECES ────────────────────────────
+    ///
+    /// Esto corre al empezar el fotograma, antes de pintar, y egui mueve el foco
+    /// AL PINTAR: hacia delante, cuando la superficie se pinta y se lo pasa al
+    /// siguiente; hacia atrás, con un fotograma más de retraso (`id_next_frame`,
+    /// que se aplica al empezar el siguiente). Así que en el fotograma que ya
+    /// lleva el tabulador de más, el foco que se lee aquí sigue siendo la
+    /// superficie, y se pedía otro. eframe llama al gancho en todos los
+    /// fotogramas, el segundo llegaba cuando el foco ya estaba en el control
+    /// bueno y lo pasaba al de después: con A, superficie, X e Y, el tabulador
+    /// iba de A a Y y X no recibía nunca el foco; con Mayús+Tab desde X se
+    /// saltaba A y, si A era el primero, daba la vuelta hasta el último. Pasaba
+    /// en cada `ScrollArea` que se arrastra. La prueba no lo veía porque su
+    /// arnés metía entre dos saltos un fotograma sin el gancho, y ése tiraba el
+    /// salto pendiente (revisión final, hallazgo 1).
+    ///
+    /// EN ESE FOTOGRAMA NO SE MIRA: el salto todavía no ha hecho efecto, y lo
+    /// que haya hecho se ve en el siguiente, en los dos sentidos. Mejor que
+    /// recordar a qué superficie ya se le pidió un salto: eso se queda colgado
+    /// si el ratón se lleva el foco a mitad, y la próxima vez que el tabulador
+    /// cayera en esa misma superficie no saltaría.
+    ///
+    /// Y EL SENTIDO ES EL DEL ÚLTIMO TABULADOR, no el de los modificadores de
+    /// este fotograma: hacia atrás, el foco llega a la superficie un fotograma
+    /// después de la pulsación, y si para entonces ya se ha soltado Mayús el
+    /// salto salía hacia delante y devolvía el foco a donde estaba.
     fn salta_lo_que_no_es_un_control(&mut self, ctx: &egui::Context) {
         self.saltar_foco = None;
+        if let Some(atras) = ctx.input(|i| {
+            i.events.iter().rev().find_map(|e| match e {
+                egui::Event::Key { key: egui::Key::Tab, pressed: true, modifiers, .. } => Some(modifiers.shift),
+                _ => None,
+            })
+        }) {
+            self.tab_atras = atras;
+        }
+        let recien_saltado = std::mem::take(&mut self.salto_en_curso);
         if !self.foco_teclado {
+            return;
+        }
+        if recien_saltado {
+            // Que haya un fotograma más en el que mirar, aunque nada lo pida:
+            // hacia atrás, el foco cambia al empezar ése.
+            ctx.request_repaint();
             return;
         }
         let Some(id) = ctx.memory(|m| m.focused()) else { return };
@@ -10520,7 +10589,7 @@ impl App {
         }
         if self.saltos_de_foco < 40 {
             self.saltos_de_foco += 1;
-            self.saltar_foco = Some(ctx.input(|i| i.modifiers));
+            self.saltar_foco = Some(egui::Modifiers { shift: self.tab_atras, ..Default::default() });
             ctx.request_repaint();
         }
     }
@@ -10529,6 +10598,7 @@ impl App {
     /// `salta_lo_que_no_es_un_control`.
     pub(crate) fn antes_del_fotograma(&mut self, entrada: &mut egui::RawInput) {
         if let Some(m) = self.saltar_foco.take() {
+            self.salto_en_curso = true;
             entrada.events.push(egui::Event::Key {
                 key: egui::Key::Tab,
                 physical_key: None,
@@ -27033,7 +27103,7 @@ mod las_ocho_vistas {
     /// que pasa por `ir_a` y deja por leer el gasto y el operador. Volver a
     /// poner la pestaña ahí taparía justo lo que esas pruebas miran, que
     /// `abre_los_avisos` cambie a «Avanzado» —así sobrevivió una mutación—.
-    fn da_lo_leido(a: &mut App) {
+    pub(crate) fn da_lo_leido(a: &mut App) {
         // NI LA BASE NI LAS CLAVES DE ESTA MÁQUINA: lo que se lea de la base al
         // pintar cae con su nombre, y «Claves API» ve cero claves guardadas. Una
         // prueba que quiera alguna la pone detrás con `sin_maquina`.

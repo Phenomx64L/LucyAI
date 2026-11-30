@@ -765,6 +765,114 @@ mod tests {
         app
     }
 
+    /// La máquina del operador, vedada mientras viva lo que devuelve, y lo que
+    /// Configuración leería de ella al pintar, ya dado.
+    ///
+    /// LAS GUARDIAS DE LA FASE 4 PINTABAN CONFIGURACIÓN CON EL CREDENTIAL
+    /// MANAGER DE VERDAD: «Esencial» pregunta por la pista de cada proveedor y,
+    /// sin máquina de prueba puesta, eso es `keys::hint`. Y «Probar» y «Quitar»,
+    /// que solo salen por clave guardada, son justo los que 0a47fad subió a 24:
+    /// en una máquina sin claves la guardia no los medía, y en la del operador
+    /// medía lo que él tuviera guardado (revisión final, hallazgo 11). CON LAS
+    /// SEIS GUARDADAS, para que salgan todos se corra donde se corra. Lo demás
+    /// que se lee al pintar —el gasto, lo apuntado del operador— lo da
+    /// `da_lo_leido`, y lo que quedara sin dar cae con su nombre.
+    fn sin_la_maquina(app: &mut App) -> crate::maquina_de_prueba::Turno {
+        let t = crate::maquina_de_prueba::Turno::toma();
+        crate::las_ocho_vistas::da_lo_leido(app);
+        let todas: Vec<&'static str> = lucy_core::keys::PROVIDERS.iter().map(|(k, _, _)| *k).collect();
+        crate::maquina_de_prueba::sin_maquina(&todas);
+        t
+    }
+
+    /// Lo que tiene el foco, como se compara entre la ida y la vuelta.
+    fn donde(p: &Option<Parada>) -> String {
+        match p {
+            Some(p) => format!("«{}» en ({:.0},{:.0})", p.nombre, p.caja.min.x, p.caja.min.y),
+            None => "nada".into(),
+        }
+    }
+
+    /// INSTRUMENTO. Las paradas del tabulador por vista, con los saltos que
+    /// metió la app para llegar a cada una: dónde están las superficies.
+    #[test]
+    #[ignore]
+    fn instrumento_tabulador() {
+        let _t = crate::layout::turno_del_acento();
+        let _i = i18n::turno_del_idioma();
+        i18n::set(i18n::Lang::Es);
+        for v in View::ALL {
+            let mut app = app_con_dos();
+            for i in 0..40 {
+                app.tabs[0].log.push(ChatMsg::new(i % 2 == 0, "Una línea de la conversación que ocupa su sitio.".into()));
+            }
+            app.view = v;
+            let _m = sin_la_maquina(&mut app);
+            let t = Tabulador::nuevo(&mut app);
+            println!("== {}", v.label());
+            for k in 0..70 {
+                let p = t.paso(&mut app, false);
+                println!("  {k:>2} {} saltos={}", donde(&p), p.as_ref().map(|p| p.saltos).unwrap_or(0));
+            }
+        }
+    }
+
+    #[test]
+    fn el_tabulador_de_mas_no_se_salta_el_control_de_al_lado_en_ningun_sentido() {
+        // Revisión final, hallazgo 1. El tabulador de más que salta una
+        // superficie se pedía dos veces, y el segundo se llevaba el foco del
+        // control bueno al siguiente: hacia delante se saltaba el control de
+        // detrás de cada superficie, y hacia atrás el de delante.
+        //
+        // SE MIRA COMO IDA Y VUELTA: unos pasos con Tab y los mismos menos uno
+        // con Mayús+Tab tienen que volver por las mismas paradas, en orden
+        // inverso. Un salto de más en cualquiera de los dos sentidos descuadra
+        // las dos listas. Y TIENE QUE HABER UNA SUPERFICIE POR MEDIO, con al
+        // menos dos controles detrás en la ida —el que se saltaba y el que
+        // ganaba el foco en su lugar— y uno delante, o esto pasaría en verde sin
+        // probar nada.
+        let _t = crate::layout::turno_del_acento();
+        let _i = i18n::turno_del_idioma();
+        let previo = i18n::lang();
+        i18n::set(i18n::Lang::Es);
+        let mut malos = Vec::new();
+        let mut con_superficie = 0;
+        for v in View::ALL {
+            let mut app = app_con_dos();
+            for i in 0..40 {
+                app.tabs[0].log.push(ChatMsg::new(i % 2 == 0, "Una línea de la conversación que ocupa su sitio.".into()));
+            }
+            app.view = v;
+            let _m = sin_la_maquina(&mut app);
+            let t = Tabulador::nuevo(&mut app);
+            // TREINTA Y NO VEINTICUATRO: la primera superficie de cada vista —el
+            // historial de la conversación de Lucy— cae en la parada 22, y con
+            // 24 no le quedaban dos controles detrás. Así la prueba no veía
+            // ninguna y caía por «ninguna vista tiene una superficie».
+            const N: usize = 30;
+            let ida: Vec<Option<Parada>> = (0..N).map(|_| t.paso(&mut app, false)).collect();
+            let vuelta: Vec<Option<Parada>> = (0..N - 1).map(|_| t.paso(&mut app, true)).collect();
+            let esperado: Vec<String> = ida[..N - 1].iter().rev().map(donde).collect();
+            let visto: Vec<String> = vuelta.iter().map(donde).collect();
+            if esperado != visto {
+                let ida: Vec<String> = ida.iter().map(donde).collect();
+                malos.push(format!("{}:\n    ida    {}\n    vuelta {}", v.label(), ida.join(" → "), visto.join(" → ")));
+            }
+            if ida.iter().enumerate().any(|(k, p)| k >= 1 && k + 2 < N && p.as_ref().is_some_and(|p| p.saltos > 0)) {
+                con_superficie += 1;
+            }
+        }
+        i18n::set(previo);
+        assert!(malos.is_empty(), "la vuelta no deshace la ida:\n  {}", malos.join("\n  "));
+        // LA MITAD DE LAS VISTAS AL MENOS: hoy son las ocho. Si una superficie
+        // deja de estar entre dos controles en una vista, la prueba sigue
+        // mirando las otras; si dejan de estarlo casi todas, ya no prueba nada.
+        assert!(
+            con_superficie * 2 >= View::ALL.len(),
+            "solo {con_superficie} vistas tienen una superficie con controles a los dos lados"
+        );
+    }
+
     #[test]
     fn cerrar_archiva_y_reabrir_devuelve_la_conversacion_sin_plan_ni_automatico() {
         let mut app = app_con_dos();
@@ -964,7 +1072,10 @@ mod tests {
     /// Lo que se puede pulsar en la ventana entera, con su caja y su nombre,
     /// leído del árbol de accesibilidad que egui monta para los lectores de
     /// pantalla: cada widget que siente el clic lleva el verbo «Click».
-    fn objetivos(app: &mut App, ancho: f32) -> Vec<(egui::Rect, String)> {
+    ///
+    /// Y SI ES UN ICONO, que se mira en lo PINTADO y no en el árbol: un icono es
+    /// lo que no lleva dentro ni una letra ni una cifra. Ver `es_icono`.
+    fn objetivos(app: &mut App, ancho: f32) -> Vec<(egui::Rect, String, bool)> {
         let ctx = egui::Context::default();
         theme::apply(&ctx);
         ctx.enable_accesskit();
@@ -972,10 +1083,21 @@ mod tests {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(ancho, 800.0))),
             ..Default::default()
         };
+        fn textos(s: &egui::Shape, t: &mut Vec<(String, egui::Rect)>) {
+            match s {
+                egui::Shape::Text(x) => t.push((x.galley.text().to_string(), x.galley.rect.translate(x.pos.to_vec2()))),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| textos(s, t)),
+                _ => {}
+            }
+        }
         let mut fuera = Vec::new();
         for _ in 0..3 {
             fuera.clear();
             let salida = ctx.run(input.clone(), |ctx| app.fotograma(ctx));
+            let mut pintado = Vec::new();
+            for cs in &salida.shapes {
+                textos(&cs.shape, &mut pintado);
+            }
             let Some(arbol) = salida.platform_output.accesskit_update else { continue };
             for (_, n) in &arbol.nodes {
                 // El texto de una etiqueta se puede seleccionar, así que siente
@@ -988,9 +1110,94 @@ mod tests {
                     egui::pos2(b.x0 as f32, b.y0 as f32),
                     egui::pos2(b.x1 as f32, b.y1 as f32),
                 );
-                fuera.push((r, format!("{:?} {}", n.role(), n.name().unwrap_or_default())));
+                fuera.push((r, format!("{:?} {}", n.role(), n.name().unwrap_or_default()), es_icono(r, &pintado)));
             }
         }
+        fuera
+    }
+
+    /// Si el objetivo de caja `r` es un icono: menos de 40 de lado y nada
+    /// pintado dentro que lleve una letra o una cifra.
+    ///
+    /// ANTES ERA «SIN ROL Y SIN NOMBRE» en el árbol de accesibilidad, y así solo
+    /// contaban los `allocate_exact_size` sin `widget_info`. Un
+    /// `Button::new("⌫")` lleva rol y su glifo como nombre, y «⋯» de Memoria se
+    /// llama «Más acciones»: a los dos se les pedía 24 en vez de 28, y bajar los
+    /// glifos de Terminal a 24 pasaba en verde (revisión final, hallazgo 12). Y
+    /// al revés: darle nombre a un icono para el lector de pantalla —lo que
+    /// pide la accesibilidad— lo sacaba de la regla. Lo que hace difícil
+    /// acertarle es lo que se VE, así que se mira lo que se ve.
+    fn es_icono(r: egui::Rect, pintado: &[(String, egui::Rect)]) -> bool {
+        r.width().max(r.height()) < 40.0
+            && !pintado.iter().any(|(s, t)| r.contains(t.center()) && s.chars().any(char::is_alphanumeric))
+    }
+
+    /// Los objetivos de `o` que no llegan a su suelo: 28 un icono, 24 lo demás.
+    /// Las asas de redimensionar —el borde de la ventana, la raya entre
+    /// paneles— miden 6 px o menos a propósito y egui ensancha su zona de
+    /// agarre por su cuenta, así que no cuentan.
+    fn pequenos(o: &[(egui::Rect, String, bool)]) -> Vec<String> {
+        let mut malos = Vec::new();
+        for (r, n, icono) in o {
+            let lado = r.width().min(r.height());
+            let suelo = if *icono { theme::H_MD } else { theme::H_SM };
+            if lado > 8.0 && lado + 0.5 < suelo {
+                malos.push(format!("«{n}» {:.0}×{:.0} en ({:.0},{:.0}) (pide {suelo})", r.width(), r.height(), r.min.x, r.min.y));
+            }
+        }
+        malos
+    }
+
+    /// Lo que miden las guardias de objetivos: las ocho vistas como se abren, y
+    /// los estados que solo salen tocando algo.
+    ///
+    /// UN SOLO ESTADO POR VISTA DEJABA FUERA lo que no se pinta al abrir: la
+    /// tira de Lucy plegada, con un icono de 22, y las etiquetas de una memoria
+    /// desplegada con el detalle (Ctrl+O), de 20 de alto (revisión final,
+    /// hallazgo 20). Y «Avanzado» de Configuración, que no se pintaba nunca:
+    /// sus «×», sus «−» y «+», y la casilla de la redacción.
+    fn estados_a_medir() -> Vec<(String, App)> {
+        let mut fuera: Vec<(String, App)> = View::ALL
+            .iter()
+            .map(|v| {
+                let mut app = app_con_dos();
+                app.view = *v;
+                (v.label().to_string(), app)
+            })
+            .collect();
+        let mut app = app_con_dos();
+        app.view = View::Configuracion;
+        app.pestana_ajustes = crate::PestanaAjustes::Avanzado;
+        fuera.push(("Configuración, Avanzado".into(), app));
+        let mut app = app_con_dos();
+        app.view = View::Dashboard;
+        app.lucy_plegada = true;
+        fuera.push(("Dashboard, Lucy plegada".into(), app));
+        // Y con «Siempre presente» lleno: con el detalle, cada principio lleva
+        // su casilla y cada hecho del núcleo su chincheta, y ninguno de los dos
+        // salía en la Memoria vacía de las ocho vistas.
+        let mut app = app_con_memorias();
+        app.mem_abierta = Some(format!("u:{}", 930));
+        app.detalle = true;
+        app.principios_l = Some(Ok(vec![lucy_core::principles::Principio {
+            id: 1,
+            nombre: String::new(),
+            regla: "En producción, avisa antes de reiniciar".into(),
+            ambito: None,
+            prioridad: 1,
+            activo: true,
+        }]));
+        app.nucleo_l = Some(Ok(vec![lucy_core::memory::CoreMemoryEntry {
+            id: "n1".into(),
+            section: "environment".into(),
+            key: "dominio".into(),
+            value: "corp.local".into(),
+            pinned: true,
+            created_at: 0,
+            updated_at: 0,
+            decay_score: Some(1.0),
+        }]));
+        fuera.push(("Memoria, desplegada con el detalle".into(), app));
         fuera
     }
 
@@ -1003,28 +1210,43 @@ mod tests {
         // de control de la escala, `H_SM`.
         //
         // SE MIDE LO QUE EGUI LE DA AL LECTOR DE PANTALLA: cada widget que siente
-        // el clic, con su caja. Las asas de redimensionar —el borde de la ventana,
-        // la raya entre paneles— miden 6 px o menos a propósito y egui ensancha
-        // su zona de agarre por su cuenta, así que no cuentan.
+        // el clic, con su caja. Ver `objetivos`, `es_icono` y `pequenos`.
+        //
+        // SIN LA MÁQUINA DEL OPERADOR: Configuración pintada aquí leía el
+        // Credential Manager. Ver `sin_la_maquina`.
         //
         let _t = crate::layout::turno_del_acento();
         let _i = i18n::turno_del_idioma();
         let previo = i18n::lang();
         i18n::set(i18n::Lang::Es);
         let mut malos = Vec::new();
-        for v in View::ALL {
-            let mut app = app_con_dos();
-            app.view = v;
-            for (r, n) in objetivos(&mut app, 1280.0) {
-                let lado = r.width().min(r.height());
-                let icono = n == "Unknown " && r.width().max(r.height()) < 40.0;
-                let suelo = if icono { theme::H_MD } else { theme::H_SM };
-                if lado > 8.0 && lado + 0.5 < suelo {
-                    malos.push(format!("{}: «{n}» {:.0}×{:.0} en ({:.0},{:.0}) (pide {suelo})", v.label(), r.width(), r.height(), r.min.x, r.min.y));
-                }
-            }
+        let mut medidos = std::collections::BTreeMap::new();
+        for (estado, mut app) in estados_a_medir() {
+            let _m = sin_la_maquina(&mut app);
+            let o = objetivos(&mut app, 1280.0);
+            medidos.insert(estado.clone(), o.iter().map(|(_, n, i)| (n.clone(), *i)).collect::<Vec<_>>());
+            malos.extend(pequenos(&o).into_iter().map(|m| format!("{estado}: {m}")));
         }
         i18n::set(previo);
+        // QUE DE VERDAD SE MIDIÓ LO QUE ESTO PROMETE, o la guardia pasaría en
+        // verde sin mirarlo: «Probar» y «Quitar» salen solo con clave guardada,
+        // la casilla sin texto solo en «Avanzado», la tira plegada solo plegada,
+        // las etiquetas solo con el detalle, y los glifos de Terminal, «⋯» y esa
+        // casilla tienen que contar como iconos.
+        let hay = |estado: &str, que: &dyn Fn(&(String, bool)) -> bool, dicho: &str| {
+            let o = &medidos[estado];
+            assert!(o.iter().any(que), "{estado}: no se midió {dicho}: {o:?}");
+        };
+        hay("Configuración", &|(n, _)| n == "Button Probar", "«Probar»");
+        hay("Configuración", &|(n, _)| n == "Button Quitar", "«Quitar»");
+        hay("Configuración", &|(n, _)| n == "Button ↻ Redetectar", "«Redetectar»");
+        hay("Configuración, Avanzado", &|(n, i)| *i && n == "CheckBox ", "la casilla sin texto como icono");
+        hay("Dashboard, Lucy plegada", &|(n, i)| *i && n.contains("Volver a abrir el carril"), "la tira plegada como icono");
+        hay("Memoria, desplegada con el detalle", &|(n, i)| !*i && n == "Button auto", "la etiqueta «auto»");
+        hay("Terminal", &|(n, i)| *i && n == "Button ⌫", "«⌫» como icono");
+        hay("Memoria, desplegada con el detalle", &|(n, i)| *i && n.contains("Más acciones"), "«⋯» como icono");
+        hay("Memoria, desplegada con el detalle", &|(n, i)| *i && n == "Button 📌", "la chincheta como icono");
+        hay("Memoria, desplegada con el detalle", &|(n, i)| *i && n == "CheckBox ", "la casilla del principio como icono");
         malos.sort();
         malos.dedup();
         assert!(malos.is_empty(), "objetivos de clic pequeños:
@@ -1035,63 +1257,106 @@ mod tests {
     /// Recorre la ventana con el tabulador: por cada paso, el widget con el foco
     /// (rol, nombre, caja) y si hay pintado un anillo del acento a su alrededor.
     fn tabula(app: &mut App, pasos: usize) -> Vec<(String, egui::Rect, bool)> {
-        let ctx = egui::Context::default();
-        theme::apply(&ctx);
-        ctx.enable_accesskit();
-        let base = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))),
-            ..Default::default()
-        };
-        for _ in 0..2 {
-            let _ = ctx.run(base.clone(), |ctx| app.fotograma(ctx));
-        }
-        fn anillos(s: &egui::Shape, acc: egui::Color32, fuera: &mut Vec<egui::Rect>) {
-            match s {
-                egui::Shape::Rect(r) if r.stroke.width > 0.0 && r.stroke.color == acc => fuera.push(r.rect),
-                egui::Shape::Circle(c) if c.stroke.width > 0.0 && c.stroke.color == acc => {
-                    fuera.push(egui::Rect::from_center_size(c.center, egui::Vec2::splat(c.radius * 2.0)))
-                }
-                egui::Shape::Vec(v) => v.iter().for_each(|s| anillos(s, acc, fuera)),
-                _ => {}
+        let t = Tabulador::nuevo(app);
+        (0..pasos).filter_map(|_| t.paso(app, false)).map(|p| (p.nombre, p.caja, p.visto)).collect()
+    }
+
+    /// Una parada del tabulador: lo que tiene el foco cuando se asienta, si
+    /// lleva anillo, y cuántos tabuladores de más metió la app para llegar.
+    struct Parada {
+        nombre: String,
+        caja: egui::Rect,
+        visto: bool,
+        saltos: usize,
+    }
+
+    /// Un contexto de egui con la ventana ya pintada, al que se le pulsa el
+    /// tabulador una vez por `paso`, en el sentido que se pida.
+    struct Tabulador {
+        ctx: egui::Context,
+        base: egui::RawInput,
+    }
+
+    impl Tabulador {
+        fn nuevo(app: &mut App) -> Self {
+            let ctx = egui::Context::default();
+            theme::apply(&ctx);
+            ctx.enable_accesskit();
+            let base = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))),
+                ..Default::default()
+            };
+            for _ in 0..2 {
+                let _ = ctx.run(base.clone(), |ctx| app.fotograma(ctx));
             }
+            Tabulador { ctx, base }
         }
-        let mut fuera = Vec::new();
-        for _ in 0..pasos {
-            let mut input = base.clone();
+
+        /// Un tabulador de la persona (con Mayús si `atras`) y los fotogramas
+        /// que hagan falta hasta que el foco se asienta.
+        ///
+        /// EL GANCHO EN TODOS LOS FOTOGRAMAS, como eframe, que llama a
+        /// `raw_input_hook` en cada `update`. La primera versión metía entre dos
+        /// saltos un fotograma sin él, ése tiraba el tabulador de más que la app
+        /// había pedido de nuevo, y la app que se saltaba el control de detrás
+        /// de cada superficie pasaba en verde (revisión final, hallazgo 1).
+        ///
+        /// MAYÚS SOLO EN EL FOTOGRAMA DE LA PULSACIÓN: lo que haría quien la
+        /// suelta enseguida. Hacia atrás el foco llega a la superficie un
+        /// fotograma después, y el salto tiene que seguir yendo hacia atrás.
+        fn paso(&self, app: &mut App, atras: bool) -> Option<Parada> {
+            fn anillos(s: &egui::Shape, acc: egui::Color32, fuera: &mut Vec<egui::Rect>) {
+                match s {
+                    egui::Shape::Rect(r) if r.stroke.width > 0.0 && r.stroke.color == acc => fuera.push(r.rect),
+                    egui::Shape::Circle(c) if c.stroke.width > 0.0 && c.stroke.color == acc => {
+                        fuera.push(egui::Rect::from_center_size(c.center, egui::Vec2::splat(c.radius * 2.0)))
+                    }
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| anillos(s, acc, fuera)),
+                    _ => {}
+                }
+            }
+            let mut input = self.base.clone();
+            input.modifiers.shift = atras;
             input.events.push(egui::Event::Key {
                 key: egui::Key::Tab,
                 physical_key: None,
                 pressed: true,
                 repeat: false,
-                modifiers: egui::Modifiers::NONE,
+                modifiers: egui::Modifiers { shift: atras, ..Default::default() },
             });
             app.antes_del_fotograma(&mut input);
-            let _ = ctx.run(input, |ctx| app.fotograma(ctx));
-            // Fotogramas sin teclas hasta que el foco se asienta —lo que haría
-            // eframe, que vuelve a pintar mientras alguien lo pida—: el anillo
-            // se pinta con el foco ya puesto.
-            let mut salida = ctx.run(base.clone(), |ctx| app.fotograma(ctx));
-            for _ in 0..40 {
-                let mut i = base.clone();
+            let mut salida = self.ctx.run(input, |ctx| app.fotograma(ctx));
+            // Fotogramas sin teclas de la persona hasta que el foco se asienta
+            // —lo que haría eframe, que vuelve a pintar mientras alguien lo
+            // pida—: DOS SEGUIDOS sin tabulador de más, porque el que sigue a
+            // uno con salto todavía no mira (`salta_lo_que_no_es_un_control`).
+            let mut saltos = 0;
+            let mut quietos = 0;
+            for _ in 0..80 {
+                let mut i = self.base.clone();
                 app.antes_del_fotograma(&mut i);
                 if i.events.is_empty() {
+                    quietos += 1;
+                } else {
+                    saltos += 1;
+                    quietos = 0;
+                }
+                salida = self.ctx.run(i, |ctx| app.fotograma(ctx));
+                if quietos >= 2 {
                     break;
                 }
-                let _ = ctx.run(i, |ctx| app.fotograma(ctx));
-                salida = ctx.run(base.clone(), |ctx| app.fotograma(ctx));
             }
-            let Some(arbol) = salida.platform_output.accesskit_update else { continue };
-            let Some((_, n)) = arbol.nodes.iter().find(|(id, _)| *id == arbol.focus) else { continue };
-            let Some(b) = n.bounds() else { continue };
+            let arbol = salida.platform_output.accesskit_update?;
+            let (_, n) = arbol.nodes.iter().find(|(id, _)| *id == arbol.focus)?;
+            let b = n.bounds()?;
             let r = egui::Rect::from_min_max(egui::pos2(b.x0 as f32, b.y0 as f32), egui::pos2(b.x1 as f32, b.y1 as f32));
             let mut rs = Vec::new();
             for cs in &salida.shapes {
                 anillos(&cs.shape, theme::acc(), &mut rs);
             }
             let visto = rs.iter().any(|a| a.expand(4.0).contains_rect(r) && r.expand(4.0).contains_rect(*a));
-            fuera.push((format!("{:?} {}", n.role(), n.name().unwrap_or_default()), r, visto));
+            Some(Parada { nombre: format!("{:?} {}", n.role(), n.name().unwrap_or_default()), caja: r, visto, saltos })
         }
-        fuera
     }
 
     #[test]
@@ -1119,6 +1384,9 @@ mod tests {
                 app.tabs[0].log.push(ChatMsg::new(i % 2 == 0, "Una línea de la conversación que ocupa su sitio.".into()));
             }
             app.view = v;
+            // Sin la máquina del operador: Configuración pintada aquí leía el
+            // Credential Manager. Ver `sin_la_maquina`.
+            let _m = sin_la_maquina(&mut app);
             let pasos = tabula(&mut app, 50);
             assert!(pasos.len() > 10, "{}: el tabulador no recorre nada", v.label());
             for (n, r, visto) in pasos {
@@ -1229,29 +1497,24 @@ mod tests {
         let _i = i18n::turno_del_idioma();
         let previo = i18n::lang();
         i18n::set(i18n::Lang::Es);
-        let mut malos = Vec::new();
         let mut app = app_con_memorias();
+        // Sin la máquina del operador, como las guardias de arriba.
+        let _m = sin_la_maquina(&mut app);
         let o = objetivos(&mut app, 1280.0);
-        for (r, n) in &o {
-            let lado = r.width().min(r.height());
-            let icono = n == "Unknown " && r.width().max(r.height()) < 40.0;
-            let suelo = if icono { theme::H_MD } else { theme::H_SM };
-            if lado > 8.0 && lado + 0.5 < suelo {
-                malos.push(format!("«{n}» {:.0}×{:.0} (pide {suelo})", r.width(), r.height()));
-            }
-        }
+        let mut malos = pequenos(&o);
         // Y que de verdad se recorrieron filas, o esto pasaría en verde vacío.
-        let filas = o.iter().filter(|(_, n)| n.contains("verifrica si mi sistema")).count();
+        let filas = o.iter().filter(|(_, n, _)| n.contains("verifrica si mi sistema")).count();
         // «⋯» SOLO CON LA FILA A MANO: sin el ratón encima, sin foco y sin
         // desplegar, ninguna fila lo pinta. Si saliera siempre serían cien
         // botones iguales a la derecha de la lista.
-        assert!(!o.iter().any(|(_, n)| n.contains("Más acciones")), "«⋯» sale en filas que nadie toca");
+        assert!(!o.iter().any(|(_, n, _)| n.contains("Más acciones")), "«⋯» sale en filas que nadie toca");
         // CON UNA FILA DESPLEGADA, que es el camino del teclado hasta «⋯»: Intro
         // la despliega y el tabulador sigue a su «⋯». Con la fila solo enfocada
         // no se llega —en el fotograma del tabulador el foco ya se ha ido de la
         // fila y «⋯» no se pinta—, y la siguiente parada es la fila de debajo.
         let mut app = app_con_memorias();
         app.mem_abierta = Some(format!("u:{}", 930));
+        let _m = sin_la_maquina(&mut app);
         let pasos = tabula(&mut app, 50);
         i18n::set(previo);
         for (n, r, visto) in &pasos {
@@ -1297,14 +1560,20 @@ mod tests {
         let _i = i18n::turno_del_idioma();
         let previo = i18n::lang();
         i18n::set(i18n::Lang::Es);
-        for v in View::ALL {
-            let mut app = app_con_dos();
-            app.view = v;
+        for (estado, mut app) in estados_a_medir() {
+            let _m = sin_la_maquina(&mut app);
             let o = objetivos(&mut app, 1280.0);
-            let chicos: Vec<_> = o.iter().filter(|(r, _)| r.width().min(r.height()) < 24.0).collect();
-            println!("{:<14} {:>3} objetivos, {:>3} de menos de 24", v.label(), o.len(), chicos.len());
-            for (r, n) in chicos {
-                println!("      {:>5.1} x {:<5.1} en ({:>6.1},{:>6.1})  «{}»", r.width(), r.height(), r.min.x, r.min.y, n);
+            let chicos: Vec<_> = o
+                .iter()
+                .filter(|(r, _, i)| {
+                    let lado = r.width().min(r.height());
+                    lado > 8.0 && lado + 0.5 < if *i { theme::H_MD } else { theme::H_SM }
+                })
+                .collect();
+            println!("{estado:<36} {:>3} objetivos, {:>3} por debajo de su suelo", o.len(), chicos.len());
+            for (r, n, i) in o.iter() {
+                let marca = if chicos.iter().any(|(c, m, _)| c == r && m == n) { "!!" } else { "  " };
+                println!("   {marca} {:>5.1} x {:<5.1} en ({:>6.1},{:>6.1}) {} «{}»", r.width(), r.height(), r.min.x, r.min.y, if *i { "icono" } else { "     " }, n);
             }
         }
         i18n::set(previo);
