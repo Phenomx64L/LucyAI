@@ -246,7 +246,11 @@ La revisión encontró siete fallos, todos arreglados con su prueba:
 ### Feat — la cara, fase 4: la primera vez y el silencio
 
 El plan de la auditoría UI/UX pedía cuatro cosas para esta fase. Están las cuatro,
-y cada una se midió antes de cambiarla.
+pero solo tres se midieron antes de cambiarlas: los dos globos del primer minuto, lo
+que medían los objetivos de clic y las paradas del tabulador. **La primera vez no se
+midió.** El plan le ponía una métrica, «pasos hasta la primera orden», y no se tomó
+ni antes ni después: no hay recuento, ni prueba, ni cifra. El camino se juzgó
+leyéndolo, y queda pendiente contarlo desde una instalación limpia.
 
 **Abrir Lucy no son dos alarmas** (hallazgo E1). En el primer minuto el vigilante
 lanzaba un globo de Windows por cada cosa que encontraba, y lo que encuentra nada más
@@ -259,6 +263,10 @@ primeros minutos:
   de golpe. Lo que aparece después sí lleva su globo.
 - En el núcleo es una variante y no un cambio de firma: `watch::pasada_con` y
   `pasada_remota_con` reciben si lo dicho lleva globo. Las de siempre siguen igual.
+- Lo que se prueba es la regla —qué lleva globo según cuándo se encontró—, no un
+  recuento de globos en un arranque de verdad. Basta porque el vigilante es el único
+  que los lanza, pero el «de 2 a 0» del plan es la medida de antes y la regla de
+  después, no dos recuentos.
 
 **La primera vez** (hallazgo E2). El modelo de fábrica es de Gemini, así que quien
 instalaba Lucy escribía una orden que no podía contestar nadie, y la clave se pegaba
