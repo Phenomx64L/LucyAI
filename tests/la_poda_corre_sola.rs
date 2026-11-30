@@ -24,6 +24,9 @@ fn turno() -> std::sync::MutexGuard<'static, ()> {
 }
 
 fn con_base() {
+    // Usa `notify::`, así que apaga los globos como todas: ver
+    // `notify::sin_globos` y la guardia que lo exige.
+    lucy_core::notify::sin_globos();
     static UNA_VEZ: std::sync::Once = std::sync::Once::new();
     UNA_VEZ.call_once(|| {
         let d: PathBuf = std::env::temp_dir().join(format!(

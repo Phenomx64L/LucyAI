@@ -176,9 +176,34 @@ pub struct Registrado {
     pub clave: String,
     /// `true` si el toast salió. `false` = está solo en el registro.
     pub enseñado: bool,
-    /// Por qué no se pudo enseñar. Vacío si salió.
+    /// Por qué no se pudo enseñar. Vacío si salió. `CALLADO_AL_ARRANCAR` si no
+    /// se intentó a propósito: ver `se_callo`.
     pub motivo: String,
     pub visto: bool,
+}
+
+/// El `motivo` de un aviso que se apuntó SIN GLOBO A PROPÓSITO, por el silencio
+/// del arranque. Ver `apunta`.
+pub const CALLADO_AL_ARRANCAR: &str = "callado al arrancar";
+
+impl Registrado {
+    /// El globo no salió porque se calló a propósito: no es un fallo.
+    ///
+    /// EN EL DATO Y NO EN LA VISTA. `apunta` dejaba la fila con `enseñado = 0` y
+    /// el motivo vacío —los DEFAULT del esquema—, que es exactamente como queda
+    /// un globo que falló sin decir por qué. La bandeja de Configuración y el
+    /// texto del ticket leían las dos cosas igual, y cada aviso encontrado en los
+    /// dos primeros minutos salía como «el globo no llegó: —», en ámbar y en el
+    /// portapapeles. El núcleo decía «callado» con un cero y el shell leía
+    /// «falló».
+    pub fn se_callo(&self) -> bool {
+        !self.enseñado && self.motivo == CALLADO_AL_ARRANCAR
+    }
+
+    /// Se intentó enseñar y no salió: lo que merece el «el globo no llegó».
+    pub fn fallo_el_globo(&self) -> bool {
+        !self.enseñado && !self.se_callo()
+    }
 }
 
 pub fn ensure_schema() -> Result<(), String> {
@@ -253,23 +278,32 @@ pub fn envia(a: &Aviso) -> Entrega {
 /// antes de abrirla. Lo que se encuentra al abrir se cuenta en la pantalla —la
 /// franja «Atención» del tablero—, no con globos. Quien decide cuándo callar es el
 /// shell (`watch::manda_con`).
+///
+/// LA FILA DICE QUE SE CALLÓ, con `CALLADO_AL_ARRANCAR` en el motivo y en el
+/// mismo INSERT. Sin él quedaba igual que un globo fallido —ver
+/// `Registrado::se_callo`— y la bandeja lo pintaba como tal.
 pub fn apunta(a: &Aviso) -> Result<i64, String> {
-    anota(a)
+    anota_con(a, CALLADO_AL_ARRANCAR)
 }
 
 fn anota(a: &Aviso) -> Result<i64, String> {
+    anota_con(a, "")
+}
+
+fn anota_con(a: &Aviso, motivo: &str) -> Result<i64, String> {
     ensure_schema()?;
     crate::with_db(|c| {
         c.execute(
-            "INSERT INTO avisos (ts, titulo, cuerpo, nivel, equipo, clave)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO avisos (ts, titulo, cuerpo, nivel, equipo, clave, motivo)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             rusqlite::params![
                 ahora(),
                 a.titulo,
                 a.cuerpo,
                 a_num(a.nivel),
                 a.equipo,
-                a.clave
+                a.clave,
+                motivo
             ],
         )
         .map_err(|e| format!("notify: anotar: {e}"))?;
@@ -792,9 +826,57 @@ pub fn build_toast(a: &Aviso) -> String {
 }
 
 
+// ── El cerrojo de las pruebas ───────────────────────────────────────────────
+
+/// El motivo con que se queda un aviso cuyo globo apagó `sin_globos`.
+pub const GLOBOS_APAGADOS: &str = "globos apagados en este proceso";
+
+static SIN_GLOBOS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Apaga los globos de Windows para el resto del proceso: `enseña` devuelve
+/// `NoSePudo(GLOBOS_APAGADOS)` sin lanzar PowerShell, y el aviso se anota igual.
+///
+/// PARA LAS PRUEBAS, que corren en la sesión del operador. El comentario de
+/// `tests/canal_de_avisos.rs` decía «en los tests no hay escritorio interactivo»
+/// y no era verdad: `cargo test` lanzaba toasts reales con el AUMID de Lucy. El
+/// 28-nov había diecinueve en el centro de notificaciones de esta máquina, en
+/// tandas de cuatro, y uno era «Disco C:\ casi lleno — C:\ al 75 %», la foto
+/// inventada de `umbrales_del_vigilante`. Un aviso crítico falso que no se
+/// distingue de uno real gasta justo la confianza que este módulo protege.
+///
+/// UN CERROJO Y NO `cfg(test)`, porque una prueba de `tests/` enlaza la
+/// biblioteca compilada sin él. Las pruebas de dentro de la biblioteca no lo
+/// necesitan: `globos_apagados` ya mira `cfg!(test)`. Y una guardia de este módulo
+/// tira la batería si un fichero de `tests/` usa `notify::` o `watch::` sin
+/// llamarlo.
+#[doc(hidden)]
+pub fn sin_globos() {
+    SIN_GLOBOS.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+fn globos_apagados() -> bool {
+    cfg!(test) || cerrojo_puesto()
+}
+
+fn cerrojo_puesto() -> bool {
+    SIN_GLOBOS.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 #[cfg(windows)]
 fn enseña(a: &Aviso) -> Entrega {
-    match crate::shell::run_powershell_utf8(&build_toast(a)) {
+    enseña_con(a, crate::shell::run_powershell_utf8)
+}
+
+/// `enseña` con quien lanza el PowerShell DADO, para que la prueba del cerrojo
+/// pueda pasarle uno que revienta. Así, si alguien quita la comprobación, la
+/// prueba cae SIN que salga un globo: con el lanzador de verdad, comprobar el
+/// cerrojo era lanzar el toast que la prueba existe para impedir.
+#[cfg(windows)]
+fn enseña_con(a: &Aviso, lanza: impl FnOnce(&str) -> Result<(String, String, bool), String>) -> Entrega {
+    if globos_apagados() {
+        return Entrega::NoSePudo(GLOBOS_APAGADOS.into());
+    }
+    match lanza(&build_toast(a)) {
         Ok((_, _, true)) => Entrega::Intentado,
         Ok((_, err, false)) => Entrega::NoSePudo(recorta(&err)),
         Err(e) => Entrega::NoSePudo(recorta(&e)),
@@ -805,6 +887,11 @@ fn enseña(a: &Aviso) -> Entrega {
 /// queda anotado igual y `sin_ver` lo devuelve.
 #[cfg(not(windows))]
 fn enseña(_a: &Aviso) -> Entrega {
+    // El mismo motivo que en Windows con el cerrojo puesto: una prueba que lo
+    // afirme no puede pasar solo en una de las dos plataformas.
+    if globos_apagados() {
+        return Entrega::NoSePudo(GLOBOS_APAGADOS.into());
+    }
     Entrega::NoSePudo("este sistema no tiene notificaciones de Windows".into())
 }
 
@@ -980,6 +1067,61 @@ fn recorta(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn en_las_pruebas_de_la_biblioteca_no_sale_ningun_globo() {
+        // `cfg!(test)` en `globos_apagados`: sin él, cualquier prueba de aquí
+        // dentro que llegara a `envia` lanzaría un toast real en la sesión de
+        // quien corre `cargo test`. Con un lanzador que revienta: si la
+        // comprobación se quita, la prueba cae aquí y el globo no sale.
+        let e = enseña_con(&Aviso::nuevo("Prueba", "no debería verse"), |_| {
+            panic!("enseña lanzó el PowerShell del globo")
+        });
+        assert_eq!(e, Entrega::NoSePudo(GLOBOS_APAGADOS.into()));
+    }
+
+    #[test]
+    fn el_cerrojo_de_las_pruebas_de_fuera_se_queda_puesto() {
+        // Lo que llaman las de `tests/`, que no ven `cfg(test)`: si `sin_globos`
+        // no dejara nada puesto, la guardia de abajo vería la llamada en cada
+        // fichero y los globos saldrían igual.
+        sin_globos();
+        assert!(cerrojo_puesto(), "sin_globos no apagó nada");
+    }
+
+    #[test]
+    fn ninguna_prueba_de_fuera_toca_el_canal_sin_apagar_los_globos() {
+        // LAS DE `tests/` NO VEN `cfg(test)`: enlazan la biblioteca normal, y por
+        // eso `canal_de_avisos` y `umbrales_del_vigilante` llenaban el centro de
+        // notificaciones del operador. Cada fichero que use `notify::` o
+        // `watch::` tiene que llamar a `sin_globos()`. La regla es de grano
+        // grueso a propósito: mirar solo `envia(` dejaría pasar el camino de
+        // mañana —`watch::pasada`, `manda`, `diagnostico`— que acaba en el mismo
+        // PowerShell.
+        //
+        // Lee `tests/` y no `src/`: este fichero contiene las agujas, y una
+        // guardia que casa con sus propios literales no guarda nada.
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+        let mut vistos = 0;
+        let mut sin_cerrojo = Vec::new();
+        for e in std::fs::read_dir(&dir).expect("no se pudo leer tests/") {
+            let p = e.expect("entrada de tests/").path();
+            if p.extension().and_then(|x| x.to_str()) != Some("rs") {
+                continue;
+            }
+            let t = std::fs::read_to_string(&p).expect("leer una prueba");
+            if t.contains("notify::") || t.contains("watch::") {
+                vistos += 1;
+                if !t.contains("sin_globos()") {
+                    sin_cerrojo.push(p.file_name().unwrap().to_string_lossy().to_string());
+                }
+            }
+        }
+        // Sin esto, mover `tests/` de sitio la dejaría en verde mirando cero ficheros.
+        assert!(vistos >= 2, "la guardia no encontró las pruebas del canal: {vistos}");
+        assert!(sin_cerrojo.is_empty(), "lanzan globos de verdad: {sin_cerrojo:?}");
+    }
 
     #[test]
     fn el_escapado_no_deja_romper_el_xml() {

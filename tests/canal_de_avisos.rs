@@ -13,6 +13,11 @@ use lucy_core::notify::{self, Aviso};
 use lucy_core::thresholds::Nivel;
 
 fn arranca() {
+    // ANTES QUE NADA, LOS GLOBOS FUERA. `cargo test` corre en la sesión del
+    // operador y `envia` lanzaba toasts de verdad: el 28-nov había diecinueve
+    // en su centro de notificaciones, todos de esta batería. Ver
+    // `notify::sin_globos`.
+    notify::sin_globos();
     static UNA_VEZ: std::sync::Once = std::sync::Once::new();
     UNA_VEZ.call_once(|| {
         let p = std::env::temp_dir().join(format!(
@@ -47,14 +52,19 @@ fn el_registro_de_avisos() {
     // indistinguibles. La primera vez que pasara lo segundo, el operador
     // dejaría de fiarse del vigilante entero.
     //
-    // En los tests no hay escritorio interactivo, así que esto es justamente el
-    // caso malo: se llama a `envia` y el aviso tiene que estar igual.
+    // Con los globos apagados —`arranca`—, esto es justamente el caso malo: se
+    // llama a `envia`, el globo no sale, y el aviso tiene que estar igual. (Aquí
+    // ponía «en los tests no hay escritorio interactivo», y sí lo había: era la
+    // sesión del operador, y el globo le llegaba.)
     let e = notify::envia(
         &Aviso::nuevo("Disco casi lleno", "C: al 94 %, subiendo desde el martes")
             .con_nivel(Nivel::Critico)
             .con_clave("disco:C:"),
     );
-    let _ = e; // lo que diga la entrega da igual: el aviso tiene que estar
+    // Y SE DICE POR QUÉ NO SALIÓ: la fila lleva el motivo del cerrojo, no un
+    // hueco. Si esto cae, o el cerrojo no actuó —y el globo salió de verdad—
+    // o la entrega dejó de anotarse.
+    assert_eq!(e, notify::Entrega::NoSePudo(notify::GLOBOS_APAGADOS.into()), "el globo se intentó");
 
     assert_eq!(notify::cuantos_sin_ver(), 1, "el aviso no se anotó");
     let v = notify::sin_ver(10);
@@ -127,4 +137,31 @@ fn el_registro_de_avisos() {
 
     notify::marca_vistos(&[pendientes[1].id]).expect("marcar");
     assert_eq!(notify::cuantos_sin_ver(), 0);
+
+    // ── LO CALLADO A PROPÓSITO NO ES UN GLOBO QUE FALLÓ ─────────────────────
+    //
+    // `apunta` es el silencio del arranque: el aviso va a la bandeja sin globo.
+    // Dejaba la fila con `enseñado = 0` y el motivo vacío, igual que un globo
+    // que falló sin decir por qué, y la bandeja de Configuración y el ticket la
+    // pintaban como «el globo no llegó: —». Lo distingue el dato, no la vista.
+    let id = notify::apunta(
+        &Aviso::nuevo("Disco casi lleno", "estaba así al abrir Lucy").con_clave("disco:D:"),
+    )
+    .expect("apuntar");
+    let v = notify::sin_ver(10);
+    let callado = v.iter().find(|r| r.id == id).expect("lo apuntado no está en la bandeja");
+    assert!(!callado.enseñado, "sin globo no puede constar como enseñado");
+    assert_eq!(callado.motivo, notify::CALLADO_AL_ARRANCAR);
+    assert!(callado.se_callo(), "lo callado no consta como callado");
+    assert!(!callado.fallo_el_globo(), "lo callado sale como un globo que falló");
+
+    // Y al revés: lo que `envia` intentó y no salió sigue siendo un fallo, con
+    // su motivo. Si `se_callo` mirara solo `enseñado`, esto caería.
+    notify::envia(&Aviso::nuevo("Servicio caído", "Spooler").con_clave("svc:spooler"));
+    let fallido = notify::sin_ver(10)
+        .into_iter()
+        .find(|r| r.clave == "svc:spooler")
+        .expect("lo enviado no está en la bandeja");
+    assert!(fallido.fallo_el_globo(), "un globo que no salió dejó de contar como fallo");
+    assert!(!fallido.se_callo());
 }

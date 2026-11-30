@@ -35,6 +35,10 @@ fn turno() -> std::sync::MutexGuard<'static, ()> {
 }
 
 fn con_base() {
+    // `watch::pasada` termina en `notify::envia`, y con la foto inventada de
+    // abajo eso era un «Disco C:\ casi lleno» falso en el centro de
+    // notificaciones del operador cada vez que corría esta prueba.
+    lucy_core::notify::sin_globos();
     static UNA_VEZ: std::sync::Once = std::sync::Once::new();
     UNA_VEZ.call_once(|| {
         let d: PathBuf = std::env::temp_dir().join(format!(
@@ -121,4 +125,72 @@ fn bajar_el_umbral_en_el_panel_cambia_lo_que_avisa_el_vigilante() {
         habla_del_disco(&lucy_core::watch::pasada(&foto, None, 2_000)),
         "el vigilante ignoró el umbral que el operador acababa de guardar"
     );
+}
+
+/// Las filas del disco que hay en la bandeja.
+fn filas_del_disco() -> Vec<lucy_core::notify::Registrado> {
+    lucy_core::notify::sin_ver(50).into_iter().filter(|r| r.clave.contains("disco")).collect()
+}
+
+fn vacia_la_bandeja() {
+    lucy_core::with_db(|c| {
+        c.execute("DELETE FROM avisos", []).map_err(|e| e.to_string())?;
+        Ok(())
+    })
+    .expect("vaciar avisos");
+}
+
+#[test]
+fn sin_globo_el_aviso_se_apunta_callado_y_cuenta_como_dicho() {
+    // EL SILENCIO DEL ARRANQUE, EN EL NÚCLEO. El shell pasa `globos = false` los
+    // dos primeros minutos y `manda_con` elige entre `notify::envia` y
+    // `notify::apunta`. Nada probaba esa rama: con `if globos` cambiado por
+    // `if true`, abrir Lucy volvía a ser dos notificaciones en el primer minuto
+    // —el hallazgo E1— y la batería entera seguía en verde.
+    //
+    // Se distingue por la FILA, que es lo que la bandeja enseña: lo apuntado
+    // lleva `CALLADO_AL_ARRANCAR`; lo enviado, el motivo con que no salió el
+    // globo (aquí `GLOBOS_APAGADOS`, el cerrojo de `con_base`: con él la rama
+    // del globo se ejercita sin lanzar ninguno).
+    let _t = turno();
+    con_base();
+    lucy_core::thresholds::guarda(
+        lucy_core::thresholds::LOCAL,
+        &lucy_core::thresholds::Umbrales::default(),
+    )
+    .expect("guardar los de fábrica");
+    // Al 97 % salta con cualquier corte de fábrica.
+    let foto = con_disco_al(97.0);
+    let t0 = lucy_core::notify::ahora_epoch();
+
+    // ── SIN GLOBO: SE APUNTA, Y CONSTA QUE SE CALLÓ ─────────────────────────
+    lucy_core::watch::olvida_la_sesion();
+    vacia_la_bandeja();
+    assert!(
+        habla_del_disco(&lucy_core::watch::pasada_con(&foto, None, t0, false)),
+        "un disco al 97 % no es noticia"
+    );
+    let f = filas_del_disco();
+    assert_eq!(f.len(), 1, "lo callado no se apuntó: {f:?}");
+    assert!(f[0].se_callo(), "sin globo, la fila no dice que se calló: {:?}", f[0].motivo);
+
+    // ── Y CUENTA COMO DICHO: AL ACABAR EL SILENCIO NO SALTA DE GOLPE ────────
+    //
+    // Un minuto después y ya con globos, lo mismo no se vuelve a decir. Si lo
+    // callado no contara, al cumplirse los dos minutos saldrían de una vez todos
+    // los globos que el silencio se había ahorrado.
+    assert!(
+        !habla_del_disco(&lucy_core::watch::pasada_con(&foto, None, t0 + 60, true)),
+        "al acabar el silencio se repitió lo que ya estaba en la bandeja"
+    );
+    assert_eq!(filas_del_disco().len(), 1, "lo callado se volvió a mandar");
+
+    // ── CON GLOBO: SE INTENTA ENSEÑAR, Y NO CONSTA COMO CALLADO ─────────────
+    lucy_core::watch::olvida_la_sesion();
+    vacia_la_bandeja();
+    assert!(habla_del_disco(&lucy_core::watch::pasada_con(&foto, None, t0, true)));
+    let f = filas_del_disco();
+    assert_eq!(f.len(), 1, "lo dicho con globo no se anotó: {f:?}");
+    assert!(!f[0].se_callo(), "con globo, la fila dice que se calló");
+    assert_eq!(f[0].motivo, lucy_core::notify::GLOBOS_APAGADOS, "no se intentó enseñar");
 }

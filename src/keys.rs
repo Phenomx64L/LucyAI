@@ -34,7 +34,20 @@ pub const PROVIDERS: &[(&str, &str, &str)] = &[
     ("nvidia", "NVIDIA NIM", "build.nvidia.com"),
 ];
 
+/// Lo que contesta `entry` dentro de las pruebas de la biblioteca.
+const SIN_ALMACEN_EN_PRUEBAS: &str = "en las pruebas no se abre el almacén de credenciales";
+
 fn entry(provider: &str) -> Result<keyring::Entry, String> {
+    // EN LAS PRUEBAS NO HAY ALMACÉN. `la_pista_no_permite_reconstruir_la_clave`
+    // hacía un `set` de verdad contra el Credential Manager del operador, con el
+    // servicio `LucySysAdmin`, y el `delete` iba al final: si el `hint` o un
+    // `assert` caían, la credencial falsa se quedaba allí. Y aunque saliera bien,
+    // cada `cargo test` escribía y borraba en el almacén de quien lo corría. Lo
+    // que se prueba de este módulo —la pista, el borrado de lo que no está— son
+    // cálculos, y van aparte (`pista_de`, `borrado`) para probarlos sin él.
+    if cfg!(test) {
+        return Err(SIN_ALMACEN_EN_PRUEBAS.into());
+    }
     keyring::Entry::new(SERVICE, &format!("{provider}_api_key"))
         .map_err(|e| format!("No se pudo abrir el almacén de credenciales: {e}"))
 }
@@ -66,7 +79,13 @@ pub fn set(provider: &str, key: &str) -> Result<(), String> {
 /// Que no hubiera ninguna NO es un error: el operador quería que no la hubiera,
 /// y ese es el estado en el que queda.
 pub fn delete(provider: &str) -> Result<(), String> {
-    match entry(provider)?.delete_password() {
+    borrado(entry(provider)?.delete_password())
+}
+
+/// Lo que dice `delete` según lo que contestó el almacén. Aparte para probar que
+/// «no estaba» es un éxito sin tener que borrar nada de verdad.
+fn borrado(r: Result<(), keyring::Error>) -> Result<(), String> {
+    match r {
         Ok(()) => Ok(()),
         Err(keyring::Error::NoEntry) => Ok(()),
         Err(e) => Err(format!("No se pudo borrar la clave: {e}")),
@@ -81,12 +100,17 @@ pub fn delete(provider: &str) -> Result<(), String> {
 /// como se acaba con una clave en una captura de pantalla.
 pub fn hint(provider: &str) -> Option<String> {
     let v = entry(provider).ok()?.get_password().ok()?;
+    Some(pista_de(&v))
+}
+
+/// La pista de una clave ya leída: el cálculo de `hint`, sin el almacén.
+fn pista_de(v: &str) -> String {
     let n = v.chars().count();
     if n < 8 {
         // Demasiado corta para enseñar un trozo sin enseñarla casi entera.
-        return Some("••••".into());
+        return "••••".into();
     }
-    Some(format!("••••{}", v.chars().skip(n - 4).collect::<String>()))
+    format!("••••{}", v.chars().skip(n - 4).collect::<String>())
 }
 
 /// Qué dijo el proveedor cuando se le preguntó si la clave sirve.
@@ -219,19 +243,37 @@ mod tests {
     fn la_pista_no_permite_reconstruir_la_clave() {
         // Cuatro caracteres distinguen la de producción de la de pruebas y no
         // sirven para nada más, que es exactamente lo que se busca.
-        let p = "proveedor_de_prueba_pista";
-        if set(p, "sk-ant-0123456789ABCD").is_ok() {
-            let h = hint(p).unwrap();
-            assert_eq!(h, "••••ABCD");
-            assert!(!h.contains("sk-ant"), "enseña el principio de la clave");
-            let _ = delete(p);
-        }
+        //
+        // Sobre `pista_de` y no con `set` + `hint`: eso escribía en el
+        // Credential Manager del operador, y además pasaba en verde SIN COMPROBAR
+        // NADA si el almacén no contestaba (`if set(..).is_ok()`).
+        let h = pista_de("sk-ant-0123456789ABCD");
+        assert_eq!(h, "••••ABCD");
+        assert!(!h.contains("sk-ant"), "enseña el principio de la clave");
+        // Con menos de ocho, cuatro caracteres serían media clave.
+        assert_eq!(pista_de("sk-1234"), "••••");
+        assert_eq!(pista_de("sk-12345"), "••••2345");
     }
 
     #[test]
     fn borrar_lo_que_no_esta_no_es_un_error() {
         // El operador quería que no hubiera clave, y ese es el estado en el que
-        // queda. Un error aquí obligaría a distinguir dos éxitos.
-        assert!(delete("proveedor_que_no_existe_jamas").is_ok());
+        // queda. Un error aquí obligaría a distinguir dos éxitos. Sobre lo que
+        // contesta el almacén y no borrando de verdad: ver `entry`.
+        assert!(borrado(Err(keyring::Error::NoEntry)).is_ok());
+        assert!(borrado(Ok(())).is_ok());
+        // Y lo que sí es un fallo se dice.
+        assert!(borrado(Err(keyring::Error::Invalid("x".into(), "y".into()))).is_err());
+    }
+
+    #[test]
+    fn en_las_pruebas_no_se_abre_el_almacen() {
+        // `entry` es la única puerta al Credential Manager de este módulo. Si
+        // abriera de verdad, cualquier prueba que llegue a `set`, `has` o `hint`
+        // escribiría o leería en el almacén de quien corre `cargo test`. Se
+        // comprueba en `entry` y no llamando a `set`: con el cerrojo quitado,
+        // comprobarlo así sería escribir la credencial que esto impide.
+        // (`Entry::new` no toca el almacén: solo arma el nombre.)
+        assert_eq!(entry("proveedor_de_prueba").err().as_deref(), Some(SIN_ALMACEN_EN_PRUEBAS));
     }
 }
