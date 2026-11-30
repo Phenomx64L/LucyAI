@@ -133,6 +133,10 @@ fn filas_del_disco() -> Vec<lucy_core::notify::Registrado> {
 }
 
 fn vacia_la_bandeja() {
+    // La tabla la crea `notify` al usarla, no el esquema: sin esto, corrida
+    // sola, la prueba caía aquí, y una mutación de `manda_con` parecía cazada
+    // cuando la prueba no había llegado a mirar.
+    lucy_core::notify::ensure_schema().expect("la tabla de avisos");
     lucy_core::with_db(|c| {
         c.execute("DELETE FROM avisos", []).map_err(|e| e.to_string())?;
         Ok(())
