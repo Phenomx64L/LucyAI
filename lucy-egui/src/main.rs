@@ -491,10 +491,14 @@ impl View {
                  que tengas dados de alta."
             }
             View::TerminalIa => {
+                // NINGUNA PANTALLA LA PINTA —no hay `titulo_modulo` de esta
+                // vista—, pero se corrige igual: tras las fases 2 y 3 las
+                // conversaciones viven en el lateral y no en pestañas, y el «Log
+                // Viewer» se llama Registro.
                 "Pídele las cosas en español y Lucy propone el comando, lo ejecuta si lo \
-                 apruebas y te cuenta qué salió. Cada pestaña es una conversación aparte, \
-                 con su propio plan y su propia traza. Todo lo que ejecuta queda anotado \
-                 en el Log Viewer."
+                 apruebas y te cuenta qué salió. Cada conversación del lateral lleva su \
+                 propio plan y su propia traza. Todo lo que ejecuta queda anotado en el \
+                 Registro."
             }
             View::NexShell => {
                 "Una PowerShell de verdad: en este equipo, o en uno remoto por WinRM. \
@@ -508,21 +512,26 @@ impl View {
                  carpeta del equipo, que es otra cosa."
             }
             View::Inventario => {
+                // SIN «LOS RECUENTOS EN BLANCO»: desde b555920 no hay baldosas
+                // sin escanear, sino una tarjeta con una sola acción.
                 "Una foto de lo que este equipo tiene: puertos a la escucha, servicios, \
-                 software instalado, certificados y tareas programadas. No se mira solo — \
-                 hay que pulsar Escanear, y hasta entonces los recuentos están en blanco."
+                 software instalado, certificados y tareas programadas. No se toma sola: \
+                 se hace al pulsar Escanear, y es la de ese momento."
             }
             View::Compliance => {
                 "Pasa los controles CIS al equipo y te dice cuáles no cumple y con qué se \
                  ha mirado cada uno. Hay que pulsar Escanear. Señala lo que está flojo; \
                  arreglarlo sigue siendo cosa tuya."
             }
+            // «SESIONES DESTILADAS» SIN DECIR DÓNDE. Desde la fase 3 los resúmenes
+            // de sesión y los patrones tienen pestaña solo con el detalle
+            // encendido, y esta ayuda los prometía sin la tecla que los abre.
             View::Memoria => {
-                "Lo que Lucy recuerda: hechos sueltos, sesiones destiladas, manuales que \
-                 le has dado y los principios que le has puesto. Casi todo se escribe \
-                 solo. Entra aquí cuando repita algo viejo o no encuentre lo que ya le \
-                 contaste. En Mantenimiento están lo que ocupa, la copia de seguridad y \
-                 las purgas. Buscar por significado necesita Ollama."
+                "Lo que Lucy recuerda: hechos sueltos, manuales y principios que le has \
+                 dado. Casi todo se escribe solo. Entra cuando repita algo viejo o no \
+                 encuentre lo que le contaste. Los resúmenes de sesión y los patrones \
+                 salen con Ctrl+O. En Mantenimiento están lo que ocupa, la copia de \
+                 seguridad y las purgas. Buscar por significado necesita Ollama."
             }
             View::Configuracion => {
                 "Lo que se da de alta una vez. En «Esencial», el modelo, la clave del \
@@ -2843,8 +2852,26 @@ fn lineas_de_panico(
 
 /// `%APPDATA%\Lucy\logs\lucy_app.log`. Ojo: no cuelga de `com.lucy.dev` como la
 /// DB, sino de `Lucy\logs` — así lo fijó la V1 y así lo lee la vista de Logs.
+#[cfg(not(test))]
 fn log_path() -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join("Lucy").join("logs").join("lucy_app.log"))
+}
+
+/// EN LAS PRUEBAS, EL LOG DEL PROCESO EN LA CARPETA TEMPORAL, como `db_path`.
+///
+/// Era la única ruta del operador sin variante de prueba, y por ella se
+/// escribía y se leía de verdad: `bitacora` apunta en este fichero, y la
+/// llaman `theme::apply` cuando faltan las fuentes —el arnés de las vistas la
+/// corre en cada pintada— y el arranque de la base. En una máquina sin Segoe UI
+/// cada `cargo test` habría dejado cientos de avisos en el log real, que es lo
+/// que el prompt le enseña al modelo como «las últimas líneas del log».
+#[cfg(test)]
+fn log_path() -> Option<PathBuf> {
+    Some(
+        std::env::temp_dir()
+            .join(format!("lucy-egui-pruebas-{}", std::process::id()))
+            .join("lucy_app.log"),
+    )
 }
 
 /// Apunta una línea en el log de la aplicación. Y por la consola, si la hay.
@@ -7514,6 +7541,9 @@ struct App {
     inv_query: String,
     inv_data: lucy_core::inventory::Inventory,
     inv_error: String,
+    /// El operador paró el último escaneo. Aparte de `inv_error` porque no es
+    /// un fallo: ver `inv_parar`.
+    inv_detenido: bool,
     /// Escaneo en vuelo. Uno cada vez: es un PowerShell de varios segundos.
     ///
     /// LLEVA EL ID DEL EQUIPO AL QUE SE LE PIDIÓ. Sin él, cambiar de equipo
@@ -8334,6 +8364,9 @@ fn idioma_del_instalador() -> Option<i18n::Lang> {
     use std::os::windows::process::CommandExt;
     const SIN_VENTANA: u32 = 0x0800_0000; // CREATE_NO_WINDOW
 
+    #[cfg(test)]
+    PREGUNTAS_AL_REGISTRO.with(|n| n.set(n.get() + 1));
+
     let salida = std::process::Command::new("reg")
         .args(["query", r"HKCU\Software\Lucy", "/v", "Language"])
         .creation_flags(SIN_VENTANA)
@@ -8343,6 +8376,15 @@ fn idioma_del_instalador() -> Option<i18n::Lang> {
         return None;
     }
     i18n::Lang::de_clave(codigo_de_reg(&String::from_utf8_lossy(&salida.stdout))?)
+}
+
+// Cuántas veces ha lanzado `reg query` ESTE HILO. Por hilo y no global porque
+// las pruebas corren en paralelo y una construye a propósito una App viva: con
+// un contador del proceso, la que comprueba que la inerte no pregunta caería
+// por culpa de su vecina.
+#[cfg(test)]
+thread_local! {
+    static PREGUNTAS_AL_REGISTRO: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 /// El código de idioma dentro de la salida de `reg query`.
@@ -8431,10 +8473,17 @@ impl App {
         // elegir alemán al instalar cambiaría el idioma del instalador durante
         // dos minutos y Lucy arrancaría en español igual: un selector que no
         // decide nada es peor que no tenerlo, porque promete.
+        //
+        // EL REGISTRO, SOLO EN VIVO. El `or_else` es perezoso, pero las pruebas
+        // pasan `storage: None` y entonces corre siempre: cada una de los
+        // cientos de `App` inertes lanzaba un `reg query` contra el HKCU de
+        // quien corriera la batería, para tirar luego la respuesta porque el
+        // `set` de abajo ya miraba `vivo`. «Sin tocar nada de fuera» tiene que
+        // valer también para leer.
         let elegido = storage
             .and_then(|s| s.get_string(K_LANG))
             .and_then(|v| i18n::Lang::de_clave(&v))
-            .or_else(idioma_del_instalador);
+            .or_else(|| if vivo { idioma_del_instalador() } else { None });
         if let (Some(l), true) = (elegido, vivo) {
             i18n::set(l);
         }
@@ -8664,9 +8713,17 @@ impl App {
             doc_stop: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             princ_nueva: String::new(),
             sem_result: None,
-            log_lines: log_path()
-                .ok_or_else(|| "no se pudo resolver %APPDATA%".to_string())
-                .and_then(|p| lucy_core::logs::tail(&p, 2_000)),
+            // EL LOG, SOLO EN VIVO, como las memorias de arriba. Leía
+            // `%APPDATA%\Lucy\logs\lucy_app.log` en cada `App` inerte: una vista
+            // del Registro pintada en una prueba enseñaba las dos mil últimas
+            // líneas del operador, y lo que midiera dependía de su máquina.
+            log_lines: if vivo {
+                log_path()
+                    .ok_or_else(|| "no se pudo resolver %APPDATA%".to_string())
+                    .and_then(|p| lucy_core::logs::tail(&p, 2_000))
+            } else {
+                Ok(Vec::new())
+            },
             lv_mode: LvMode::Auditoria,
             lv_host: String::new(),
             lv_host_menu: false,
@@ -8690,6 +8747,7 @@ impl App {
             inv_query: String::new(),
             inv_data: lucy_core::inventory::Inventory::default(),
             inv_error: String::new(),
+            inv_detenido: false,
             inv_rx: None,
             inv_desde: None,
             inv_last: String::new(),
@@ -15217,6 +15275,23 @@ impl App {
             .collect()
     }
 
+    /// Si la conversación visible tiene un plan que no ha terminado: algún paso
+    /// por hacer o corriendo, o una bifurcación en marcha.
+    ///
+    /// NO ES `pestanas_del_panel`, que dice si el panel tiene algo que enseñar.
+    /// El carril de las herramientas usaba aquélla para afirmar «Hay un plan en
+    /// marcha», y era verdad en cuanto Lucy había ejecutado un comando —el
+    /// historial de ejecuciones no se vacía al acabar el turno— o con Ctrl+O
+    /// encendido tras el primer mensaje, que desde la fase 3 es también lo que
+    /// enseña Resúmenes y Patrones en Memoria. El carril lo decía para siempre, y
+    /// el clic llevaba a una conversación sin plan ninguno.
+    fn hay_plan_en_marcha(&self) -> bool {
+        use lucy_core::agent::StepStatus;
+        let t = &self.tabs[self.tab];
+        t.ws.plan.iter().any(|s| matches!(s.status, StepStatus::Pending | StepStatus::Running))
+            || t.ws.forks_running() > 0
+    }
+
     fn workspace(&mut self, ui: &mut egui::Ui) {
         let visibles = self.pestanas_del_panel();
         // La elegida ya no tiene nada —se limpió el panel, o se apagó el
@@ -15302,8 +15377,11 @@ impl App {
             .stroke(egui::Stroke::NONE);
             if ui
                 .add(b)
+                // EL MISMO INTERRUPTOR GOBIERNA MEMORIA desde la fase 3 (ver
+                // `MemTab::a_la_vista`), y ningún texto lo decía.
                 .on_hover_text(i18n::tr(
-                    "Enseñar también qué pensó el agente y qué se le mandó: Trace y Prompt (Ctrl+O)",
+                    "Enseñar también qué pensó el agente y qué se le mandó: Trace y Prompt (Ctrl+O). \
+                     En Memoria enciende además los resúmenes y los patrones.",
                 ))
                 .clicked()
             {
@@ -15740,6 +15818,14 @@ impl App {
         if !self.inv_error.is_empty() {
             ui.add_space(4.0);
             aviso_rojo(ui, &self.inv_error);
+        } else if self.inv_detenido {
+            // En gris y sin recuadro: lo paró el operador, no ha fallado nada.
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(i18n::tr("Escaneo detenido."))
+                    .size(theme::FS_FOOTNOTE)
+                    .color(theme::txt3()),
+            );
         }
         // La foto puede estar a medias: la sesión se cortó después de alguna
         // sección. Va lo PRIMERO porque cambia cómo se lee todo lo de abajo — un
@@ -19963,6 +20049,37 @@ mod layout {
                 v.label()
             );
         }
+    }
+
+    #[test]
+    fn la_ayuda_nombra_lo_que_hay_en_la_pantalla() {
+        // La prueba de arriba mide si hay texto, no si es VERDAD. La ayuda del
+        // Registro decía «File», «Ficheiro», «Fichier» y «Datei» junto a una
+        // pestaña rotulada «Archive», «Arquivo», «Fichiers» y «Archiv»; la de
+        // Inventario prometía «los recuentos en blanco» que b555920 cambió por
+        // una tarjeta; y la de Memoria contaba «sesiones destiladas» sin la
+        // tecla que desde la fase 3 abre su pestaña.
+        let _i = i18n::turno_del_idioma();
+        let previo = i18n::lang();
+        let mut mal = Vec::new();
+        for l in i18n::Lang::ALL {
+            i18n::set(l);
+            let pestana = i18n::tr("Archivo");
+            if !View::LogViewer.ayuda().contains(pestana) {
+                mal.push(format!("{l:?}: la ayuda del Registro no nombra su pestaña «{pestana}»"));
+            }
+            let m = View::Memoria.ayuda();
+            if !m.contains("Ctrl+O") && !m.contains("Strg+O") {
+                mal.push(format!("{l:?}: la ayuda de Memoria no dice con qué tecla salen los resúmenes"));
+            }
+        }
+        i18n::set(i18n::Lang::Es);
+        let inv = View::Inventario.ayuda();
+        i18n::set(i18n::Lang::En);
+        let inv_en = View::Inventario.ayuda();
+        i18n::set(previo);
+        assert!(mal.is_empty(), "{}", mal.join("\n"));
+        assert!(!inv.contains("en blanco") && !inv_en.contains("blank"), "Inventario promete recuentos en blanco: «{inv}»");
     }
 
     #[test]
@@ -24571,32 +24688,156 @@ mod fuente_sin_pruebas {
     /// Los modulos se quitan por su llave de cierre y no cortando por el primer
     /// `#[cfg(test)]`: hay codigo de produccion DESPUES de modulos de prueba
     /// (`cargar_skills`, por ejemplo), y cortar por ahi lo perdia.
+    ///
+    /// ── EL MODULO SE RECONOCE POR SU FORMA, NO POR UNA CADENA ───────────────
+    ///
+    /// Buscaba exactamente "\n#[cfg(test)]\nmod ", y cuatro modulos de prueba no
+    /// tienen esa forma y pasaban por produccion: `pub(crate) mod
+    /// maquina_de_prueba`, el `pub(crate) mod tests` de Memoria (lo abrio la
+    /// fusion para que `lateral.rs` use sus ayudantes) y `layout` y
+    /// `presupuesto`, que llevan un comentario y un `#[allow(..)]` entre el
+    /// atributo y el `mod`. Eran tres mil lineas de pruebas leidas como pantalla:
+    /// una prueba de Memoria que escribiera «Destilada» daba por buena la guardia
+    /// que exige que la pantalla lo pinte.
+    ///
+    /// Ahora: la linea `#[cfg(test)]` en la columna cero; detras, los
+    /// comentarios y atributos que haya; y si lo que sigue declara un modulo,
+    /// con cualquier visibilidad, fuera hasta su `}` en la columna cero. Lo que
+    /// no es un modulo —el `#[cfg(test)] fn db_path` de `main.rs`— se queda:
+    /// no pinta nada y quitarlo exigiria entender Rust.
+    ///
+    /// POR LINEAS, y por eso da igual que el fichero tenga CRLF: `lines()` se
+    /// come el `\r`, y la cadena de antes no casaba en una copia con
+    /// `core.autocrlf`, que es la de cualquier clon nuevo en Windows.
     pub(crate) fn produccion(fuente: &str) -> String {
-        let mut s = String::with_capacity(fuente.len());
-        let mut resto = fuente;
-        while let Some(i) = resto.find("\n#[cfg(test)]\nmod ") {
-            s.push_str(&resto[..i]);
-            let tras = &resto[i + 1..];
-            // Un modulo de primer nivel cierra con `}` en la columna cero; las
-            // llaves de dentro van sangradas.
-            let fin = tras.find("\n}\n").map(|j| j + 3).unwrap_or(tras.len());
-            resto = &tras[fin..];
+        let lineas: Vec<&str> = fuente.lines().collect();
+        let mut fuera: Vec<&str> = Vec::with_capacity(lineas.len());
+        let mut i = 0;
+        while i < lineas.len() {
+            if lineas[i].trim_end() == "#[cfg(test)]" {
+                let mut j = i + 1;
+                while j < lineas.len() && (lineas[j].starts_with("//") || lineas[j].starts_with("#[")) {
+                    j += 1;
+                }
+                if let Some(decl) = lineas.get(j).map(|l| declara_modulo(l)).filter(|d| d.is_some()) {
+                    // `mod x;` es una linea; `mod x {}`, tambien. El resto cierra
+                    // con `}` en la columna cero: las llaves de dentro van
+                    // sangradas.
+                    i = if decl == Some(true) {
+                        j + 1
+                    } else {
+                        let mut k = j + 1;
+                        while k < lineas.len() && lineas[k].trim_end() != "}" {
+                            k += 1;
+                        }
+                        k + 1
+                    };
+                    continue;
+                }
+            }
+            if !lineas[i].trim_start().starts_with("//") {
+                fuera.push(lineas[i]);
+            }
+            i += 1;
         }
-        s.push_str(resto);
-        s.lines()
-            .filter(|l| !l.trim_start().starts_with("//"))
-            .collect::<Vec<_>>()
-            .join("\n")
+        fuera.join("\n")
     }
+
+    /// Si la linea declara un modulo de primer nivel: `Some(true)` si cabe en
+    /// ella (`mod x;`, `mod x {}`), `Some(false)` si abre una llave que cierra
+    /// mas abajo, `None` si no es un modulo.
+    fn declara_modulo(l: &str) -> Option<bool> {
+        let sin_vis = ["pub(crate) ", "pub(super) ", "pub "]
+            .iter()
+            .find_map(|v| l.strip_prefix(v))
+            .unwrap_or(l);
+        let resto = sin_vis.strip_prefix("mod ")?;
+        let resto = resto.trim_end();
+        Some(resto.ends_with(';') || resto.ends_with('}'))
+    }
+
+    /// Todos los fuentes de la pantalla, por nombre: lo que leen las guardias.
+    const FICHEROS: &[(&str, &str)] = &[
+        ("main.rs", include_str!("main.rs")),
+        ("archivo.rs", include_str!("archivo.rs")),
+        ("atajos.rs", include_str!("atajos.rs")),
+        ("bombas.rs", include_str!("bombas.rs")),
+        ("carril_lucy.rs", include_str!("carril_lucy.rs")),
+        ("drain.rs", include_str!("drain.rs")),
+        ("editar.rs", include_str!("editar.rs")),
+        ("i18n.rs", include_str!("i18n.rs")),
+        ("icons.rs", include_str!("icons.rs")),
+        ("lateral.rs", include_str!("lateral.rs")),
+        ("marco.rs", include_str!("marco.rs")),
+        ("prompt.rs", include_str!("prompt.rs")),
+        ("reproponer.rs", include_str!("reproponer.rs")),
+        ("theme.rs", include_str!("theme.rs")),
+        ("vista_compliance.rs", include_str!("vista_compliance.rs")),
+        ("vista_config.rs", include_str!("vista_config.rs")),
+        ("vista_inventario.rs", include_str!("vista_inventario.rs")),
+        ("vista_logviewer.rs", include_str!("vista_logviewer.rs")),
+        ("vista_memoria.rs", include_str!("vista_memoria.rs")),
+        ("vista_nexshell.rs", include_str!("vista_nexshell.rs")),
+        ("vista_paleta.rs", include_str!("vista_paleta.rs")),
+        ("vista_workspace.rs", include_str!("vista_workspace.rs")),
+        ("voice.rs", include_str!("voice.rs")),
+        ("whisper.rs", include_str!("whisper.rs")),
+    ];
 
     #[test]
     fn el_ayudante_quita_las_pruebas_y_se_quita_a_si_mismo() {
         let p = produccion(include_str!("main.rs"));
         assert!(!p.contains("fn el_ayudante_quita_las_pruebas"), "no se quita a si mismo");
-        assert!(!p.contains("#[cfg(test)]\nmod "), "queda algun modulo de prueba");
         // Y NO se lleva por delante lo que hay despues de un modulo de prueba.
         assert!(p.contains("fn cargar_skills()"), "se ha comido codigo de produccion");
         assert!(p.contains("fn pump_chat(&mut self)"), "se ha comido codigo de produccion");
+        // NINGUN `#[test]` EN NINGUN FICHERO, en vez de buscar la cadena con la
+        // que se quitaban: "#[cfg(test)]\nmod " no aparece en un `pub(crate)
+        // mod`, y esta comprobacion pasaba en verde con cuatro modulos dentro.
+        // Una prueba solo vive en un modulo de prueba, asi que un `#[test]` que
+        // sobrevive es un modulo que no se quito.
+        for (nombre, f) in FICHEROS {
+            let p = produccion(f);
+            let quedan = p.lines().filter(|l| l.trim() == "#[test]").count();
+            assert_eq!(quedan, 0, "{nombre}: quedan {quedan} pruebas en su produccion");
+        }
+        // Y los cuatro que se colaban, por su nombre, para que el fallo diga
+        // cual ha vuelto.
+        for m in ["mod maquina_de_prueba", "mod layout {", "mod presupuesto {"] {
+            assert!(!p.contains(m), "«{m}» sigue en la produccion de main.rs");
+        }
+        let mem = produccion(include_str!("vista_memoria.rs"));
+        assert!(!mem.contains("mod tests {"), "las pruebas de Memoria siguen en su produccion");
+        // Lo que va detras de `maquina_de_prueba` es produccion: `with_key` y sus
+        // vecinas no se pueden ir con ella.
+        assert!(p.contains("fn cache_claves() -> &'static CacheClaves"), "se ha comido lo que sigue a maquina_de_prueba");
+        // Y lo que no es un modulo se queda: no pinta, pero tampoco es prueba
+        // que estorbe, y quitarlo a ciegas se llevaria la funcion de al lado.
+        assert!(p.contains("fn db_path() -> Option<PathBuf>"), "se ha comido un `#[cfg(test)] fn`");
+    }
+
+    #[test]
+    fn el_ayudante_reconoce_el_modulo_por_su_forma() {
+        // Las cuatro formas que tiene un modulo de prueba en esta casa, y lo que
+        // va detras, que es produccion.
+        let f = "fn a() {}\n\
+                 #[cfg(test)]\n\
+                 fn suelta() {}\n\
+                 #[cfg(test)]\n\
+                 mod uno {\n    fn x() {}\n}\n\
+                 #[cfg(test)]\n\
+                 pub(crate) mod dos {\n    fn y() {}\n}\n\
+                 #[cfg(test)]\n\
+                 // por que\n\
+                 #[allow(clippy::assertions_on_constants)]\n\
+                 mod tres {\n    fn z() {}\n}\n\
+                 #[cfg(test)]\n\
+                 mod cuatro;\n\
+                 fn b() {}\n";
+        let p = produccion(f);
+        assert_eq!(p, "fn a() {}\n#[cfg(test)]\nfn suelta() {}\nfn b() {}");
+        // Y con CRLF, igual: es como queda el fichero en un clon de Windows.
+        assert_eq!(produccion(&f.replace('\n', "\r\n")), p);
     }
 }
 
@@ -26650,6 +26891,30 @@ mod las_ocho_vistas {
     }
 
     #[test]
+    fn parar_el_escaneo_no_se_pinta_como_un_fallo() {
+        // «Parar» dejaba `inv_error = "Escaneo detenido."`, sin traducir, y desde
+        // la fase 3 eso sale en el recuadro rojo y cambia el botón de la tarjeta
+        // a «Reintentar»: parar a propósito parecía un escaneo que había fallado.
+        let parado = |a: &mut App| {
+            let (_tx, rx) = std::sync::mpsc::channel();
+            a.inv_rx = Some((String::new(), rx));
+            a.inv_desde = Some(Instant::now());
+            a.inv_parar();
+        };
+        let t = pinta_con(View::Inventario, 1136.0, 820.0, parado);
+        assert!(!t.iter().any(|(s, _, _)| s == "Reintentar"), "parar deja la tarjeta en «Reintentar»");
+        assert!(t.iter().any(|(s, _, _)| s == "Escanear este equipo"), "parado, no ofrece volver a escanear");
+        assert!(t.iter().any(|(s, _, _)| s == "Escaneo detenido."), "no dice que se paró");
+        // Y en inglés no queda el español.
+        let en = pinta_con(View::Inventario, 1136.0, 820.0, |a| {
+            i18n::set(i18n::Lang::En);
+            parado(a);
+        });
+        assert!(en.iter().any(|(s, _, _)| s == "Scan stopped."), "la nota de parada no se traduce");
+        assert!(!en.iter().any(|(s, _, _)| s.contains("Escaneo detenido")), "la nota de parada sale en español");
+    }
+
+    #[test]
     fn cumplimiento_recuerda_el_ultimo_escaneo_y_si_no_lo_hay_lo_ofrece_arriba() {
         use lucy_core::compliance::Estado;
         let nunca = pinta_con(View::Compliance, 1136.0, 820.0, |a| a.cmp_ultima = Some(None));
@@ -27204,7 +27469,15 @@ mod las_ocho_vistas {
         for ancho in [480.0, 512.0, 560.0, 600.0, 640.0, 1136.0] {
             for p in [PestanaAjustes::Esencial, PestanaAjustes::Avanzado] {
                 let t = pinta_con(View::Configuracion, ancho, 820.0, |a| sin_base(a, p));
-                let titulo = donde(&t, View::Configuracion.label());
+                // LA CLAVE EN ESPAÑOL, Y NO `View::Configuracion.label()`. El
+                // arnés pinta en español con el cerrojo del idioma cogido, pero
+                // lo suelta al volver; `label()` pasa por `tr` y lee el idioma
+                // que haya EN ESTE MOMENTO. Si otra prueba lo tenía en inglés, la
+                // aguja valía «Settings» frente a un «Configuración» pintado, y
+                // la batería caía una de cada tres veces con la prueba sola en
+                // verde. Lo que el arnés garantiza es la clave; ver
+                // `pinta_con_rayas`.
+                let titulo = donde(&t, "Configuración");
                 let idioma = donde(&t, i18n::Lang::Es.nombre());
                 let version = donde(&t, &format!("Lucy v{}", env!("CARGO_PKG_VERSION")));
                 assert!(
@@ -28096,8 +28369,20 @@ mod arranque {
         // esperándola. Con la llamada síncrona de antes no habría canal.
         // `vivo: true` escribe el interruptor de movimiento, que es global.
         let _g = crate::layout::turno_del_movimiento();
+        // Y EL IDIOMA Y LA REDACCIÓN, que también lo son. Sin `storage`, la App
+        // viva pone el idioma del instalador: en una máquina instalada en alemán
+        // esto cambiaba a `De` el idioma del proceso en mitad de una prueba que
+        // tenía el cerrojo y había puesto el español, y `pon_activa(false)`
+        // apagaba la redacción a otra que la quisiera encendida. Aquí la clave
+        // `HKCU\Software\Lucy` no existe y no se ve; por eso se deja todo como
+        // estaba en vez de confiar en la máquina. El orden de los cerrojos es el
+        // del arnés: movimiento antes que idioma.
+        let _i = i18n::turno_del_idioma();
+        let (idioma, redacta) = (i18n::lang(), lucy_core::redacta::activa());
         let t = std::time::Instant::now();
         let app = App::new_con(None, true);
+        i18n::set(idioma);
+        lucy_core::redacta::pon_activa(redacta);
         assert!(app.models_rx.is_some(), "nadie preguntó por los modelos");
         assert!(app.models.is_empty(), "el constructor se quedó esperando la respuesta");
         // Y un techo flojo por si alguien mete otra espera: el plazo de esa
@@ -28107,5 +28392,32 @@ mod arranque {
             "el constructor tardó {} ms",
             t.elapsed().as_millis()
         );
+    }
+
+    #[test]
+    fn la_app_inerte_no_pregunta_al_registro_ni_lee_el_log() {
+        // `new_con(None, false)` prometía «sin tocar nada de fuera» y, con
+        // `storage: None`, lanzaba `reg query HKCU\Software\Lucy` y leía las
+        // dos mil últimas líneas de `%APPDATA%\Lucy\logs\lucy_app.log`. Lo hacía
+        // en cada una de las cientos de App que construyen las pruebas.
+        let antes = crate::PREGUNTAS_AL_REGISTRO.with(|n| n.get());
+        let app = App::new_con(None, false);
+        assert_eq!(
+            crate::PREGUNTAS_AL_REGISTRO.with(|n| n.get()),
+            antes,
+            "la App inerte le pregunta el idioma al registro de quien corre las pruebas"
+        );
+        assert!(
+            matches!(&app.log_lines, Ok(v) if v.is_empty()),
+            "la App inerte lee un log: {:?}",
+            app.log_lines.as_ref().map(|v| v.len())
+        );
+        // Y EL LOG DE LAS PRUEBAS NO ES EL DEL OPERADOR: `bitacora` escribe ahí,
+        // y la llama `theme::apply` en cada pintada del arnés si faltan fuentes.
+        let p = crate::log_path().expect("la ruta del log de las pruebas");
+        assert!(p.starts_with(std::env::temp_dir()), "el log de las pruebas va a {}", p.display());
+        if let Some(c) = dirs::config_dir() {
+            assert!(!p.starts_with(c), "el log de las pruebas es el del operador: {}", p.display());
+        }
     }
 }

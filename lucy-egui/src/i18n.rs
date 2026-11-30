@@ -431,6 +431,7 @@ pub const FRASES: &[Frase] = &[
         "1 critique",
         "1 kritisch",
     ),
+    f!("1 memoria", "1 memory", "1 memória", "1 mémoire", "1 Erinnerung"),
     f!(
         "1 paso sin aprobar caduca",
         "1 unapproved step expires",
@@ -1133,6 +1134,13 @@ pub const FRASES: &[Frase] = &[
         "Neue Unterhaltung",
     ),
     f!("Copia de seguridad", "Backup", "Cópia de segurança", "Sauvegarde", "Sicherung"),
+    f!(
+        "Copia guardada: {mb} MB en {ruta}",
+        "Backup saved: {mb} MB at {ruta}",
+        "Cópia guardada: {mb} MB em {ruta}",
+        "Sauvegarde enregistrée : {mb} Mo dans {ruta}",
+        "Sicherung gespeichert: {mb} MB unter {ruta}",
+    ),
     f!("Copiado", "Copied", "Copiado", "Copié", "Kopiert"),
     f!("Copiar", "Copy", "Copiar", "Copier", "Kopieren"),
     f!(
@@ -1452,6 +1460,13 @@ pub const FRASES: &[Frase] = &[
         "Netzwerkgerät",
     ),
     f!("Documentos", "Documents", "Documentos", "Documents", "Dokumente"),
+    f!(
+        "Documentos ingeridos",
+        "Ingested documents",
+        "Documentos ingeridos",
+        "Documents ingérés",
+        "Eingelesene Dokumente",
+    ),
     f!(
         "Donde Lucy crea ficheros, resuelve nombres sin ruta y ejecuta los comandos que \
          propone.",
@@ -1807,11 +1822,11 @@ pub const FRASES: &[Frase] = &[
     ),
     f!("Encendido hace {t}", "Uptime {t}", "Ligado há {t}", "Allumé depuis {t}", "Läuft seit {t}"),
     f!(
-        "Enseñar también qué pensó el agente y qué se le mandó: Trace y Prompt (Ctrl+O)",
-        "Also show what the agent thought and what it was sent: Trace and Prompt (Ctrl+O)",
-        "Mostrar também o que o agente pensou e o que lhe foi enviado: Trace e Prompt (Ctrl+O)",
-        "Afficher aussi ce que l'agent a pensé et ce qui lui a été envoyé : Trace et Prompt (Ctrl+O)",
-        "Auch zeigen, was der Agent gedacht hat und was ihm gesendet wurde: Trace und Prompt (Strg+O)",
+        "Enseñar también qué pensó el agente y qué se le mandó: Trace y Prompt (Ctrl+O). En Memoria enciende además los resúmenes y los patrones.",
+        "Also show what the agent thought and what it was sent: Trace and Prompt (Ctrl+O). In Memory it also turns on the summaries and patterns.",
+        "Mostrar também o que o agente pensou e o que lhe foi enviado: Trace e Prompt (Ctrl+O). Na Memória liga também os resumos e os padrões.",
+        "Afficher aussi ce que l'agent a pensé et ce qui lui a été envoyé : Trace et Prompt (Ctrl+O). Dans Mémoire, active aussi les résumés et les motifs.",
+        "Auch zeigen, was der Agent gedacht hat und was ihm gesendet wurde: Trace und Prompt (Strg+O). Im Gedächtnis schaltet es auch die Zusammenfassungen und Muster ein.",
     ),
     f!("Enviar", "Send", "Enviar", "Envoyer", "Senden"),
     f!("Equilibrado", "Balanced", "Equilibrado", "Équilibré", "Ausgewogen"),
@@ -1893,6 +1908,13 @@ pub const FRASES: &[Frase] = &[
         "Analisar {equipo}",
         "Analyser {equipo}",
         "{equipo} scannen",
+    ),
+    f!(
+        "Escaneo detenido.",
+        "Scan stopped.",
+        "Análise parada.",
+        "Analyse arrêtée.",
+        "Scan angehalten.",
     ),
     f!(
         "Escribe el comando que quieres proponer.",
@@ -2570,11 +2592,11 @@ pub const FRASES: &[Frase] = &[
         "Was Lucy in jedem Zug als gegeben ansieht. Der Betreiber schreibt es; das Modell schlägt nur vor, indem es sich erinnert.",
     ),
     f!(
-        "Lo que Lucy recuerda: hechos sueltos, sesiones destiladas, manuales que le has dado y los principios que le has puesto. Casi todo se escribe solo. Entra aquí cuando repita algo viejo o no encuentre lo que ya le contaste. En Mantenimiento están lo que ocupa, la copia de seguridad y las purgas. Buscar por significado necesita Ollama.",
-        "What Lucy remembers: loose facts, distilled sessions, manuals you gave her and the principles you set. Almost all of it writes itself. Come here when she repeats something stale or cannot find what you already told her. Maintenance holds how much it takes up, the backup and the purges. Searching by meaning needs Ollama.",
-        "O que a Lucy recorda: factos soltos, sessões destiladas, manuais que lhe deste e os princípios que lhe puseste. Quase tudo se escreve sozinho. Entra aqui quando repetir algo velho ou não encontrar o que já lhe contaste. Em Manutenção estão o que ocupa, a cópia de segurança e as purgas. Procurar por significado precisa do Ollama.",
-        "Ce dont Lucy se souvient : faits isolés, sessions distillées, manuels que vous lui avez donnés et principes que vous avez fixés. Presque tout s'écrit tout seul. Venez ici quand elle répète du vieux ou ne retrouve pas ce que vous lui aviez dit. Maintenance contient la place occupée, la sauvegarde et les purges. La recherche par le sens exige Ollama.",
-        "Woran Lucy sich erinnert: einzelne Fakten, destillierte Sitzungen, Handbücher, die du ihr gegeben hast, und die Grundsätze, die du gesetzt hast. Fast alles schreibt sich von selbst. Komm hierher, wenn sie Altes wiederholt oder nicht findet, was du ihr schon gesagt hast. Unter Wartung stehen der belegte Platz, die Sicherung und das Aufräumen. Die Suche nach Bedeutung braucht Ollama.",
+        "Lo que Lucy recuerda: hechos sueltos, manuales y principios que le has dado. Casi todo se escribe solo. Entra cuando repita algo viejo o no encuentre lo que le contaste. Los resúmenes de sesión y los patrones salen con Ctrl+O. En Mantenimiento están lo que ocupa, la copia de seguridad y las purgas. Buscar por significado necesita Ollama.",
+        "What Lucy remembers: loose facts, manuals and principles you gave her. Almost all of it writes itself. Come here when she repeats something stale or cannot find what you told her. Session summaries and patterns show with Ctrl+O. Maintenance holds how much it takes up, the backup and the purges. Searching by meaning needs Ollama.",
+        "O que a Lucy recorda: factos soltos, manuais e princípios que lhe deste. Quase tudo se escreve sozinho. Entra quando repetir algo velho ou não encontrar o que lhe contaste. Os resumos de sessão e os padrões aparecem com Ctrl+O. Em Manutenção estão o que ocupa, a cópia de segurança e as purgas. Procurar por significado precisa do Ollama.",
+        "Ce dont Lucy se souvient : faits isolés, manuels et principes que vous lui avez donnés. Presque tout s'écrit tout seul. Venez ici quand elle répète du vieux ou ne retrouve pas ce que vous lui aviez dit. Les résumés de session et les motifs s'affichent avec Ctrl+O. Maintenance contient la place occupée, la sauvegarde et les purges. La recherche par le sens exige Ollama.",
+        "Woran Lucy sich erinnert: einzelne Fakten, Handbücher und Grundsätze, die du ihr gegeben hast. Fast alles schreibt sich von selbst. Komm hierher, wenn sie Altes wiederholt oder nicht findet, was du ihr gesagt hast. Sitzungszusammenfassungen und Muster erscheinen mit Strg+O. Unter Wartung stehen der belegte Platz, die Sicherung und das Aufräumen. Die Suche nach Bedeutung braucht Ollama.",
     ),
     f!(
         "Lo que ha aprendido",
@@ -2618,6 +2640,13 @@ pub const FRASES: &[Frase] = &[
         "Os dois trabalhos correm sozinhos por vencimento — mesmo que o programa estivesse fechado na altura. Isto é para não esperar pelo prazo.",
         "Les deux tâches se lancent seules à échéance — même si le programme était fermé le moment venu. Ceci sert à ne pas attendre le délai.",
         "Beide Jobs laufen bei Fälligkeit von selbst — auch wenn das Programm zum Termin geschlossen war. Das hier ist, um nicht auf die Frist zu warten.",
+    ),
+    f!(
+        "Los resúmenes y los patrones se ven con el detalle encendido (Ctrl+O).",
+        "Summaries and patterns show with the detail turned on (Ctrl+O).",
+        "Os resumos e os padrões veem-se com o detalhe ligado (Ctrl+O).",
+        "Les résumés et les motifs s'affichent avec le détail activé (Ctrl+O).",
+        "Zusammenfassungen und Muster erscheinen mit eingeschalteten Details (Strg+O).",
     ),
     // IGUAL EN LOS CINCO, y aun así en la tabla: el guardia de cobertura cuenta
     // todo literal que llegue a pintarse, y un nombre propio no es una excepción
@@ -2846,11 +2875,11 @@ pub const FRASES: &[Frase] = &[
         "Seitenleiste einblenden",
     ),
     f!(
-        "Mostrar u ocultar el detalle del agente: Trace y Prompt",
-        "Show or hide the agent's detail: Trace and Prompt",
-        "Mostrar ou ocultar o detalhe do agente: Trace e Prompt",
-        "Afficher ou masquer le détail de l'agent : Trace et Prompt",
-        "Details des Agenten ein- oder ausblenden: Trace und Prompt",
+        "Mostrar u ocultar el detalle: Trace y Prompt, y en Memoria los resúmenes y los patrones",
+        "Show or hide the detail: Trace and Prompt, and in Memory the summaries and patterns",
+        "Mostrar ou ocultar o detalhe: Trace e Prompt, e na Memória os resumos e os padrões",
+        "Afficher ou masquer le détail : Trace et Prompt, et dans Mémoire les résumés et les motifs",
+        "Details ein- oder ausblenden: Trace und Prompt, und im Gedächtnis die Zusammenfassungen und Muster",
     ),
     f!(
         "Mostrar u ocultar el lateral",
@@ -3541,22 +3570,11 @@ pub const FRASES: &[Frase] = &[
         "Auf Abfragen drücken, um den Zustand dieses Rechners zu erfragen.",
     ),
     f!(
-        "Pídele las cosas en español y Lucy propone el comando, lo ejecuta si lo apruebas y \
-         te cuenta qué salió. Cada pestaña es una conversación aparte, con su propio plan y \
-         su propia traza. Todo lo que ejecuta queda anotado en el Log Viewer.",
-        "Ask for things in plain words and Lucy proposes the command, runs it if you approve \
-         and tells you how it went. Each tab is a separate conversation with its own plan and \
-         its own trace. Everything she runs is recorded in the Log Viewer.",
-        "Pede as coisas por palavras e a Lucy propõe o comando, executa-o se o aprovares e \
-         conta-te como correu. Cada separador é uma conversa à parte, com o seu plano e o seu \
-         rasto. Tudo o que executa fica anotado no Log Viewer.",
-        "Demandez les choses en clair : Lucy propose la commande, l'exécute si vous \
-         l'approuvez et vous dit ce que ça a donné. Chaque onglet est une conversation à \
-         part, avec son plan et sa trace. Tout ce qu'elle exécute est consigné dans le Log \
-         Viewer.",
-        "Sag es in eigenen Worten: Lucy schlägt den Befehl vor, führt ihn nach deiner \
-         Freigabe aus und berichtet, was herauskam. Jeder Tab ist ein eigenes Gespräch mit \
-         eigenem Plan und eigener Spur. Alles Ausgeführte steht im Log Viewer.",
+        "Pídele las cosas en español y Lucy propone el comando, lo ejecuta si lo apruebas y te cuenta qué salió. Cada conversación del lateral lleva su propio plan y su propia traza. Todo lo que ejecuta queda anotado en el Registro.",
+        "Ask for things in plain words and Lucy proposes the command, runs it if you approve and tells you how it went. Each conversation in the sidebar has its own plan and its own trace. Everything she runs is recorded in the Log.",
+        "Pede as coisas por palavras e a Lucy propõe o comando, executa-o se o aprovares e conta-te como correu. Cada conversa da barra lateral tem o seu plano e o seu rasto. Tudo o que executa fica anotado no Registo.",
+        "Demandez les choses en clair : Lucy propose la commande, l'exécute si vous l'approuvez et vous dit ce que ça a donné. Chaque conversation du panneau latéral a son plan et sa trace. Tout ce qu'elle exécute est consigné dans le Journal.",
+        "Sag es in eigenen Worten: Lucy schlägt den Befehl vor, führt ihn nach deiner Freigabe aus und berichtet, was herauskam. Jedes Gespräch in der Seitenleiste hat einen eigenen Plan und eine eigene Spur. Alles Ausgeführte steht im Protokoll.",
     ),
     f!(
         "Que Lucy lo mire",
@@ -3583,21 +3601,11 @@ pub const FRASES: &[Frase] = &[
     f!("Quitar en lote", "Bulk remove", "Remover em lote", "Retirer en lot", "Mehrere entfernen"),
     f!("Qué falta", "What's missing", "O que falta", "Ce qui manque", "Was fehlt"),
     f!(
-        "Qué se ha ejecutado, con qué resultado y cuánto tardó — la auditoría de Lucy, en \
-         vivo. En «Archivo» miras en cambio los ficheros de log de una carpeta del equipo, \
-         que es otra cosa.",
-        "What has been run, with what result and how long it took — Lucy's audit trail, \
-         live. The «File» tab instead shows the log files in a folder on this machine, \
-         which is a different thing.",
-        "O que foi executado, com que resultado e quanto demorou — a auditoria da Lucy, ao \
-         vivo. Em «Ficheiro» vês antes os ficheiros de log de uma pasta do equipamento, que \
-         é outra coisa.",
-        "Ce qui a été exécuté, avec quel résultat et en combien de temps — le journal \
-         d'audit de Lucy, en direct. L'onglet « Fichier » montre plutôt les fichiers de log \
-         d'un dossier de la machine, ce qui est autre chose.",
-        "Was ausgeführt wurde, mit welchem Ergebnis und wie lange es dauerte — Lucys \
-         Prüfprotokoll, live. Unter «Datei» siehst du stattdessen die Logdateien eines \
-         Ordners auf dem Rechner, was etwas anderes ist.",
+        "Qué se ha ejecutado, con qué resultado y cuánto tardó — la auditoría de Lucy, en vivo. En «Archivo» miras en cambio los ficheros de log de una carpeta del equipo, que es otra cosa.",
+        "What has been run, with what result and how long it took — Lucy's audit trail, live. The «Archive» tab instead shows the log files in a folder on this machine, which is a different thing.",
+        "O que foi executado, com que resultado e quanto demorou — a auditoria da Lucy, ao vivo. Em «Arquivo» vês antes os ficheiros de log de uma pasta do equipamento, que é outra coisa.",
+        "Ce qui a été exécuté, avec quel résultat et en combien de temps — le journal d'audit de Lucy, en direct. L'onglet « Fichiers » montre plutôt les fichiers de log d'un dossier de la machine, ce qui est autre chose.",
+        "Was ausgeführt wurde, mit welchem Ergebnis und wie lange es dauerte — Lucys Prüfprotokoll, live. Unter «Archiv» siehst du stattdessen die Logdateien eines Ordners auf dem Rechner, was etwas anderes ist.",
     ),
     f!("RAM al {pct}%", "RAM at {pct}%", "RAM a {pct}%", "RAM à {pct} %", "RAM bei {pct}%"),
     f!("RAM alta ({pct}%)", "High RAM ({pct}%)", "RAM alta ({pct}%)", "RAM élevée ({pct}%)", "Hohe RAM-Auslastung ({pct}%)"),
@@ -3733,6 +3741,7 @@ pub const FRASES: &[Frase] = &[
         "Résumés et motifs",
         "Zusammenfassungen und Muster",
     ),
+    f!("Retiradas", "Retired", "Retiradas", "Retirées", "Ausgemustert"),
     f!("Retirado por Lucy", "Withdrawn by Lucy", "Retirado por Lucy", "Retiré par Lucy", "Von Lucy zurückgezogen"),
     f!("Retirado por Lucy: {motivo}", "Withdrawn by Lucy: {motivo}", "Retirado por Lucy: {motivo}", "Retiré par Lucy : {motivo}", "Von Lucy zurückgezogen: {motivo}"),
     f!(
@@ -4208,21 +4217,11 @@ pub const FRASES: &[Frase] = &[
          vor dem Absenden prüfst. Rechner werden in der linken Leiste angelegt.",
     ),
     f!(
-        "Una foto de lo que este equipo tiene: puertos a la escucha, servicios, software \
-         instalado, certificados y tareas programadas. No se mira solo — hay que pulsar \
-         Escanear, y hasta entonces los recuentos están en blanco.",
-        "A snapshot of what this machine has: listening ports, services, installed software, \
-         certificates and scheduled tasks. It does not look on its own — you have to press \
-         Scan, and until then the counts are blank.",
-        "Uma fotografia do que este equipamento tem: portas à escuta, serviços, software \
-         instalado, certificados e tarefas agendadas. Não olha sozinho — tens de carregar em \
-         Analisar, e até lá as contagens estão em branco.",
-        "Un instantané de ce que contient cette machine : ports en écoute, services, \
-         logiciels installés, certificats et tâches planifiées. Il ne regarde pas tout seul — \
-         il faut appuyer sur Analyser, et jusque-là les compteurs restent vides.",
-        "Eine Momentaufnahme dieses Rechners: offene Ports, Dienste, installierte Software, \
-         Zertifikate und geplante Aufgaben. Er schaut nicht von selbst — du musst auf Scannen \
-         drücken, bis dahin bleiben die Zahlen leer.",
+        "Una foto de lo que este equipo tiene: puertos a la escucha, servicios, software instalado, certificados y tareas programadas. No se toma sola: se hace al pulsar Escanear, y es la de ese momento.",
+        "A snapshot of what this machine has: listening ports, services, installed software, certificates and scheduled tasks. It is not taken on its own: it happens when you press Scan, and it shows that moment.",
+        "Uma fotografia do que este equipamento tem: portas à escuta, serviços, software instalado, certificados e tarefas agendadas. Não se tira sozinha: faz-se ao carregar em Analisar, e é a desse momento.",
+        "Un instantané de ce que contient cette machine : ports en écoute, services, logiciels installés, certificats et tâches planifiées. Il ne se prend pas tout seul : il se fait en appuyant sur Analyser, et c'est celui de cet instant.",
+        "Eine Momentaufnahme dieses Rechners: offene Ports, Dienste, installierte Software, Zertifikate und geplante Aufgaben. Sie entsteht nicht von selbst: sie wird beim Klick auf Scannen gemacht und zeigt diesen Moment.",
     ),
     f!(
         "Una pasada en blanco no dice nada; muchas seguidas sí. Suele significar que el corpus no da para agrupar todavía, o que los umbrales de parecido están puestos para otro tamaño de corpus.",
@@ -4944,6 +4943,13 @@ pub const FRASES: &[Frase] = &[
         "Abschnitt",
     ),
     f!(
+        "sesiones destiladas",
+        "distilled sessions",
+        "sessões destiladas",
+        "sessions distillées",
+        "destillierte Sitzungen",
+    ),
+    f!(
         "si se deja vacío usa el usuario de Windows, que es una cuenta y no un nombre",
         "if left empty it uses the Windows user, which is an account and not a name",
         "se ficar vazio usa o utilizador do Windows, que é uma conta e não um nome",
@@ -5337,6 +5343,13 @@ pub const FRASES: &[Frase] = &[
         "{n} Dateien in {dir} — die neueste zuerst",
     ),
     f!(
+        "{n} filas quitadas.",
+        "{n} rows removed.",
+        "{n} linhas removidas.",
+        "{n} lignes supprimées.",
+        "{n} Zeilen entfernt.",
+    ),
+    f!(
         "{n} filas vuelven a ser buscables por significado.",
         "{n} rows are searchable by meaning again.",
         "{n} linhas voltam a ser pesquisáveis por significado.",
@@ -5359,6 +5372,7 @@ pub const FRASES: &[Frase] = &[
         "{n} appels au modèle en 30 jours · {ent} tokens en entrée, {sal} en sortie",
         "{n} Modellaufrufe in 30 Tagen · {ent} Eingabe-Tokens, {sal} Ausgabe",
     ),
+    f!("{n} memorias", "{n} memories", "{n} memórias", "{n} mémoires", "{n} Erinnerungen"),
     f!(
         "{n} memorias detrás",
         "{n} memories behind it",
@@ -5548,6 +5562,7 @@ pub const FRASES: &[Frase] = &[
         "· seit {plazo}",
     ),
     f!("· en uso", "· in use", "· em uso", "· utilisé", "· in Gebrauch"),
+    f!("· fijadas", "· pinned", "· fixadas", "· épinglées", "· angeheftet"),
     f!(
         "· los servicios se están comprobando",
         "· services are being checked",
@@ -5561,6 +5576,13 @@ pub const FRASES: &[Frase] = &[
         "· {n} dinâmicos ignorados",
         "· {n} dynamiques ignorés",
         "· {n} dynamische ignoriert",
+    ),
+    f!(
+        "· «{titulo}» absorbe {cuantas} — parecido {p} %",
+        "· «{titulo}» absorbs {cuantas} — {p} % alike",
+        "· «{titulo}» absorve {cuantas} — parecido {p} %",
+        "· « {titulo} » absorbe {cuantas} — ressemblance {p} %",
+        "· «{titulo}» nimmt {cuantas} auf — {p} % ähnlich",
     ),
     f!(
         "¿Borrar para siempre?",
@@ -5973,23 +5995,75 @@ mod tests {
     /// EL CORTE ES POR FICHERO. Pegar primero y cortar después dejaría fuera todo
     /// lo que va detrás del primer `#[cfg(test)]` que aparezca — o sea, la
     /// interfaz de diecisiete módulos por culpa de los tests del primero.
+    ///
+    /// ── Y NO ES UN CORTE: SE QUITAN LOS MÓDULOS DE PRUEBA ───────────────────
+    ///
+    /// Cortaba cada fichero en su primer `#[cfg(test)]`, que valía mientras el
+    /// primero fuera el del módulo de pruebas. Las fusiones metieron un
+    /// `#[cfg(test)] fn db_path` en la línea 2899 de `main.rs` y unos
+    /// `#[cfg(test)] if` dentro de `with_key`, y desde entonces las tres guardias
+    /// de traducción leían un DÉCIMO de `main.rs`: el compositor, la
+    /// conversación, la bienvenida y el selector de modelos quedaban fuera, y un
+    /// `RichText::new("Texto nuevo")` en cualquiera de ellos las dejaba en verde.
+    /// `theme.rs` se cortaba igual en `turno_del_tema`, y su paleta no la miraba
+    /// nadie desde siempre.
+    ///
+    /// Ahora pasa por `fuente_sin_pruebas::produccion`, que quita los módulos
+    /// por su forma y deja todo lo demás. Se lleva también los comentarios, y eso
+    /// es lo que se quiere: un `RichText::new("…")` citado en un comentario no se
+    /// pinta.
     fn fuente() -> &'static str {
         static PEGADO: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-        PEGADO
-            .get_or_init(|| {
-                FUENTES
-                    .iter()
-                    .map(|s| match s.find("#[cfg(test)]") {
-                        Some(i) => &s[..i],
-                        None => *s,
-                    })
-                    .collect::<Vec<_>>()
-                    // Con un salto entre medias: sin él, la última línea de un
-                    // fichero y la primera del siguiente se pegarían en una, y el
-                    // rascador leería un literal que no existe en ninguno.
-                    .join("\n")
-            })
-            .as_str()
+        PEGADO.get_or_init(|| pega(FUENTES)).as_str()
+    }
+
+    /// La producción de cada fichero, una detrás de otra.
+    fn pega(fuentes: &[&str]) -> String {
+        fuentes
+            .iter()
+            .map(|s| crate::fuente_sin_pruebas::produccion(s))
+            .collect::<Vec<_>>()
+            // Con un salto entre medias: sin él, la última línea de un fichero y
+            // la primera del siguiente se pegarían en una, y el rascador leería
+            // un literal que no existe en ninguno.
+            .join("\n")
+    }
+
+    #[test]
+    fn el_rascador_lee_toda_la_produccion_y_ninguna_prueba() {
+        // Un fichero con la forma de `main.rs`: un `#[cfg(test)]` suelto MUCHO
+        // antes del módulo de pruebas, y producción detrás de los dos. Con el
+        // corte de antes, «Texto nuevo» y «Lo de después» no existían.
+        let f = "fn a() { ui.label(\"Antes\"); }\n\
+                 #[cfg(test)]\n\
+                 fn db_path() {}\n\
+                 fn b() { RichText::new(\"Texto nuevo\"); }\n\
+                 #[cfg(test)]\n\
+                 mod tests {\n    fn t() { RichText::new(\"Solo en la prueba\"); }\n}\n\
+                 fn c() { RichText::new(\"Lo de después\"); }\n";
+        let p = pega(&[f, "fn d() { RichText::new(\"Del segundo\"); }"]);
+        for s in ["Antes", "Texto nuevo", "Lo de después", "Del segundo"] {
+            assert!(p.contains(s), "el rascador no ve «{s}»");
+        }
+        assert!(!p.contains("Solo en la prueba"), "el rascador lee las pruebas");
+        // Y EN LOS FICHEROS DE VERDAD, por sitios que estaban detrás del corte:
+        // el turno, la bienvenida y el compositor de `main.rs`, que caían
+        // después del `db_path` de la 2899, y la paleta de `theme.rs`, después de
+        // `turno_del_tema`. Si un `#[cfg(test)]` suelto vuelve a esconder el
+        // resto de un fichero, esto lo dice con el nombre de lo que se perdió.
+        let f = fuente();
+        for aguja in [
+            "fn pump_chat(&mut self)",
+            "fn bienvenida(",
+            "fn composer(&mut self, ui: &mut egui::Ui, completo: bool)",
+            "pub fn set_paleta(",
+        ] {
+            assert!(f.contains(aguja), "el rascador ya no ve «{aguja}»: algo corta el fichero antes");
+        }
+        assert!(
+            !f.lines().any(|l| l.trim() == "#[test]"),
+            "el rascador lee pruebas: sus textos de mentira contarían como pantalla"
+        );
     }
 
     /// El primer literal que aparece después de cada `marca`.
@@ -6497,7 +6571,25 @@ mod tests {
         // Los otros veintisiete son de la misma familia: cadenas de formato sin
         // una sola palabra («{pct:.0}%», «{os} · {ms} ms»). El trinquete sirve
         // igual: lo que vigila es que no CREZCA sin que alguien lo justifique.
-        const TOPE: usize = 28;
+        //
+        // 28 → 27, Y LA CUENTA HABÍA BAJADO A 17 SIN QUE NADIE TRADUJERA NADA.
+        // Desde las fusiones de noviembre `fuente()` cortaba `main.rs` en un
+        // `#[cfg(test)] fn db_path` de la línea 2899 y leía un décimo del
+        // fichero; la cuenta cayó a 17 y el tope de 28 se quedó con once de
+        // holgura, que es once textos sin traducir que podían entrar en verde.
+        // Leyendo toda la producción vuelven los diez que se habían ido, y
+        // ninguno es prosa:
+        //
+        //   · «Lucy v{}», la versión de la cabecera, y «local» y «motivo»: los
+        //     tres de la lista de arriba, que se fueron con el corte.
+        //   · «C{i} · {pct:.0}%», la carga de cada núcleo: la «C» es el número de
+        //     núcleo, como en el administrador de tareas, y no una palabra.
+        //   · «{pct:.0}», «{pct:.0}%», «{pct:.1}%», «{shown:.0}», «{} MB» y
+        //     «{glyph}  {}»: cifras y un glifo, sin una letra que leer.
+        //
+        // 27 es lo medido, y el tope se pega a lo medido para que no quede
+        // hueco por donde se cuele una frase.
+        const TOPE: usize = 27;
         assert!(
             faltan.len() <= TOPE,
             "{} textos sin traducir y el tope son {TOPE}. Si acabas de añadir \
@@ -6690,7 +6782,11 @@ mod tests {
         // Van envueltas igualmente porque pasan por un ayudante que traduce, y
         // sacarlas de ahi seria complicar el sitio de llamada para complacer a
         // un test. `tr` devuelve el español y eso es lo correcto para las tres.
-        const TOPE: usize = 3;
+        //
+        // 3 → 2: «Lucy» a secas ya no pasa por `tr` en ningún sitio, y quedan
+        // «✦ Lucy» y «prod, web, db». Medido con el rascador que lee toda la
+        // producción; el tope se pega a lo medido para no dejar un hueco libre.
+        const TOPE: usize = 2;
         assert!(
             faltan.len() <= TOPE,
             "{} frases pasan por `tr` y NO están en la tabla, así que salen en \

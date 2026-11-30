@@ -239,8 +239,8 @@ impl App {
         });
         // EL PLAN NO DESAPARECE EN SILENCIO. En una herramienta el carril de la
         // derecha es la conversación, no el panel de trabajo, y nada decía que hubiera
-        // un plan en marcha.
-        if !self.pestanas_del_panel().is_empty() {
+        // un plan en marcha. Y SOLO SI LO HAY: ver `hay_plan_en_marcha`.
+        if self.hay_plan_en_marcha() {
             ui.add_space(4.0);
             if ui
                 .add(

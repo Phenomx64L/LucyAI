@@ -41,7 +41,10 @@ impl Atajo {
         (Atajo::Buscar, "Ctrl+K", "Buscar conversaciones, pantallas y acciones"),
         (Atajo::Cerrar, "Ctrl+W", "Cerrar la conversación — queda en el historial"),
         (Atajo::Lateral, "Ctrl+B", "Mostrar u ocultar el lateral"),
-        (Atajo::Detalle, "Ctrl+O", "Mostrar u ocultar el detalle del agente: Trace y Prompt"),
+        // NO SOLO TRACE Y PROMPT: desde la fase 3 es también lo que enseña
+        // Resúmenes y Patrones en Memoria (`MemTab::a_la_vista`), y esta hoja era
+        // el único sitio donde buscarlo.
+        (Atajo::Detalle, "Ctrl+O", "Mostrar u ocultar el detalle: Trace y Prompt, y en Memoria los resúmenes y los patrones"),
         (Atajo::Conversacion, "Ctrl+J", "En una herramienta, mostrar u ocultar la conversación al lado"),
         (Atajo::Ajustes, "Ctrl+,", "Configuración"),
         (Atajo::Hoja, "Ctrl+/", "Esta hoja de atajos"),
