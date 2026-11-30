@@ -262,7 +262,14 @@ impl App {
                             // LO QUE NO LLEGÓ, DICHO. Un aviso que se quedó en el
                             // registro porque el globo falló es justo el que el
                             // operador no ha visto de ninguna otra forma.
-                            if !a.enseñado {
+                            //
+                            // `fallo_el_globo` Y NO `!enseñado`: lo que el silencio
+                            // del arranque apunta sin globo también tiene
+                            // `enseñado = 0`, y salía aquí en ámbar como «el globo
+                            // no llegó: —», un fallo de entrega que no hubo. Lo
+                            // distingue el núcleo (`Registrado::se_callo`), para
+                            // que esto y el ticket no puedan leerlo distinto.
+                            if a.fallo_el_globo() {
                                 ui.label(
                                     egui::RichText::new(i18n::trf(
                                         "el globo no llegó: {motivo}",
@@ -270,6 +277,15 @@ impl App {
                                     ))
                                     .small()
                                     .color(theme::amber()),
+                                );
+                            } else if a.se_callo() {
+                                // Y SE DICE POR QUÉ NO HUBO GLOBO, en gris: sin
+                                // esta línea el operador ve un aviso que nunca le
+                                // saltó y no sabe si el vigilante falló.
+                                ui.label(
+                                    egui::RichText::new(i18n::tr("sin globo: estaba así al abrir Lucy"))
+                                        .small()
+                                        .weak(),
                                 );
                             }
                             ui.add_space(4.0);
@@ -1577,7 +1593,11 @@ impl App {
         // LO QUE NO LLEGÓ A LA PANTALLA, DICHO TAMBIÉN EN EL TICKET: cambia la
         // urgencia de lo que se lee. Quiere decir «esto lleva ahí sin que nadie lo
         // viera». Se reutiliza la frase que ya está traducida.
-        if !a.enseñado {
+        //
+        // SOLO SI FALLÓ DE VERDAD: con `!a.enseñado`, cada aviso callado en el
+        // silencio del arranque viajaba al ticket como «el globo no llegó: —», un
+        // fallo de entrega que no hubo. Ver `Registrado::se_callo`.
+        if a.fallo_el_globo() {
             s.push('\n');
             s.push_str(&i18n::trf(
                 "el globo no llegó: {motivo}",

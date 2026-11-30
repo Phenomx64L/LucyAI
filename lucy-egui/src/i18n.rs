@@ -4980,6 +4980,13 @@ pub const FRASES: &[Frase] = &[
         "noch keine Adresse",
     ),
     f!("sin etiqueta", "no label", "sem etiqueta", "sans étiquette", "ohne Label"),
+    f!(
+        "sin globo: estaba así al abrir Lucy",
+        "no toast: it was already like this when Lucy opened",
+        "sem alerta: já estava assim ao abrir a Lucy",
+        "sans bulle : c'était déjà ainsi à l'ouverture de Lucy",
+        "ohne Benachrichtigung: war beim Öffnen von Lucy schon so",
+    ),
     f!("sin migrar", "not migrated", "por migrar", "non migré", "nicht migriert"),
     f!(
         "sin modelo de texto no se destila ninguna sesión",

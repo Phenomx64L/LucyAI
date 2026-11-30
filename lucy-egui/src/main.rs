@@ -6476,6 +6476,42 @@ fn globos_del_vigilante(nacio: i64, ahora: i64) -> bool {
     ahora - nacio >= SILENCIO_AL_ARRANCAR
 }
 
+/// Una ronda del vigilante con todo lo que necesita para correr en su hilo,
+/// el globo incluido. Ver `App::rondas_que_tocan`.
+enum RondaDelVigilante {
+    Local {
+        // En caja: la foto pesa diez veces lo que la ronda remota.
+        snap: Box<lucy_core::system::SysSnapshot>,
+        servicios: Option<Vec<lucy_core::system::DownService>>,
+        ahora: i64,
+        globos: bool,
+    },
+    Remota { hosts: Vec<lucy_core::hosts::Host>, ahora: i64, globos: bool },
+}
+
+impl RondaDelVigilante {
+    /// Si lo que diga esta ronda llevará globo de Windows.
+    #[cfg(test)]
+    fn globos(&self) -> bool {
+        match self {
+            RondaDelVigilante::Local { globos, .. } | RondaDelVigilante::Remota { globos, .. } => *globos,
+        }
+    }
+
+    /// La pasada de `lucy_core::watch`, con el globo que se decidió al crearla:
+    /// es el último eslabón del silencio del arranque en el shell.
+    fn corre(self) -> Vec<lucy_core::watch::Decision> {
+        match self {
+            RondaDelVigilante::Local { snap, servicios, ahora, globos } => {
+                lucy_core::watch::pasada_con(&snap, servicios.as_deref(), ahora, globos)
+            }
+            RondaDelVigilante::Remota { hosts, ahora, globos } => {
+                lucy_core::watch::pasada_remota_con(&hosts, ahora, globos)
+            }
+        }
+    }
+}
+
 /// Por qué Lucy no puede contestar con el modelo elegido.
 ///
 /// ── NO HABÍA PRIMERA VEZ ────────────────────────────────────────────────────
@@ -15871,6 +15907,49 @@ impl App {
     /// —que el vigilante necesita para saber qué se cayó— corre en su hilo cada
     /// treinta segundos. Lo caro, que es lo que solo sirve para pintar, se queda
     /// en `refresh_tablero`.
+    /// Las rondas del vigilante que tocan ahora, con su globo ya decidido, y la
+    /// hora de la última apuntada. `vigilar` solo las lanza.
+    ///
+    /// APARTE PARA QUE EL SILENCIO DEL ARRANQUE TENGA GUARDIA EN SUS ESLABONES.
+    /// Solo se probaba `globos_del_vigilante`, con un `nacio` inventado: con
+    /// `nacio: 0` en el constructor, o con un `true` en lugar de `globos` en
+    /// cualquiera de las dos llamadas, abrir Lucy volvía a ser dos
+    /// notificaciones en el primer minuto (hallazgo E1) y todo seguía en verde.
+    /// La remota era la más expuesta: `vigilante_remoto_ultima` nace en cero,
+    /// así que dispara en el primer fotograma, de lleno dentro del silencio.
+    fn rondas_que_tocan(
+        &mut self,
+        s: &lucy_core::system::SysSnapshot,
+        ahora: i64,
+    ) -> (Option<RondaDelVigilante>, Option<RondaDelVigilante>) {
+        let globos = globos_del_vigilante(self.nacio, ahora);
+        let local = (self.vigilante_rx.is_none() && ahora - self.vigilante_ultima >= VIGILANTE_CADA_SECS)
+            .then(|| {
+                self.vigilante_ultima = ahora;
+                RondaDelVigilante::Local {
+                    snap: Box::new(s.clone()),
+                    // `None` mientras la sonda no haya contestado nunca: ver
+                    // `svc_medidos`. Es lo que evita que la primera pasada de
+                    // cada arranque anuncie una recuperación que no ha pasado.
+                    servicios: self.svc_medidos.then(|| self.services.clone()),
+                    ahora,
+                    globos,
+                }
+            });
+        // LA RONDA REMOTA VA APARTE Y MÁS DESPACIO. Cada equipo es una sesión
+        // WinRM contra la red: al ritmo del vigilante local, veinte servidores
+        // serían veinte sesiones por minuto y el vigilante sería carga para lo
+        // que vigila.
+        let remota = (self.vigilante_remoto_rx.is_none()
+            && !self.remote_hosts.is_empty()
+            && ahora - self.vigilante_remoto_ultima >= lucy_core::watch::REMOTO_CADA_SECS)
+            .then(|| {
+                self.vigilante_remoto_ultima = ahora;
+                RondaDelVigilante::Remota { hosts: self.remote_hosts.clone(), ahora, globos }
+            });
+        (local, remota)
+    }
+
     fn vigilar(&mut self, force: bool) {
         if force || self.sys_last.elapsed() >= Duration::from_millis(1000) {
             self.sys.refresh(); // el % de CPU es el delta desde el último refresco
@@ -15934,41 +16013,22 @@ impl App {
             // PowerShell, que son doscientos milisegundos. Hacerlo aquí perdería
             // doce frames seguidos cada vez que algo se rompe — justo cuando el
             // operador va a mirar la pantalla.
-            if self.vigilante_rx.is_none()
-                && ahora - self.vigilante_ultima >= VIGILANTE_CADA_SECS
-            {
-                self.vigilante_ultima = ahora;
-                let snap = s.clone();
-                // `None` mientras la sonda no haya contestado nunca: ver
-                // `svc_medidos`. Es lo que evita que la primera pasada de cada
-                // arranque anuncie una recuperación que no ha pasado.
-                let servicios = self.svc_medidos.then(|| self.services.clone());
-                let globos = globos_del_vigilante(self.nacio, ahora);
+            //
+            // Y en su propio hilo cada ronda, distintos: una sonda que se cuelga
+            // en un equipo apagado tarda su plazo entero, y bloquear con eso la
+            // vigilancia de ESTA máquina sería dejar de mirar lo que sí se ve.
+            let (local, remota) = self.rondas_que_tocan(&s, ahora);
+            if let Some(r) = local {
                 let (tx, rx) = std::sync::mpsc::channel();
                 std::thread::spawn(move || {
-                    let _ = tx.send(lucy_core::watch::pasada_con(&snap, servicios.as_deref(), ahora, globos));
+                    let _ = tx.send(r.corre());
                 });
                 self.vigilante_rx = Some(rx);
             }
-
-            // LA RONDA REMOTA VA APARTE Y MÁS DESPACIO. Cada equipo es una
-            // sesión WinRM contra la red: al ritmo del vigilante local, veinte
-            // servidores serían veinte sesiones por minuto y el vigilante sería
-            // carga para lo que vigila.
-            //
-            // Y en su propio hilo, distinto del local: una sonda que se cuelga
-            // en un equipo apagado tarda su plazo entero, y bloquear con eso la
-            // vigilancia de ESTA máquina sería dejar de mirar lo que sí se ve.
-            if self.vigilante_remoto_rx.is_none()
-                && !self.remote_hosts.is_empty()
-                && ahora - self.vigilante_remoto_ultima >= lucy_core::watch::REMOTO_CADA_SECS
-            {
-                self.vigilante_remoto_ultima = ahora;
-                let hosts = self.remote_hosts.clone();
-                let globos = globos_del_vigilante(self.nacio, ahora);
+            if let Some(r) = remota {
                 let (tx, rx) = std::sync::mpsc::channel();
                 std::thread::spawn(move || {
-                    let _ = tx.send(lucy_core::watch::pasada_remota_con(&hosts, ahora, globos));
+                    let _ = tx.send(r.corre());
                 });
                 self.vigilante_remoto_rx = Some(rx);
             }
@@ -24732,6 +24792,25 @@ mod llevarse_un_aviso {
     }
 
     #[test]
+    fn lo_callado_al_arrancar_no_viaja_al_ticket_como_globo_perdido() {
+        // El silencio del arranque apunta sin globo, con `enseñado = 0` como un
+        // globo que falló. Con `!a.enseñado` el ticket decía «el globo no llegó:
+        // —», un fallo de entrega que no hubo, y le subía la urgencia a lo que
+        // estaba así antes de abrir Lucy.
+        let mut a = aviso(Nivel::Critico, "Disco casi lleno", "C: al 94 %");
+        a.enseñado = false;
+        a.motivo = lucy_core::notify::CALLADO_AL_ARRANCAR.into();
+        let t = App::aviso_para_ticket(&a, "EQ");
+        assert!(!t.contains("globo"), "lo callado sale como globo perdido: {t}");
+        // Ni el motivo interno: es una marca del registro, no una frase.
+        assert!(!t.contains(lucy_core::notify::CALLADO_AL_ARRANCAR), "viaja la marca del registro: {t}");
+        // Y un fallo de verdad sin motivo sigue saliendo, con su «—».
+        a.motivo = String::new();
+        let t = App::aviso_para_ticket(&a, "EQ");
+        assert!(t.contains("el globo no llegó: —"), "un globo perdido sin motivo dejó de decirse: {t}");
+    }
+
+    #[test]
     fn un_secreto_en_el_cuerpo_de_un_aviso_no_sale_de_la_maquina() {
         // El cuerpo puede llevar los primeros doscientos caracteres de lo que
         // imprimio una maquina remota: salida de TERCEROS. El depurado va dentro
@@ -26914,6 +26993,133 @@ mod las_ocho_vistas {
         assert!(SILENCIO_AL_ARRANCAR <= 300, "el silencio se come avisos de verdad");
     }
 
+    /// Una foto con un disco `Q:\` al 97 % y todo lo demás en calma. `Q:` para
+    /// que su clave no la comparta ningún otro aviso de la base de las pruebas.
+    fn con_q_al_97() -> lucy_core::system::SysSnapshot {
+        const TOTAL: u64 = 1_000_000_000_000;
+        lucy_core::system::SysSnapshot {
+            host: "PRUEBA".into(),
+            os: "Windows".into(),
+            kernel: String::new(),
+            cpu_brand: String::new(),
+            cpu_pct: 5.0,
+            cpu_medida: true,
+            per_core: vec![5.0],
+            mem_used: 2_000_000_000,
+            mem_total: 16_000_000_000,
+            swap_used: 0,
+            swap_total: 0,
+            uptime_secs: 3_600,
+            cores: 1,
+            nucleos_fisicos: 1,
+            cpu_mhz: 0,
+            disks: vec![lucy_core::system::DiskInfo {
+                name: "Datos".into(),
+                mount: "Q:\\".into(),
+                total: TOTAL,
+                avail: TOTAL / 100 * 3,
+                soporte: lucy_core::system::Soporte::Ssd,
+                fs: "NTFS".into(),
+                extraible: false,
+            }],
+        }
+    }
+
+    #[test]
+    fn el_silencio_del_arranque_llega_a_las_dos_rondas() {
+        // EL AYUDANTE SOLO NO GUARDA NADA: la prueba de arriba le pasa un `nacio`
+        // inventado. Esto mira los eslabones de verdad: que la `App` nazca AHORA
+        // —con `nacio: 0` los globos irían puestos desde el primer fotograma— y
+        // que las dos rondas salgan con el globo que toca. La remota es la más
+        // expuesta, porque dispara en el primer fotograma.
+        let mut app = App::new_con(None, false);
+        let ahora = ahora_epoch();
+        assert!((ahora - app.nacio).abs() <= 5, "la App no nace ahora: nacio = {}", app.nacio);
+        // Las dos cadencias vencidas, y un equipo remoto que vigilar. Nada de
+        // esto abre la base ni el almacén: solo se ARMAN las rondas.
+        app.vigilante_ultima = 0;
+        app.vigilante_remoto_ultima = 0;
+        app.remote_hosts = lucy_core::hosts::parse(r#"[{"id":"h-prueba","name":"PRUEBA"}]"#);
+        assert_eq!(app.remote_hosts.len(), 1, "el equipo de prueba no se leyó");
+        let foto = con_q_al_97();
+
+        let (l, r) = app.rondas_que_tocan(&foto, ahora);
+        assert!(!l.expect("no tocó la ronda local").globos(), "la ronda local lleva globo al arrancar");
+        assert!(!r.expect("no tocó la ronda remota").globos(), "la ronda remota lleva globo al arrancar");
+
+        // Pasado el silencio, las dos con globo: un silencio que no acaba se
+        // come los avisos de verdad.
+        app.vigilante_ultima = 0;
+        app.vigilante_remoto_ultima = 0;
+        let (l, r) = app.rondas_que_tocan(&foto, app.nacio + SILENCIO_AL_ARRANCAR);
+        assert!(l.expect("no tocó la ronda local").globos(), "la ronda local no lleva globo nunca");
+        assert!(r.expect("no tocó la ronda remota").globos(), "la ronda remota no lleva globo nunca");
+    }
+
+    #[test]
+    fn la_ronda_local_lleva_su_globo_hasta_el_nucleo() {
+        // EL ÚLTIMO ESLABÓN: que `corre` le pase al núcleo el globo que se
+        // decidió, y no un `true`. Se ve en la fila que deja: lo apuntado sin
+        // globo lleva `CALLADO_AL_ARRANCAR`.
+        //
+        // ANTES QUE NADA, LOS GLOBOS FUERA: si `corre` pasara `true`, el núcleo
+        // lanzaría un toast de verdad en la sesión de quien corre las pruebas.
+        // Con el cerrojo, la mutación deja `GLOBOS_APAGADOS` en la fila y la
+        // prueba cae sin que salga nada. Y la base es la del proceso, en
+        // %TEMP% (`db_path`), nunca la del operador.
+        lucy_core::notify::sin_globos();
+        let p = db_path().expect("la base de las pruebas");
+        lucy_core::schema::init_or_create(&p).expect("abrir la base de las pruebas");
+        // La tabla de avisos la crea `notify` la primera vez que la usa, no el
+        // esquema: sin esto, corrida sola, la prueba caía en el DELETE y una
+        // mutación de `corre` parecía cazada cuando no se había llegado a mirar.
+        lucy_core::notify::ensure_schema().expect("la tabla de avisos");
+        lucy_core::with_db(|c| {
+            c.execute("DELETE FROM avisos WHERE clave LIKE '%Q:%'", []).map_err(|e| e.to_string())?;
+            Ok(())
+        })
+        .expect("vaciar lo de Q:");
+        lucy_core::watch::olvida_la_sesion();
+
+        let r = RondaDelVigilante::Local { snap: Box::new(con_q_al_97()), servicios: None, ahora: ahora_epoch(), globos: false };
+        let ds = r.corre();
+        assert!(
+            ds.iter().any(|d| matches!(d, lucy_core::watch::Decision::Avisa(s, _) if s.clave.contains("Q:"))),
+            "un disco al 97 % no es noticia: {ds:?}"
+        );
+        let filas: Vec<_> =
+            lucy_core::notify::sin_ver(500).into_iter().filter(|f| f.clave.contains("Q:")).collect();
+        assert_eq!(filas.len(), 1, "lo de la ronda no se apuntó: {filas:?}");
+        assert!(filas[0].se_callo(), "la ronda sin globo llegó al núcleo con globo: {:?}", filas[0].motivo);
+    }
+
+    #[test]
+    fn las_dos_pasadas_del_vigilante_salen_de_la_ronda_con_su_globo() {
+        // LA REMOTA NO SE PUEDE CORRER EN UNA PRUEBA: `pasada_remota_con` lee la
+        // contraseña de cada equipo del Credential Manager. Así que su eslabón se
+        // ata en el fuente de producción —sin pruebas ni comentarios, ver
+        // `fuente_sin_pruebas`—: una sola llamada a cada pasada, la de `corre`,
+        // con el `globos` de la ronda. Y ninguna a las de siempre, `pasada` y
+        // `pasada_remota`, que llevan globo pase lo que pase.
+        let p = crate::fuente_sin_pruebas::produccion(include_str!("main.rs"));
+        assert_eq!(p.matches("lucy_core::watch::pasada_con(").count(), 1, "la pasada local se llama desde otro sitio");
+        assert_eq!(
+            p.matches("lucy_core::watch::pasada_remota_con(").count(),
+            1,
+            "la pasada remota se llama desde otro sitio"
+        );
+        assert!(
+            p.contains("lucy_core::watch::pasada_con(&snap, servicios.as_deref(), ahora, globos)"),
+            "la pasada local ya no lleva el globo de la ronda"
+        );
+        assert!(
+            p.contains("lucy_core::watch::pasada_remota_con(&hosts, ahora, globos)"),
+            "la pasada remota ya no lleva el globo de la ronda"
+        );
+        assert!(!p.contains("lucy_core::watch::pasada("), "vuelve la pasada local con globo siempre");
+        assert!(!p.contains("lucy_core::watch::pasada_remota("), "vuelve la pasada remota con globo siempre");
+    }
+
     #[test]
     fn la_tarjeta_de_servicios_no_afirma_lo_que_no_ha_medido() {
         // Lista vacía y sonda sin contestar —PowerShell bloqueado— decía «✓ Todos
@@ -27061,6 +27267,42 @@ mod las_ocho_vistas {
 
     fn fabricados(t: &[(String, egui::Rect, egui::Rect)]) -> usize {
         t.iter().filter(|(s, _, _)| s.starts_with("AVISO-FABRICADO-")).count()
+    }
+
+    #[test]
+    fn la_bandeja_no_pinta_lo_callado_al_arrancar_como_un_globo_que_fallo() {
+        // LO QUE SE VEÍA: abrir Lucy con un disco por encima del umbral, y en la
+        // bandeja de «Avanzado» el aviso de la primera pasada con «el globo no
+        // llegó: —» debajo, en ámbar. El silencio del arranque lo había callado
+        // a propósito, y la bandeja lo leía como un fallo porque solo miraba
+        // `enseñado`. Dos avisos: uno callado y uno cuyo globo falló de verdad.
+        let pintado = pinta_con(View::Configuracion, 1136.0, ALTO_ENTERO, |a| {
+            con_la_bandeja_llena(a, PestanaAjustes::Avanzado);
+            let mut v = veinte_avisos();
+            v.truncate(2);
+            v[0].enseñado = false;
+            v[0].motivo = lucy_core::notify::CALLADO_AL_ARRANCAR.into();
+            v[1].enseñado = false;
+            v[1].motivo = String::new();
+            a.avisos_sin_ver = 2;
+            a.avisos_l = Some(v);
+        });
+        assert_eq!(fabricados(&pintado), 2, "la bandeja no pinta los dos avisos");
+        let textos: Vec<&str> = pintado.iter().map(|(s, _, _)| s.as_str()).collect();
+        let perdidos = textos.iter().filter(|s| s.starts_with("el globo no llegó")).count();
+        // Uno, el que falló: si fueran dos, lo callado sale como fallo; si
+        // ninguno, el fallo de verdad dejó de decirse.
+        assert_eq!(perdidos, 1, "globos perdidos pintados: {perdidos} en {textos:?}");
+        assert!(textos.contains(&"el globo no llegó: —"), "el globo perdido sin motivo no se pinta: {textos:?}");
+        assert_eq!(
+            textos.iter().filter(|s| **s == "sin globo: estaba así al abrir Lucy").count(),
+            1,
+            "lo callado no dice por qué no hubo globo: {textos:?}"
+        );
+        assert!(
+            !textos.iter().any(|s| s.contains(lucy_core::notify::CALLADO_AL_ARRANCAR)),
+            "se pinta la marca del registro"
+        );
     }
 
     #[test]
