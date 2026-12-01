@@ -2274,18 +2274,9 @@ impl App {
                     // un número, y de lo que hay que fiarse es del criterio.
                     for c in r.clusters.iter().take(8) {
                         ui.label(
-                            egui::RichText::new(format!(
-                                "· «{}» absorbe {} — parecido {:.0} %",
-                                c.canonical_title,
-                                if c.merged_ids.len() == 1 {
-                                    "1 memoria".to_string()
-                                } else {
-                                    format!("{} memorias", c.merged_ids.len())
-                                },
-                                c.overlap_score * 100.0
-                            ))
-                            .size(theme::FS_CAPTION)
-                            .color(theme::txt3()),
+                            egui::RichText::new(linea_de_duplicado(c))
+                                .size(theme::FS_CAPTION)
+                                .color(theme::txt3()),
                         );
                     }
                 }
@@ -2321,6 +2312,7 @@ impl App {
         let reembebiendo = self.reembeber_rx.is_some();
         let sin_vec = self.sin_vector;
         let sin_vec_mem = self.sin_vector_mem;
+        let detalle = self.detalle;
         let mut copiar = false;
         let mut recargar = false;
         let mut reembeber: Option<upkeep::Clase> = None;
@@ -2358,6 +2350,19 @@ impl App {
                                 .color(if n == 0 { theme::faint() } else { theme::txt2() }),
                         );
                     });
+                }
+                // DÓNDE SE VEN. Desde la fase 3, Resúmenes y Patrones son pestañas
+                // que solo salen con el detalle (Ctrl+O), y esta tabla las contaba
+                // sin decirlo: el operador sabía que tenía 40 resúmenes y no tenía
+                // de dónde sacar cómo abrirlos. Ninguna ayuda visible lo decía.
+                if !detalle && (r.cristales > 0 || r.patrones > 0) {
+                    ui.label(
+                        egui::RichText::new(i18n::tr(
+                            "Los resúmenes y los patrones se ven con el detalle encendido (Ctrl+O).",
+                        ))
+                        .size(theme::FS_CAPTION)
+                        .color(theme::faint()),
+                    );
                 }
                 // Sin vector: solo se encuentran por palabras. Cada fila aparece
                 // únicamente cuando hay algo que arreglar — una fila fija que
@@ -2523,11 +2528,7 @@ impl App {
                 .save_file()
             {
                 self.upkeep_msg = match lucy_core::upkeep::backup(&d) {
-                    Ok(b) => format!(
-                        "Copia guardada: {:.1} MB en {}",
-                        b as f64 / 1_048_576.0,
-                        d.display()
-                    ),
+                    Ok(b) => aviso_de_copia(b, &d),
                     Err(e) => e,
                 };
             }
@@ -2536,7 +2537,7 @@ impl App {
             if armada == Some(p) {
                 self.purga_armada = None;
                 self.upkeep_msg = match lucy_core::upkeep::purga(p) {
-                    Ok(n) => format!("{n} filas quitadas."),
+                    Ok(n) => aviso_de_purga(n),
                     Err(e) => e,
                 };
                 self.recuento = None;
@@ -2548,6 +2549,48 @@ impl App {
             }
         }
     }
+}
+
+// ── LOS AVISOS DE MANTENIMIENTO, EN EL IDIOMA PUESTO ─────────────────────────
+//
+// Eran tres `format!` con el español escrito dentro: en inglés salía «Copia
+// guardada: 7.2 MB en …» y «14 filas quitadas.». Ninguna guardia los veía —el
+// mensaje va a `upkeep_msg` y se pinta veinte líneas más abajo, y la del
+// duplicado parte la llamada en varias líneas—. Aparte para poder probarlos sin
+// abrir el diálogo del sistema ni purgar una base.
+
+/// «Copia guardada: 7.2 MB en C:\…».
+fn aviso_de_copia(bytes: u64, ruta: &std::path::Path) -> String {
+    i18n::trf(
+        "Copia guardada: {mb} MB en {ruta}",
+        &[
+            ("mb", &format!("{:.1}", bytes as f64 / 1_048_576.0)),
+            ("ruta", &ruta.display().to_string()),
+        ],
+    )
+}
+
+/// «14 filas quitadas.».
+fn aviso_de_purga(n: usize) -> String {
+    i18n::trf("{n} filas quitadas.", &[("n", &n.to_string())])
+}
+
+/// Una línea de la lista de duplicados: cuál absorbe a cuántas y cuánto se
+/// parecen.
+fn linea_de_duplicado(c: &lucy_core::consolidate::Cluster) -> String {
+    let cuantas = if c.merged_ids.len() == 1 {
+        i18n::tr("1 memoria").to_string()
+    } else {
+        i18n::trf("{n} memorias", &[("n", &c.merged_ids.len().to_string())])
+    };
+    i18n::trf(
+        "· «{titulo}» absorbe {cuantas} — parecido {p} %",
+        &[
+            ("titulo", &c.canonical_title),
+            ("cuantas", &cuantas),
+            ("p", &format!("{:.0}", c.overlap_score * 100.0)),
+        ],
+    )
 }
 
 #[cfg(test)]
@@ -3647,6 +3690,82 @@ pub(crate) mod tests {
         for vieja in ["Memorias", "Núcleo", "Cristales", "Principios"] {
             assert!(!pinta_la_memoria(ALTO, como_la_maquina(true)).iter().any(|(s, _, _)| s == vieja), "sigue la pestaña «{vieja}»");
         }
+    }
+
+    /// Mantenimiento con algo de todo, pintado en `l`. El arnés pinta en español
+    /// con el cerrojo cogido; se cambia dentro de `prepara`, que corre con él, y
+    /// el arnés deja el idioma como estaba al volver.
+    fn mantenimiento_en(l: i18n::Lang, detalle: bool) -> Textos {
+        pinta_con(View::Memoria, 1136.0, crate::las_ocho_vistas::ALTO_ENTERO, move |a| {
+            i18n::set(l);
+            a.detalle = detalle;
+            a.mem_tab = MemTab::Mantenimiento;
+            a.recuento = Some(lucy_core::upkeep::Recuento {
+                memorias: 52,
+                automaticas: 30,
+                fijadas: 4,
+                trozos: 797,
+                retiradas: 6,
+                cristales: 40,
+                patrones: 3,
+                documentos: 2,
+                ..Default::default()
+            });
+            a.mant_info = Some(Vec::new());
+        })
+    }
+
+    #[test]
+    fn mantenimiento_dice_con_que_tecla_se_ven_los_resumenes() {
+        // Las filas «Resúmenes» y «Patrones» contaban 40 y 3 sin decir que sus
+        // pestañas solo salen con Ctrl+O, y ninguna ayuda visible lo decía: la
+        // hoja de atajos describía Ctrl+O como «Trace y Prompt». Sin el detalle
+        // hay una pista con la tecla; con él ya están a la vista y sobra.
+        let tecla = |t: &Textos| t.iter().any(|(s, _, _)| s.contains("Ctrl+O"));
+        assert!(tecla(&mantenimiento_en(i18n::Lang::Es, false)), "sin el detalle, nada dice cómo abrir los resúmenes");
+        assert!(!tecla(&mantenimiento_en(i18n::Lang::Es, true)), "con el detalle encendido la pista sobra");
+        // Y la hoja de atajos —de la que sale también Ctrl+K— dice que Ctrl+O
+        // es lo que abre Resúmenes y Patrones en Memoria.
+        let (_, _, que) = crate::atajos::Atajo::TODOS
+            .iter()
+            .find(|(a, _, _)| *a == crate::atajos::Atajo::Detalle)
+            .expect("Ctrl+O en la hoja");
+        assert!(que.contains("Memoria") && que.contains("resúmenes"), "la hoja de atajos no dice qué hace Ctrl+O en Memoria: «{que}»");
+    }
+
+    #[test]
+    fn mantenimiento_sale_entero_en_ingles() {
+        // «· fijadas», «Retiradas», «sesiones destiladas» y «Documentos
+        // ingeridos» no estaban en la tabla: `fila()` y `tr(nombre)` los pasaban
+        // por `tr`, que devuelve el español cuando no encuentra la frase, y
+        // ninguna guardia lo veía porque llegan por una variable. En inglés el
+        // panel salía a medias y la purga decía «Delete Retiradas?».
+        let t = mantenimiento_en(i18n::Lang::En, false);
+        let hay = |p: &str| t.iter().any(|(s, _, _)| s == p);
+        for es in ["· fijadas", "Retiradas", "sesiones destiladas", "Documentos ingeridos"] {
+            assert!(!hay(es), "Mantenimiento en inglés pinta «{es}»");
+        }
+        for en in ["· pinned", "Retired", "distilled sessions", "Ingested documents"] {
+            assert!(hay(en), "Mantenimiento en inglés no pinta «{en}»");
+        }
+        // Y los avisos que iban con el español escrito en un `format!`.
+        let _i = i18n::turno_del_idioma();
+        let previo = i18n::lang();
+        i18n::set(i18n::Lang::En);
+        let copia = aviso_de_copia(7_549_747, std::path::Path::new(r"C:\copias\lucy.db"));
+        let purga = aviso_de_purga(14);
+        let c = |n: usize| lucy_core::consolidate::Cluster {
+            canonical_id: 3,
+            canonical_title: "revisa el spooler".into(),
+            merged_ids: (0..n as i64).collect(),
+            overlap_score: 0.834,
+        };
+        let (una, dos) = (linea_de_duplicado(&c(1)), linea_de_duplicado(&c(2)));
+        i18n::set(previo);
+        assert_eq!(copia, r"Backup saved: 7.2 MB at C:\copias\lucy.db");
+        assert_eq!(purga, "14 rows removed.");
+        assert_eq!(una, "· «revisa el spooler» absorbs 1 memory — 83 % alike");
+        assert_eq!(dos, "· «revisa el spooler» absorbs 2 memories — 83 % alike");
     }
 
     #[test]

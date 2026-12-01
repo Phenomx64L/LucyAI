@@ -269,7 +269,11 @@ impl App {
         self.inv_stop.store(true, std::sync::atomic::Ordering::Relaxed);
         self.inv_rx = None;
         self.inv_desde = None;
-        self.inv_error = "Escaneo detenido.".into();
+        // UNA NOTA Y NO UN ERROR. Iba a `inv_error`, sin traducir, y desde la
+        // fase 3 eso se pinta en el recuadro rojo y cambia el botón de la
+        // tarjeta a «Reintentar»: parar a propósito se leía como un escaneo
+        // que había fallado. La nota se traduce al pintarla, no aquí.
+        self.inv_detenido = true;
     }
 
     pub(crate) fn inv_cabecera(&mut self, ui: &mut egui::Ui) {
@@ -484,6 +488,7 @@ impl App {
                     // porque es exactamente el dato que se viene a comprobar.
                     self.inv_data = lucy_core::inventory::Inventory::default();
                     self.inv_error.clear();
+                    self.inv_detenido = false;
                     self.inv_last.clear();
                     self.inv_sort = [None; lucy_core::inventory::Categoria::ALL.len()];
                     // La línea base es POR EQUIPO. Sin esto, el panel seguiría
@@ -718,6 +723,7 @@ impl App {
             return;
         }
         self.inv_error.clear();
+        self.inv_detenido = false;
         // «ESTE EQUIPO» Y «UN EQUIPO QUE YA NO ESTÁ» NO SON EL MISMO CASO, y se
         // derrumbaban en uno. Un `find()` que no encuentra devuelve `None`, y el
         // `filter` posterior no lo arregla porque ya era `None`: el hilo se iba

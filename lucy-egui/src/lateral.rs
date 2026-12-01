@@ -1719,6 +1719,75 @@ mod tests {
     }
 
     #[test]
+    fn el_carril_no_dice_que_hay_un_plan_cuando_no_lo_hay() {
+        // La frase salía con que el panel tuviera algo que enseñar: un comando
+        // ya terminado —el historial no se vacía al acabar el turno—, un plan con
+        // todos sus pasos hechos, o Ctrl+O encendido tras el primer mensaje, que
+        // en Memoria es lo que enseña Resúmenes y Patrones. Las tres a la vez y
+        // por separado, en una herramienta y en Memoria: en ninguna hay plan.
+        use lucy_core::agent::{ExecEntry, PlanStep, StepStatus};
+        let _t = crate::layout::turno_del_acento();
+        let _i = i18n::turno_del_idioma();
+        let previo = i18n::lang();
+        i18n::set(i18n::Lang::Es);
+        type Prepara = fn(&mut App);
+        let casos: [(&str, Prepara); 3] = [
+            ("un comando ya terminado", |a| {
+                a.tabs[0].ws.exec_push(ExecEntry {
+                    cmd: "Get-Service".into(),
+                    output: "Running  Spooler".into(),
+                    ok: true,
+                    ..Default::default()
+                });
+            }),
+            ("un plan con todos sus pasos hechos", |a| {
+                let _ = a.tabs[0].ws.plan_append(PlanStep {
+                    label: "Ejecutar (EXECUTE)".into(),
+                    detail: "Get-Service".into(),
+                    status: StepStatus::Done,
+                    ..Default::default()
+                });
+            }),
+            ("Ctrl+O con un turno ya mandado", |a| {
+                a.detalle = true;
+                a.tabs[0].prompt = Some(lucy_core::prompt::Informe::default());
+            }),
+        ];
+        let mut mal = Vec::new();
+        for v in [View::Inventario, View::Memoria] {
+            // Y QUE EN ESA VISTA LA FRASE PUEDE SALIR: con un paso por hacer, sí.
+            // Sin esto, una vista sin carril daría la negativa por buena.
+            let mut app = app_con_dos();
+            app.tab = 0;
+            app.view = v;
+            app.lucy_plegada = false;
+            let _ = app.tabs[0].ws.plan_append(PlanStep {
+                label: "Ejecutar (EXECUTE)".into(),
+                detail: "Get-Service".into(),
+                ..Default::default()
+            });
+            let t = ventana_de(&mut app, 1707.0);
+            assert!(!los(&t, "Hay un plan en marcha").is_empty(), "{}: con un paso por hacer no lo dice", v.label());
+            for (que, prepara) in casos {
+                let mut app = app_con_dos();
+                app.tab = 0;
+                app.view = v;
+                app.lucy_plegada = false;
+                prepara(&mut app);
+                // Que el caso es de verdad uno de los que engañaban: el panel
+                // tiene algo que enseñar.
+                assert!(!app.pestanas_del_panel().is_empty(), "{que}: el panel no tiene nada, el caso no prueba nada");
+                let t = ventana_de(&mut app, 1707.0);
+                if !los(&t, "Hay un plan en marcha").is_empty() {
+                    mal.push(format!("{} con {que}", v.label()));
+                }
+            }
+        }
+        i18n::set(previo);
+        assert!(mal.is_empty(), "el carril afirma un plan que no existe: {mal:?}");
+    }
+
+    #[test]
     fn el_detalle_sigue_como_estaba_al_reiniciar() {
         let mut app = app_con_dos();
         app.detalle = true;
