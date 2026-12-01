@@ -589,6 +589,18 @@ impl App {
             if ok { StepStatus::Done } else { StepStatus::Error },
             Some(ms),
         );
+        // SI MURIÓ POR PERMISOS EN ESTE EQUIPO, se apunta ESTE paso: es lo único
+        // a lo que el panel de Plan ofrece elevar. Ver `ChatTab::denegados_aqui`.
+        // En otro equipo no: la elevación es de esta máquina, y `run_step` corre
+        // un remoto por su rama, sin elevar, aunque se le pida. Y cada vez que el
+        // paso vuelve se decide de nuevo: un reintento que falla por otra cosa ya
+        // no es un fallo de permisos.
+        let denegado = !ok && destino.is_empty() && lucy_core::elevate::looks_like_access_denied(&body);
+        let apuntados = &mut self.tabs[ti].denegados_aqui;
+        apuntados.retain(|x| *x != id);
+        if denegado {
+            apuntados.push(id.clone());
+        }
         // ── Y QUÉ EFECTO TUVO, QUE NO ES LO MISMO QUE CÓMO SALIÓ ────────────
         //
         // `Done` quiere decir «PowerShell devolvió cero», y eso pasa igual cuando

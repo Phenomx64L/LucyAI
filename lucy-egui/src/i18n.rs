@@ -1041,6 +1041,13 @@ pub const FRASES: &[Frase] = &[
         "Verfügbare Befehle:",
     ),
     f!(
+        "Comandos que no se vuelven a proponer",
+        "Commands not proposed again",
+        "Comandos que não são propostos de novo",
+        "Commandes qui ne sont pas reproposées",
+        "Befehle, die nicht erneut vorgeschlagen werden",
+    ),
+    f!(
         "Comparar esta foto con la línea base",
         "Compare this snapshot against the baseline",
         "Comparar esta foto com a linha de base",
@@ -2108,6 +2115,13 @@ pub const FRASES: &[Frase] = &[
         "Estes serviços falharam ao arrancar nesta máquina: {lista}. Vê se têm uma causa comum, revê os últimos eventos e diz-me o que seria preciso para os pôr a funcionar.",
         "Ces services n'ont pas réussi à démarrer sur cette machine : {lista}. Regarde s'ils ont une cause commune, vérifie leurs derniers événements et dis-moi ce qu'il faudrait pour les relancer.",
         "Diese Dienste konnten auf diesem Rechner nicht starten: {lista}. Prüf, ob es eine gemeinsame Ursache gibt, sieh dir ihre letzten Ereignisse an und sag mir, was nötig wäre, um sie zum Laufen zu bringen.",
+    ),
+    f!(
+        "Estás editando este paso: propón el tuyo o cancela la edición.",
+        "You're editing this step: propose yours or cancel the edit.",
+        "Você está editando este passo: proponha o seu ou cancele a edição.",
+        "Vous modifiez cette étape : proposez la vôtre ou annulez la modification.",
+        "Du bearbeitest diesen Schritt: Schlag deinen vor oder brich die Bearbeitung ab.",
     ),
     f!("Etiquetas", "Tags", "Etiquetas", "Étiquettes", "Tags"),
     f!(
@@ -5394,6 +5408,13 @@ pub const FRASES: &[Frase] = &[
         "{n} amostras desde há {plazo}",
         "{n} mesures depuis {plazo}",
         "{n} Messwerte seit {plazo}",
+    ),
+    f!(
+        "{n} no se pueden volver a escribir tal cual: llevan dentro otra etiqueta, o su equipo se leería distinto.",
+        "{n} can't be written back exactly as they were: they carry another tag inside, or their machine would read differently.",
+        "{n} não podem ser reescritos tal como estavam: levam outra etiqueta dentro, ou a máquina seria lida de outra forma.",
+        "{n} ne peuvent pas être réécrites telles quelles : elles contiennent une autre balise, ou leur machine se lirait autrement.",
+        "{n} lassen sich nicht unverändert neu schreiben: Sie enthalten ein anderes Tag, oder ihr Rechner würde anders gelesen.",
     ),
     f!("{n} núcleos", "{n} cores", "{n} núcleos", "{n} cœurs", "{n} Kerne"),
     f!("{n} pasos", "{n} steps", "{n} passos", "{n} étapes", "{n} Schritte"),
