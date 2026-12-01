@@ -866,6 +866,48 @@ mod tests {
     }
 
     #[test]
+    fn solo_se_eleva_el_paso_de_aqui_que_corrio_y_fallo() {
+        // LA PUERTA, SOLA Y SIN UAC. La prueba de abajo arma un paso REMOTO, y
+        // desde que elevar exige además que el paso sea de este equipo ya no
+        // vigilaba la otra mitad: que el paso haya llegado a correr. Quitarle a
+        // `se_puede_lanzar` el `corrio_y_fallo` sobrevivía a la batería entera
+        // (lo vio la verificación de la revisión final), y entonces un paso LOCAL
+        // rechazado —el original que sustituye Editar— se podía lanzar elevado.
+        use lucy_core::agent::{PlanStep, StepStatus};
+        const CMD: &str = "Restart-Service Spooler";
+        let paso = |status: StepStatus, ms: Option<u64>, host: &str| PlanStep {
+            detail: CMD.into(),
+            status,
+            ms,
+            host: host.into(),
+            ..Default::default()
+        };
+        // Lo que pasa.
+        assert!(crate::se_puede_lanzar(&paso(StepStatus::Pending, None, ""), CMD, false));
+        assert!(
+            crate::se_puede_lanzar(&paso(StepStatus::Error, Some(40), ""), CMD, true),
+            "el reintento elevado de un paso de aquí que corrió y falló ya no pasa"
+        );
+        // Lo que no.
+        assert!(
+            !crate::se_puede_lanzar(&paso(StepStatus::Error, None, ""), CMD, true),
+            "un paso de aquí rechazado o caducado se lanza elevado"
+        );
+        assert!(
+            !crate::se_puede_lanzar(&paso(StepStatus::Error, Some(40), "SRV-01"), CMD, true),
+            "se eleva un paso de otro equipo"
+        );
+        assert!(
+            !crate::se_puede_lanzar(&paso(StepStatus::Error, Some(40), ""), CMD, false),
+            "un paso fallido se relanza sin pedirlo elevado"
+        );
+        assert!(
+            !crate::se_puede_lanzar(&paso(StepStatus::Error, Some(40), ""), "otro comando", true),
+            "se eleva otro comando que el del paso"
+        );
+    }
+
+    #[test]
     fn run_step_no_lanza_un_paso_que_ya_no_espera_ni_pidiendolo_elevado() {
         // LA PUERTA DE ABAJO: aunque un botón vuelva a ofrecer lo que no debe,
         // `run_step` mira el paso. Con un equipo que no está dado de alta, a

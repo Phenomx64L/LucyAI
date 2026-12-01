@@ -620,7 +620,8 @@ Un skill es una carpeta con un `SKILL.md` \n                 dentro. Se buscan j
             SLASH.iter().filter(|(_, _, l)| *l).map(|(c, _, _)| *c).collect();
         let con_clave: Vec<&str> = lucy_core::keys::PROVIDERS
             .iter()
-            .filter(|(k, _, _)| lucy_core::keys::has(k))
+            // Por `with_key`, que en pruebas no va al Credential Manager real.
+            .filter(|(k, _, _)| crate::with_key(k))
             .map(|(_, etiqueta, _)| *etiqueta)
             .collect();
         let herramientas: Vec<&str> =

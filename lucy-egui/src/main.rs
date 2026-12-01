@@ -847,6 +847,13 @@ fn start_turn(
         let _ = tx.send(lucy_core::chat::ChatEvent::Done);
         return rx;
     }
+    // EN PRUEBAS, EL TURNO NO SALE: se cierra con un error y sin hilo. Ver
+    // `pide_chips`.
+    if cfg!(test) {
+        let _ = tx.send(lucy_core::chat::ChatEvent::Error("sin red en las pruebas".into()));
+        let _ = tx.send(lucy_core::chat::ChatEvent::Done);
+        return rx;
+    }
     std::thread::spawn(move || {
         let (sys, informe) = pi.build(&query, &model);
         // QUÉ SE LE MANDÓ, ANTES DE MANDARLO. Mismo canal y mismo momento que el
@@ -5892,17 +5899,25 @@ fn aviso_de_clave(modelo: &str, hay: impl Fn(&str) -> bool) -> &'static str {
 fn with_key(provider: &str) -> bool {
     // LA MÁQUINA DE LA PRUEBA, si la hay, y SIN PASAR POR LA CACHÉ: la caché es
     // del proceso y la leen pruebas que corren a la vez con la máquina de verdad.
+    //
+    // Y SIN MÁQUINA DE PRUEBA, «SÍ», como la App inerte (`hay_clave`), y no el
+    // Credential Manager de quien corre las pruebas: las que pintan el selector
+    // de modelos sin `sin_maquina` lo leían (lo vio la verificación de la
+    // revisión final), y su resultado dependía de las claves de esa máquina.
     #[cfg(test)]
-    if let Some(v) = maquina_de_prueba::hay(provider) {
-        return v;
+    {
+        maquina_de_prueba::hay(provider).unwrap_or(true)
     }
-    let Ok(mut c) = cache_claves().lock() else { return true };
-    if let Some(v) = c.get(provider) {
-        return *v;
+    #[cfg(not(test))]
+    {
+        let Ok(mut c) = cache_claves().lock() else { return true };
+        if let Some(v) = c.get(provider) {
+            return *v;
+        }
+        let v = lucy_core::keys::has(provider);
+        c.insert(provider.to_string(), v);
+        v
     }
-    let v = lucy_core::keys::has(provider);
-    c.insert(provider.to_string(), v);
-    v
 }
 
 /// La pista de cuatro caracteres de la clave de un proveedor, o `None` si no
@@ -5915,11 +5930,16 @@ fn with_key(provider: &str) -> bool {
 /// guardada eran 57 formas, y con las seis habrían sido unas 81 sin que ninguna
 /// prueba lo viera. Ver `maquina_de_prueba`.
 fn pista_de_clave(provider: &str) -> Option<String> {
+    // En pruebas, sin máquina de prueba, ninguna clave guardada: nunca el
+    // Credential Manager de quien corre las pruebas. Ver `with_key`.
     #[cfg(test)]
-    if let Some(p) = maquina_de_prueba::pista(provider) {
-        return p;
+    {
+        maquina_de_prueba::pista(provider).unwrap_or(None)
     }
-    lucy_core::keys::hint(provider)
+    #[cfg(not(test))]
+    {
+        lucy_core::keys::hint(provider)
+    }
 }
 
 /// Una lectura de la base del operador hecha AL PINTAR, o una escritura en su
@@ -13577,7 +13597,14 @@ impl App {
     /// pone AL PEDIR y no al recibir, así que un Ollama caído no deja a la
     /// aplicación llamando a una puerta cerrada cada frame durante doce horas.
     fn pide_chips(&mut self) {
-        if self.chips_rx.is_some() {
+        // ── EN PRUEBAS NO SALE NADA DE LA MÁQUINA ─────────────────────────────
+        //
+        // Lo vio la verificación de la revisión final con una sonda en
+        // `keys::has`: las pruebas que pintan la ventana entera con la
+        // conversación vacía pasaban por aquí, que elige un modelo de nube CON LA
+        // CLAVE DE QUIEN CORRE LAS PRUEBAS y lanza la petición en un hilo. Una
+        // prueba no puede gastar su dinero ni mandar nada fuera.
+        if cfg!(test) || self.chips_rx.is_some() {
             return;
         }
         let ahora = SystemTime::now()
@@ -13636,6 +13663,11 @@ impl App {
     /// pestaña nueva diciendo que no se ha podido embellecer un título sería
     /// ruido puro sobre algo que nadie ha pedido.
     fn pide_titulo(&mut self, uid: usize, orden: &str) {
+        // En pruebas no se pide: es red con la clave de quien las corre. Ver
+        // `pide_chips`.
+        if cfg!(test) {
+            return;
+        }
         if self.titulo_rx.iter().any(|(u, _, _)| *u == uid) {
             return;
         }
@@ -13654,6 +13686,11 @@ impl App {
 
     /// Pregunta al proveedor si su clave sirve. En un hilo: es red.
     fn prueba_clave(&mut self, proveedor: &str) {
+        // En pruebas no se prueba: es red con la clave de quien las corre. Ver
+        // `pide_chips`.
+        if cfg!(test) {
+            return;
+        }
         if self.prueba_rx.iter().any(|(p, _)| p == proveedor) {
             return;
         }
@@ -25189,17 +25226,28 @@ mod llevarse_un_aviso {
         // globo que falló. Con `!a.enseñado` el ticket decía «el globo no llegó:
         // —», un fallo de entrega que no hubo, y le subía la urgencia a lo que
         // estaba así antes de abrir Lucy.
+        //
+        // EN ESPAÑOL Y CON EL CERROJO: el ticket va traducido, y sin el cerrojo
+        // otra prueba cambiaba el idioma a mitad —falló una de cada cuatro
+        // baterías, con «o alerta não chegou: —»—. Y peor: en otro idioma la
+        // primera aserción, que busca «globo», pasaba sin mirar nada.
+        let _i = i18n::turno_del_idioma();
+        let previo = i18n::lang();
+        i18n::set(i18n::Lang::Es);
         let mut a = aviso(Nivel::Critico, "Disco casi lleno", "C: al 94 %");
         a.enseñado = false;
         a.motivo = lucy_core::notify::CALLADO_AL_ARRANCAR.into();
         let t = App::aviso_para_ticket(&a, "EQ");
-        assert!(!t.contains("globo"), "lo callado sale como globo perdido: {t}");
+        let callado = !t.contains("globo");
         // Ni el motivo interno: es una marca del registro, no una frase.
-        assert!(!t.contains(lucy_core::notify::CALLADO_AL_ARRANCAR), "viaja la marca del registro: {t}");
+        let sin_marca = !t.contains(lucy_core::notify::CALLADO_AL_ARRANCAR);
         // Y un fallo de verdad sin motivo sigue saliendo, con su «—».
         a.motivo = String::new();
-        let t = App::aviso_para_ticket(&a, "EQ");
-        assert!(t.contains("el globo no llegó: —"), "un globo perdido sin motivo dejó de decirse: {t}");
+        let t2 = App::aviso_para_ticket(&a, "EQ");
+        i18n::set(previo);
+        assert!(callado, "lo callado sale como globo perdido: {t}");
+        assert!(sin_marca, "viaja la marca del registro: {t}");
+        assert!(t2.contains("el globo no llegó: —"), "un globo perdido sin motivo dejó de decirse: {t2}");
     }
 
     #[test]
