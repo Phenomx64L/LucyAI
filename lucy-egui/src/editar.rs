@@ -578,6 +578,53 @@ mod tests {
     }
 
     #[test]
+    fn encender_el_automatico_a_media_edicion_no_ejecuta_el_original() {
+        // EL OTRO CAMINO AL ORIGINAL: el rayo. Un paso local sin aviso, que el
+        // automático sí tomaría; Editar, escribir, y encender el automático. El
+        // rayo pone `auto` y llama a `auto_step` en ese mismo fotograma, que es lo
+        // que se hace aquí: el botón es un dibujo sin texto que el arnés no
+        // encuentra, y la puerta está en `auto_step`, por donde pasan todos.
+        //
+        // La respuesta de Lucy lleva el comando dentro, como de verdad: el motivo
+        // de la pausa se pinta en el chip de comandos de esa respuesta.
+        let mut v = Ventana::con(|app| {
+            const R: &str = "<EXECUTE>Get-Date</EXECUTE>";
+            app.tabs[0].log.last_mut().unwrap().text = format!("Propongo esto.\n{R}");
+            propone(app, R);
+        });
+        assert!(
+            matches!(next_auto(true, false, 0, 99, 0.0, 0.0, v.plan()), NextAuto::Run(..)),
+            "el arnés no prueba nada: el automático no tomaría el original"
+        );
+        v.clic("Editar");
+        v.escribe("Get-Date -Format o");
+        v.app.tabs[0].auto = true;
+        let uid = v.app.tabs[0].uid;
+        v.app.auto_step(uid);
+        assert!(v.app.exec_rx.is_none(), "el automático ha lanzado el original a media edición");
+        assert_eq!(v.plan()[0].status, StepStatus::Pending);
+        v.fotograma(vec![]);
+        v.fotograma(vec![]);
+        // LA TARJETA SE QUEDA, con lo escrito, y dice por qué no corre.
+        assert!(v.hay("Proponer este"), "con el automático encendido, el editor desaparece con lo escrito");
+        assert!(v.hay("Get-Date -Format o"), "lo escrito no se ve");
+        assert!(
+            v.textos.iter().any(|(s, _)| s.contains("Estás editando este paso")),
+            "no dice por qué el automático no lo toma"
+        );
+        // Y AL CANCELAR, el bucle vuelve a decidir. Con el carril ocupado por otra
+        // conversación para que no lance nada: lo que se mira es que se pregunte,
+        // y que el aviso de que se edita se vaya con la edición.
+        let (_tx, rx) = std::sync::mpsc::channel();
+        v.app.exec_rx = Some((usize::MAX, String::new(), rx));
+        v.clic("Cancelar   Esc");
+        assert!(v.app.tabs[0].edicion.is_none(), "Cancelar no cierra el editor");
+        assert_eq!(v.app.tabs[0].auto_pausa, None, "cerrada la edición, sigue el aviso de que se edita");
+        assert_eq!(v.plan()[0].status, StepStatus::Pending);
+        v.app.exec_rx = None;
+    }
+
+    #[test]
     fn cancelar_y_esc_dejan_el_paso_como_estaba() {
         let mut v = Ventana::con(|app| propone(app, "<EXECUTE>Get-Date</EXECUTE>"));
         let antes = v.plan().to_vec();
@@ -714,6 +761,80 @@ mod tests {
         });
     }
 
+    /// El paso `id` vuelve de correr y falla con `error`, POR LA PUERTA DE
+    /// VERDAD: `pump_exec`, que es quien apunta qué paso murió por permisos y
+    /// dónde. Sin red: con la conversación esperando, lo que `pump_exec` le
+    /// cuenta a Lucy se queda en cola y aquí se tira.
+    fn vuelve_fallido(app: &mut App, id: &str, error: &str) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(crate::Salida {
+            out: String::new(),
+            err: error.into(),
+            ok: false,
+            ms: 40,
+            efecto: lucy_core::verify::Efecto::SinComprobar,
+            mirada: None,
+        })
+        .unwrap();
+        app.exec_rx = Some((app.tabs[0].uid, id.into(), rx));
+        app.tabs[0].espera = Some(crate::Espera { ids: Vec::new(), resultados: Vec::new() });
+        app.pump_exec();
+        assert!(app.exec_rx.is_none(), "pump_exec no ha recogido el resultado");
+        app.tabs[0].espera = None;
+        app.tabs[0].pending_raw = None;
+    }
+
+    #[test]
+    fn reintentar_como_administrador_es_del_paso_que_fallo_por_permisos_en_este_equipo() {
+        // EL CASO DE LA REVISIÓN: el mismo texto en un servidor, denegado, y en
+        // este equipo, que falló por otra cosa. El panel casaba por el texto y les
+        // ofrecía elevar a los dos: al local, un UAC por un fallo que no era de
+        // permisos; al remoto, un reintento que `run_step` corre sin elevar
+        // mientras el carril apunta «elevado · SRV».
+        const CMD: &str = "Restart-Service Spooler";
+        let mut v = Ventana::con(|app| {
+            propone(app, &format!("<EXECUTE_REMOTE target=\"SRV-NADIE\">{CMD}</EXECUTE_REMOTE>"));
+            propone(app, &format!("<EXECUTE>{CMD}</EXECUTE>"));
+            let (remoto, local) = (app.tabs[0].ws.plan[0].id.clone(), app.tabs[0].ws.plan[1].id.clone());
+            vuelve_fallido(app, &remoto, "Restart-Service : Acceso denegado");
+            vuelve_fallido(app, &local, "Restart-Service : No se encuentra ningún servicio con el nombre 'Spooler'");
+        });
+        v.app.ws_tab = WsTab::Plan;
+        v.fotograma(vec![]);
+        v.fotograma(vec![]);
+        let plan = v.plan().to_vec();
+        assert!(plan.iter().all(crate::corrio_y_fallo), "el arnés no prueba nada: no corrieron los dos {plan:?}");
+        assert!(
+            v.app.tabs[0].ws.exec.iter().any(|e| lucy_core::elevate::looks_like_access_denied(&e.output)),
+            "el arnés no prueba nada: no hay ningún acceso denegado en el carril"
+        );
+        assert!(!ofrece_elevar(&v), "se ofrece elevar por un acceso denegado de otro equipo o de otro paso");
+        // EL REMOTO NO SE APUNTA, y el panel tampoco se fía de quien lo apunte: la
+        // elevación es de esta máquina, se diga lo que se diga en la lista.
+        assert!(!v.app.tabs[0].denegados_aqui.contains(&plan[0].id), "se apunta para elevar un paso de otro equipo");
+        v.app.tabs[0].denegados_aqui.push(plan[0].id.clone());
+        v.fotograma(vec![]);
+        v.fotograma(vec![]);
+        assert!(!ofrece_elevar(&v), "el panel ofrece elevar un paso de otro equipo");
+        v.app.tabs[0].denegados_aqui.clear();
+        // LA PUERTA DE ABAJO: tampoco se lanza elevado un paso de otro equipo.
+        assert!(!crate::se_puede_lanzar(&plan[0], CMD, true), "un remoto se lanza «elevado»");
+        assert!(crate::se_puede_lanzar(&plan[1], CMD, true), "el reintento elevado de un local ya no se lanza");
+        // EL CONTROL, con el mismo panel pintado: el local vuelve a correr y esta
+        // vez SÍ muere por permisos. A ése sí se le ofrece; si no, lo de arriba no
+        // distinguiría nada.
+        vuelve_fallido(&mut v.app, &plan[1].id, "Restart-Service : Acceso denegado");
+        v.fotograma(vec![]);
+        v.fotograma(vec![]);
+        assert!(ofrece_elevar(&v), "tras un fallo por permisos en este equipo no se ofrece elevar");
+        // Y si el reintento falla por otra cosa, el botón se va: ya no es un fallo
+        // de permisos.
+        vuelve_fallido(&mut v.app, &plan[1].id, "Restart-Service : El servicio no responde");
+        v.fotograma(vec![]);
+        v.fotograma(vec![]);
+        assert!(!ofrece_elevar(&v), "se sigue ofreciendo elevar tras un fallo que no es de permisos");
+    }
+
     #[test]
     fn el_original_que_sustituye_editar_no_se_ofrece_para_reintentar_como_administrador() {
         // EL CAMINO NATURAL, y por eso el peligroso: el comando falló por
@@ -734,12 +855,11 @@ mod tests {
         let plan = v.plan();
         assert_eq!((plan[0].status, plan[0].label.as_str()), (StepStatus::Error, "Editado por el operador"));
         assert!(!ofrece_elevar(&v), "se ofrece elevar el original que el operador acaba de sustituir");
-        // EL CONTROL, con el mismo panel pintado: el editado corre —`pump_exec`
-        // le pone la duración— y falla por permisos. A ése sí se le ofrece; si
-        // no, lo de arriba no distinguiría nada.
+        // EL CONTROL, con el mismo panel pintado: el editado corre —por
+        // `pump_exec`, que le pone la duración y lo apunta— y falla por permisos.
+        // A ése sí se le ofrece; si no, lo de arriba no distinguiría nada.
         let id = v.plan()[1].id.clone();
-        v.app.tabs[0].ws.plan_update(&id, StepStatus::Error, Some(40));
-        denegado(&mut v.app, "Restart-Service Spooler -Force");
+        vuelve_fallido(&mut v.app, &id, "Restart-Service : Acceso denegado");
         v.fotograma(vec![]);
         v.fotograma(vec![]);
         assert!(ofrece_elevar(&v), "tras un fallo por permisos de verdad no se ofrece elevar");
@@ -783,7 +903,12 @@ mod tests {
         const CMD: &str = "Restart-Service Spooler";
         // Lo que tiene que seguir pasando, o la prueba no mide la puerta.
         assert!(llega(&nada, CMD, false), "un pendiente ya no se lanza");
-        assert!(llega(&fallido, CMD, true), "el reintento elevado de uno que falló ya no se lanza");
+        // EL REINTENTO ELEVADO ES DE ESTE EQUIPO, y el paso de aquí va a otro: se
+        // lanzaba, `run_step` lo corría por la rama remota sin elevar y el carril
+        // apuntaba «elevado · SRV». Que el de un paso local sí pasa lo mira
+        // `reintentar_como_administrador_es_del_paso_que_fallo_por_permisos_en_este_equipo`
+        // sobre la puerta: lanzarlo aquí abriría un UAC de verdad.
+        assert!(!llega(&fallido, CMD, true), "el reintento «elevado» de un remoto se lanza");
         // Y lo que no.
         assert!(!llega(&rechazado, CMD, true), "un rechazado se lanza elevado");
         assert!(!llega(&rechazado, CMD, false), "un rechazado se lanza");

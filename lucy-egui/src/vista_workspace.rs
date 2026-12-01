@@ -54,16 +54,11 @@ impl App {
         // Se consulta una vez por sesión y se cachea dentro.
         let elev = lucy_core::elevate::state();
         let busy = self.exec_rx.is_some();
-        // Los comandos cuya última ejecución murió por permisos. Se mira la
-        // SALIDA real y no se adivina por el texto del comando: `Start-Service`
-        // funciona sin elevar en muchos servicios y falla en otros.
-        let denegado: Vec<String> = self.tabs[self.tab]
-            .ws
-            .exec
-            .iter()
-            .filter(|e| !e.ok && lucy_core::elevate::looks_like_access_denied(&e.output))
-            .map(|e| e.cmd.clone())
-            .collect();
+        // Los pasos que corrieron en este equipo y murieron por permisos. Se mira
+        // la SALIDA real y no se adivina por el texto del comando: `Start-Service`
+        // funciona sin elevar en muchos servicios y falla en otros. Y POR PASO, no
+        // por el texto: ver `ChatTab::denegados_aqui`.
+        let denegado: Vec<String> = self.tabs[self.tab].denegados_aqui.clone();
         // LO QUE YA FALLÓ AQUÍ ANTES. Se resuelve fuera del bucle porque dentro
         // `self` está prestado, y se cachea porque esto se repinta sesenta veces
         // por segundo. Solo los pendientes: en uno que ya corrió, el resultado
@@ -335,7 +330,11 @@ impl App {
                     // del comando, y un rechazado —el original que «Editar»
                     // sustituye— lleva el mismo texto que el que falló antes.
                     // Ver `corrio_y_fallo`.
-                    if crate::corrio_y_fallo(s) && denegado.contains(&s.detail) {
+                    //
+                    // Y SOLO EL PASO QUE FALLÓ, EN ESTE EQUIPO: la elevación es de
+                    // esta máquina. Casando por el texto, un remoto denegado y un
+                    // local que había fallado por otra causa recibían el botón.
+                    if crate::corrio_y_fallo(s) && s.host.is_empty() && denegado.contains(&s.id) {
                         ui.add_space(4.0);
                         match elev {
                             // El único caso en que el botón puede cumplir.

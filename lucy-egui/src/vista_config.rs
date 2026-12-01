@@ -600,12 +600,20 @@ impl App {
     /// nada en pantalla que lo dijera, hasta cerrar la aplicación; y volver a
     /// elegirlo sacaba el campo relleno. La «×» ya lo borraba; este camino no.
     /// Lo encontró la revisión de la fase 3.
+    ///
+    /// Y LA FILA NUEVA NACE VACÍA. La tarjeta de bienvenida escribía en este mismo
+    /// mapa, y lo que se pegó allí sin guardar aparecía aquí puesto, enmascarado
+    /// y con «Guardar» activo. Ya no escribe en él (ver `bienvenida_clave`), pero
+    /// la fila de alta no tiene por qué fiarse de que nadie más lo haga.
     pub(crate) fn elige_proveedor_nuevo(&mut self, k: &'static str) {
-        if let Some(antes) = self.clave_nueva.replace(k) {
-            if antes != k {
-                self.api_keys.remove(antes);
-            }
+        let antes = self.clave_nueva.replace(k);
+        if antes == Some(k) {
+            return;
         }
+        if let Some(antes) = antes {
+            self.api_keys.remove(antes);
+        }
+        self.api_keys.remove(k);
     }
 
     /// «Esencial», a la derecha: las claves y Ollama.

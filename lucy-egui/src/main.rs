@@ -2343,6 +2343,20 @@ struct ChatTab {
     /// decirlo, y añadirle un campo para una sola interfaz es tocar `lucy-core`
     /// por algo que solo esta pantalla necesita saber.
     editados: Vec<String>,
+    /// Los pasos que corrieron EN ESTE EQUIPO y murieron por permisos: los
+    /// únicos a los que el panel de Plan ofrece «Reintentar como administrador».
+    /// Lo apunta `pump_exec` con el id del paso, que es quien sabe qué corrió y
+    /// dónde.
+    ///
+    /// POR ID Y NO POR EL TEXTO DEL COMANDO, que es como se casaba: el panel
+    /// buscaba el texto en el carril de Ejecución, que no guarda ni el paso ni el
+    /// equipo. Un paso local que había fallado por otra causa recibía el botón —y
+    /// un UAC por algo que no era de permisos— si el mismo texto se había
+    /// denegado antes en un servidor; y un paso remoto denegado también, aunque
+    /// `run_step` toma primero la rama remota, lo corría sin elevar y el carril
+    /// apuntaba «elevado · SRV». Aquí, como `editados`, porque `ExecEntry` es del
+    /// núcleo y no lleva el paso.
+    denegados_aqui: Vec<String>,
 }
 
 /// Un lote de resultados esperando a que terminen unos sub-agentes.
@@ -2397,6 +2411,7 @@ impl ChatTab {
             espera: None,
             edicion: None,
             editados: Vec::new(),
+            denegados_aqui: Vec::new(),
         }
     }
 
@@ -2567,12 +2582,17 @@ fn corrio_y_fallo(s: &lucy_core::agent::PlanStep) -> bool {
 ///
 /// Y EL COMANDO TIENE QUE SER EL DEL PASO: lo que el operador aprobó es lo que
 /// el plan le enseñaba, no lo que el llamante pase al lado.
+///
+/// Y ELEVAR ES DE ESTE EQUIPO. `run_step` toma primero la rama remota, así que un
+/// «elevado» hacia un servidor corría sin elevar mientras el carril apuntaba
+/// «elevado · SRV»: una línea falsa en lo que sirve para auditar, y un reintento
+/// que no era el que se ofreció.
 fn se_puede_lanzar(s: &lucy_core::agent::PlanStep, cmd: &str, elevado: bool) -> bool {
     use lucy_core::agent::StepStatus;
     s.detail == cmd
         && match s.status {
             StepStatus::Pending => true,
-            StepStatus::Error => elevado && corrio_y_fallo(s),
+            StepStatus::Error => elevado && corrio_y_fallo(s) && s.host.is_empty(),
             _ => false,
         }
 }
@@ -7295,6 +7315,17 @@ struct App {
     /// El proveedor elegido en la tarjeta de bienvenida, como índice de
     /// `keys::PROVIDERS`. `None` = el del modelo elegido.
     bienvenida_prov: Option<usize>,
+    /// La clave pegada en la tarjeta de bienvenida, sin guardar todavía.
+    ///
+    /// SUYA Y NO DE `api_keys`. La tarjeta escribía en `api_keys[proveedor]`, el
+    /// mismo mapa que las filas de Configuración, y al elegir otro proveedor en
+    /// su desplegable lo pegado para el anterior se quedaba allí: en la memoria
+    /// del proceso hasta cerrarlo, y en «Añadir proveedor…» de Configuración la
+    /// fila de ese proveedor salía con la clave puesta y «Guardar» activo. Es la
+    /// fuga que `elige_proveedor_nuevo` cerró en Configuración, por la otra
+    /// puerta. Se vacía al cambiar de proveedor, al guardar, al usar un modelo y
+    /// cuando la tarjeta deja de pintarse.
+    bienvenida_clave: String,
     // terminal — VT real: el PTY emite bytes crudos, el parser los interpreta en
     // una pantalla de terminal (sin escapes visibles).
     pty: Option<Pty>,
@@ -8602,6 +8633,7 @@ impl App {
             ollama_contesto: false,
             hay_clave: if vivo { with_key } else { |_| true },
             bienvenida_prov: None,
+            bienvenida_clave: String::new(),
             // EN EL DIRECTORIO DE TRABAJO. Sin esto NexShell abre en la carpeta
             // de instalación: un `dir` enseña los ficheros de Lucy y un
             // `> notas.txt` los deja ahí.
@@ -11247,6 +11279,11 @@ impl App {
                 self.aplica_bienvenida(a, lucy_core::keys::set);
             }
             ui.add_space(14.0);
+        } else if !self.bienvenida_clave.is_empty() {
+            // LA TARJETA YA NO SE PINTA —la clave se guardó en Configuración, o
+            // se eligió un modelo que contesta—, y lo que quedara a medio pegar
+            // en ella no se ve en ninguna parte. Se tira.
+            self.bienvenida_clave.clear();
         }
         // LA CAJA, AQUÍ. La misma de siempre —`composer`, con sus selectores y
         // todo— y no una copia: lo que se escribe en vacío es lo mismo que se
@@ -11425,7 +11462,8 @@ impl App {
 
             ui.add_space(10.0);
             titulo(ui, i18n::tr("En la nube, con tu clave"));
-            let buf = self.api_keys.entry(prov.to_string()).or_default();
+            // SU PROPIA CASILLA, no la de Configuración: ver `bienvenida_clave`.
+            let buf = &mut self.bienvenida_clave;
             ui.horizontal_wrapped(|ui| {
                 let mut elegido = sel;
                 egui::ComboBox::from_id_salt("bienvenida-proveedor")
@@ -11435,8 +11473,12 @@ impl App {
                             ui.selectable_value(&mut elegido, i, *n);
                         }
                     });
+                // LO PEGADO ES DEL PROVEEDOR DE ANTES, y se va con él: una clave
+                // de Anthropic no es de OpenAI, y quedarse en la casilla era
+                // quedarse en memoria sin nada en pantalla que lo dijera.
                 if elegido != sel {
                     self.bienvenida_prov = Some(elegido);
+                    buf.clear();
                 }
                 let te = ui.add(
                     egui::TextEdit::singleline(buf)
@@ -11497,8 +11539,11 @@ impl App {
     ) {
         match a {
             EnBienvenida::Usar(m) => {
-                if let Err(e) = self.pon_modelo(&m) {
-                    self.api_key_msg = e;
+                match self.pon_modelo(&m) {
+                    // Con un modelo que contesta, la tarjeta se va: lo pegado y
+                    // sin guardar no tiene ya dónde verse, y se tira.
+                    Ok(()) => self.bienvenida_clave.clear(),
+                    Err(e) => self.api_key_msg = e,
                 }
             }
             EnBienvenida::Mirar => {
@@ -11510,7 +11555,7 @@ impl App {
                 Ok(()) => {
                     // Como en Configuración: la clave no se queda en un cuadro
                     // de texto, y la caché de «hay clave» se olvida.
-                    self.api_keys.remove(&p);
+                    self.bienvenida_clave.clear();
                     self.api_key_msg.clear();
                     olvidar_claves();
                     if lucy_core::models::proveedor_de(&self.chat_model) != Some(p.as_str()) {
@@ -12050,7 +12095,14 @@ impl App {
     fn tarjeta_de_aprobacion(&mut self, ui: &mut egui::Ui, id_caja: egui::Id) {
         use lucy_core::agent::StepStatus;
         let ti = self.tab;
-        let Some(k) = paso_que_espera(&self.tabs[ti].ws.plan, self.tabs[ti].auto) else {
+        // A MEDIA EDICIÓN, LA TARJETA SE QUEDA aunque se encienda el automático.
+        // Con él encendido, un paso local sin aviso no tiene tarjeta: lo toma el
+        // bucle. Pero el que se edita no lo toma —ver la puerta de `auto_step`—,
+        // y sin tarjeta el editor desaparecía con lo escrito dentro: el paso se
+        // quedaba parado y el aviso pedía proponer o cancelar algo que ya no se
+        // veía.
+        let auto = self.tabs[ti].auto && self.tabs[ti].edicion.is_none();
+        let Some(k) = paso_que_espera(&self.tabs[ti].ws.plan, auto) else {
             return;
         };
         let s = self.tabs[ti].ws.plan[k].clone();
@@ -12344,14 +12396,19 @@ impl App {
         cancelar |= esc_cancela;
         // LO QUE SE DECIDIÓ SOBRE LA EDICIÓN, antes de devolver el foco: quién lo
         // recibe depende de si sigue abierta.
+        let mut cerrada = false;
         if editar {
             self.tabs[ti].edicion = Some(editar::Edicion::de(&s));
         } else if cancelar {
             self.tabs[ti].edicion = None;
+            cerrada = true;
         } else if proponer {
             let texto = self.tabs[ti].edicion.as_ref().map(|e| e.texto.clone()).unwrap_or_default();
             match self.propone_editado(ti, &s.id, &texto) {
-                Ok(_) => self.tabs[ti].edicion = None,
+                Ok(_) => {
+                    self.tabs[ti].edicion = None;
+                    cerrada = true;
+                }
                 // NO SE CIERRA: el operador tiene delante lo que escribió y por qué
                 // no salió, y puede corregirlo sin volver a empezar.
                 Err(motivo) => {
@@ -12388,6 +12445,15 @@ impl App {
             self.auto_step(uid);
         } else if ejecutar && !ocupado {
             self.run_step(ti, s.id.clone(), s.detail.clone(), false, "ai");
+        }
+        // AL CERRAR LA EDICIÓN CON EL AUTOMÁTICO ENCENDIDO, el bucle decide ahora.
+        // Mientras se editaba, `auto_step` dejó el paso parado con el aviso de que
+        // se estaba editando; nadie más lo vuelve a llamar hasta que pase otra
+        // cosa, así que al cancelar el original se quedaba sin correr y sin
+        // tarjeta, y al proponer seguía pintado un aviso que ya era mentira.
+        if cerrada && self.tabs[ti].auto && !self.tabs[ti].busy() {
+            let uid = self.tabs[ti].uid;
+            self.auto_step(uid);
         }
     }
 
@@ -14703,7 +14769,7 @@ impl App {
         // compara con la previa para no llenar el carril con la misma linea.
         let previa = self.tabs[ti].auto_pausa.take();
         let t = &self.tabs[ti];
-        match next_auto(
+        let decision = match next_auto(
             t.auto,
             self.exec_rx.is_some(),
             t.loops,
@@ -14712,6 +14778,21 @@ impl App {
             tope,
             &t.ws.plan,
         ) {
+            // NI EL PASO QUE SE ESTÁ EDITANDO. Encender el rayo a media edición
+            // llama aquí en ese mismo fotograma, y ni esto ni `next_auto` miraban
+            // la edición: con un paso local sin aviso, corría el ORIGINAL —justo
+            // el que el operador acababa de decir que no quiere tal cual— y la
+            // auditoría lo apuntaba como «auto». El Intro ya tenía esta puerta;
+            // va aquí y no en el rayo porque por aquí pasan todos los que llaman:
+            // el rayo, el cierre de un turno, el carril que se libera y el
+            // rechazo. Lo editado nace pidiendo el clic, y al cerrar la edición
+            // la tarjeta vuelve a llamar: ahí se decide.
+            NextAuto::Run(id, _) if t.edicion.as_ref().is_some_and(|e| e.id == id) => NextAuto::Pause(
+                i18n::tr("Estás editando este paso: propón el tuyo o cancela la edición.").to_string(),
+            ),
+            d => d,
+        };
+        match decision {
             NextAuto::Idle => {}
             NextAuto::Run(id, cmd) => {
                 // EL PRESUPUESTO ES DEL AUTOMÁTICO. Un paso de la cola no gasta
@@ -26772,7 +26853,7 @@ mod las_ocho_vistas {
         }
         let mut app = App::new_con(None, false);
         app.chat_model = DEFAULT_MODEL.into();
-        app.api_keys.insert("anthropic".into(), "sk-ant-prueba".into());
+        app.bienvenida_clave = "sk-ant-prueba".into();
         let mut escrita = None;
         app.aplica_bienvenida(EnBienvenida::Guardar("anthropic".into(), "sk-ant-prueba".into()), |p, k| {
             escrita = Some((p.to_string(), k.to_string()));
@@ -26780,7 +26861,7 @@ mod las_ocho_vistas {
         });
         assert_eq!(escrita, Some(("anthropic".into(), "sk-ant-prueba".into())), "no se guardó la clave");
         assert_eq!(lucy_core::models::proveedor_de(&app.chat_model), Some("anthropic"), "sigue en {}", app.chat_model);
-        assert!(!app.api_keys.contains_key("anthropic"), "la clave se queda escrita en la casilla");
+        assert!(app.bienvenida_clave.is_empty(), "la clave se queda escrita en la casilla");
         // Con la clave del proveedor del modelo elegido, el modelo no se toca.
         app.chat_model = "gemini-3.5-flash-lite".into();
         app.aplica_bienvenida(EnBienvenida::Guardar("gemini".into(), "k".into()), |_, _| Ok(()));
@@ -27451,6 +27532,125 @@ mod las_ocho_vistas {
         a.api_keys.insert("gemini".into(), "a medias".into());
         a.elige_proveedor_nuevo("gemini");
         assert_eq!(a.api_keys.get("gemini").map(String::as_str), Some("a medias"));
+    }
+
+    #[test]
+    fn la_clave_a_medio_pegar_en_la_bienvenida_no_se_queda_al_cambiar_de_proveedor() {
+        // LA MISMA FUGA POR LA OTRA PUERTA. La bienvenida escribía en `api_keys`,
+        // el mapa de las filas de Configuración, y elegir otro proveedor en su
+        // desplegable solo cambiaba `bienvenida_prov`: lo pegado para el primero
+        // se quedaba en memoria y salía puesto en «Añadir proveedor…». Lo
+        // encontró la revisión final, leyendo el código.
+        //
+        // CON LA MISMA APLICACIÓN DE PRINCIPIO A FIN, y no con `pinta_con_rayas`,
+        // que hace una por llamada: lo que se mira es dónde queda lo tecleado.
+        let _t = crate::layout::turno_del_acento();
+        let _i = i18n::turno_del_idioma();
+        let previo = i18n::lang();
+        i18n::set(i18n::Lang::Es);
+        const PEGADA: &str = "sk-PEGADA-EN-LA-BIENVENIDA";
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let mut app = App::new_con(None, false);
+        app.view = View::TerminalIa;
+        app.chat_model = DEFAULT_MODEL.into();
+        app.ollama_contesto = true;
+        app.hay_clave = |_| false;
+        type Textos = Vec<(String, egui::Rect)>;
+        fn corre(ctx: &egui::Context, app: &mut App, events: Vec<egui::Event>, textos: &mut Textos) {
+            let pantalla = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 900.0));
+            let input = egui::RawInput { screen_rect: Some(pantalla), events, ..Default::default() };
+            let salida = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.terminal_ia(ui));
+            });
+            fn recorre(s: &egui::Shape, t: &mut Textos) {
+                match s {
+                    egui::Shape::Text(x) => t.push((x.galley.text().to_string(), x.galley.rect.translate(x.pos.to_vec2()))),
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| recorre(s, t)),
+                    _ => {}
+                }
+            }
+            textos.clear();
+            for cs in &salida.shapes {
+                recorre(&cs.shape, textos);
+            }
+        }
+        // Un clic en el texto, con el puntero llegando un fotograma antes.
+        fn clic(ctx: &egui::Context, app: &mut App, aguja: &str, textos: &mut Textos) {
+            let p = textos
+                .iter()
+                .find(|(s, _)| s == aguja)
+                .unwrap_or_else(|| panic!("no se pinta «{aguja}»"))
+                .1
+                .center();
+            let boton = |pressed| egui::Event::PointerButton {
+                pos: p,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            corre(ctx, app, vec![egui::Event::PointerMoved(p)], textos);
+            corre(ctx, app, vec![boton(true)], textos);
+            corre(ctx, app, vec![boton(false)], textos);
+            corre(ctx, app, vec![], textos);
+            corre(ctx, app, vec![], textos);
+        }
+        let mut textos: Textos = Vec::new();
+        let corre = |app: &mut App, ev: Vec<egui::Event>, t: &mut Textos| corre(&ctx, app, ev, t);
+        let clic = |app: &mut App, aguja: &str, t: &mut Textos| clic(&ctx, app, aguja, t);
+        corre(&mut app, vec![], &mut textos);
+        corre(&mut app, vec![], &mut textos);
+        assert!(textos.iter().any(|(s, _)| s == "Google Gemini"), "no sale la bienvenida con el proveedor de fábrica");
+        clic(&mut app, "pegar clave", &mut textos);
+        corre(&mut app, vec![egui::Event::Text(PEGADA.into())], &mut textos);
+        corre(&mut app, vec![], &mut textos);
+        // EL CONTROL: lo tecleado llega al campo. Si no, lo de abajo pasaría en
+        // verde sin haber escrito nada.
+        assert_eq!(app.bienvenida_clave, PEGADA, "lo tecleado no llega a la casilla de la bienvenida");
+        // SU CASILLA, no la de Configuración.
+        assert!(app.api_keys.values().all(|v| v != PEGADA), "la bienvenida escribe en las filas de Configuración");
+        // Otro proveedor: lo pegado se va con el de antes.
+        clic(&mut app, "Google Gemini", &mut textos);
+        clic(&mut app, "OpenAI", &mut textos);
+        assert!(app.bienvenida_clave.is_empty(), "lo pegado para Gemini se queda al elegir OpenAI");
+        assert!(textos.iter().any(|(s, _)| s == "pegar clave"), "la casilla de OpenAI sale rellena");
+        // Y vuelto al primero, tampoco reaparece.
+        clic(&mut app, "OpenAI", &mut textos);
+        clic(&mut app, "Google Gemini", &mut textos);
+        assert!(textos.iter().any(|(s, _)| s == "pegar clave"), "al volver a Gemini sale lo que se pegó");
+        assert!(app.api_keys.values().all(|v| v != PEGADA));
+        // CUANDO LA TARJETA SE VA sin guardar —un modelo que contesta—, lo pegado
+        // se va con ella.
+        clic(&mut app, "pegar clave", &mut textos);
+        corre(&mut app, vec![egui::Event::Text(PEGADA.into())], &mut textos);
+        assert_eq!(app.bienvenida_clave, PEGADA);
+        app.hay_clave = |_| true;
+        corre(&mut app, vec![], &mut textos);
+        assert!(app.bienvenida_clave.is_empty(), "la tarjeta se fue y lo pegado sigue en memoria");
+        i18n::set(previo);
+    }
+
+    #[test]
+    fn la_fila_de_alta_nace_vacia_aunque_alguien_haya_dejado_algo_en_el_mapa() {
+        // EL CINTURÓN de lo de arriba: lo que dejaba la bienvenida, puesto a mano
+        // en el mapa de las filas, no sale en la fila nueva de ese proveedor.
+        use Gesto::Clic;
+        let (t, _) = pinta_con_rayas(
+            View::Configuracion,
+            1136.0,
+            ALTO_ENTERO,
+            |a| {
+                sin_base(a, PestanaAjustes::Esencial);
+                a.api_keys.insert("openai".into(), "sk-DE-OTRA-PANTALLA".into());
+            },
+            None,
+            &[Clic("Añadir proveedor…"), Clic("OpenAI")],
+        );
+        assert!(t.iter().any(|(s, _, _)| s == "OpenAI"), "la fila de OpenAI no se pinta");
+        assert!(
+            t.iter().any(|(s, _, _)| s == "pegar clave"),
+            "la fila nueva de OpenAI sale con una clave que no se pegó en ella"
+        );
     }
 
     #[test]
