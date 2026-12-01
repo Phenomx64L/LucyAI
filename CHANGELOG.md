@@ -100,6 +100,62 @@ Y **Memoria enseña lo que Lucy recuerda**, no la base de datos: dieciséis memo
 distintas en la primera pantalla donde se leían cuatro, en texto llano, y sin un solo
 «#930», punto de importancia ni «Se ejecutó: - Get-Service | …» volcado tal cual.
 
+Y **una revisión final** de todo lo anterior, con cuatro lentes y un escéptico por
+hallazgo: veintidós fallos confirmados, todos arreglados con su prueba. Entre ellos,
+uno que no era de la cara: **algunas pruebas salían a la red** con la clave de quien
+las corría.
+
+### Fix — la revisión final: veintidós fallos, y unas pruebas que salían a la red
+
+Una revisión de todo lo hecho del 22 al 26 de noviembre, con cuatro lentes
+—corrección, seguridad, pruebas y el plan— y un escéptico por hallazgo que intentaba
+refutarlo. Ninguno se refutó. Cada arreglo lleva su prueba, cada prueba se vio caer
+deshaciendo su arreglo, y un segundo verificador comprobó cada uno sobre el código ya
+fusionado.
+
+**Seguridad.**
+
+- **«Volver a proponer» repetía lo que no era el comando.** Un `<TOOL>`, `<CANCEL>` o
+  `<REMEMBER>` metido dentro de un comando se volvía a cumplir sin ningún clic: leer
+  un fichero y abrir un turno de pago, caducar una cola ya aprobada, escribir en el
+  perfil. Ahora solo vuelve el comando, con su porqué y su comprobación.
+- **Encender el automático a media edición ejecutaba el original**, el que se estaba
+  reescribiendo.
+- **Elevar solo el paso que corrió y falló por permisos en este equipo.** Un
+  reintento como administrador casaba por el texto del comando, sin mirar el paso ni
+  el equipo.
+- **La clave pegada en la bienvenida se quedaba en memoria** al cambiar de
+  proveedor, y Configuración la recuperaba.
+
+**El teclado.** El tabulador de más que salta las superficies se mandaba dos veces, y
+se saltaba el control de al lado.
+
+**Los avisos.** Lo que el vigilante calla al arrancar salía en la bandeja y en el
+ticket como «el globo no llegó: —», un fallo de entrega que no hubo. Ahora dice que
+estaba así al abrir Lucy.
+
+**Lo que se ve.** El carril decía «Hay un plan en marcha» sin que lo hubiera; textos
+que salían en español en los cinco idiomas; ayudas de pantalla que nombraban sitios
+que ya no existen; y este CHANGELOG decía que se había medido toda la fase 4, cuando
+«pasos hasta la primera orden» no se midió.
+
+**Las pruebas.**
+
+- **La guardia de traducciones no veía el 85 % de la ventana.** Cortaba cada fichero
+  en el primer `#[cfg(test)]`, y al juntar las ramas ese corte subió hasta la línea
+  2.899 de 27.000: la caja, la conversación y la bienvenida quedaban sin vigilar.
+- **Las pruebas del núcleo lanzaban avisos de Windows de verdad**, entre ellos un
+  «Disco C:\ casi lleno» falso, y otra escribía una credencial en el Credential
+  Manager.
+- **Algunas pruebas del shell salían a la red.** Al pintar la conversación vacía,
+  Lucy pide sus sugerencias a un modelo barato, y lo elegía con la clave del
+  Credential Manager de quien corría las pruebas. Lo destapó una sonda que hacía
+  reventar cualquier lectura de las claves. Ahora, en pruebas, ni las sugerencias, ni
+  los títulos, ni los turnos, ni la prueba de una clave salen del equipo; con sondas
+  en todos esos caminos, la batería entera no toca ninguno. No se puede saber cuántas
+  peticiones salieron antes: el gasto se apunta al llegar la respuesta, y una prueba
+  suele acabar antes. Cada una cuesta unos 0,0003 $.
+
 ### Feat — la cara, fase 3: Memoria enseña lo que Lucy recuerda
 
 Hallazgo D3 de la auditoría: la pantalla Memoria enseñaba la base de datos. Siete
