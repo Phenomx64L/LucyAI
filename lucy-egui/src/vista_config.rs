@@ -302,6 +302,13 @@ impl App {
                     // LA ÚLTIMA DEL PANEL desde que es suyo: sin raya debajo.
                     true,
                     |ui| {
+                        // UNA CASILLA SIN TEXTO ES UN ICONO, y su suelo es H_MD:
+                        // la casilla de egui mide `interact_size.y` de lado, 24
+                        // aquí. La guardia de objetivos no la veía como icono
+                        // porque miraba el rol y no lo pintado (revisión final,
+                        // hallazgo 12). Este `ui` es el del control de la fila
+                        // y no lleva nada más, así que no hace falta un `scope`.
+                        ui.spacing_mut().interact_size.y = theme::H_MD;
                         if ui.checkbox(&mut redactar, "").changed() {
                             lucy_core::redacta::pon_activa(redactar);
                         }
